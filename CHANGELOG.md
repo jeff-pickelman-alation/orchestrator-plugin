@@ -2,6 +2,15 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.10.1 (2026-12-12)
+
+### Fixes
+
+- check facts from a seat report before they leave the effort ([452be8e](https://github.com/ryan-mcginty/orchestrator-plugin/commit/452be8e07648f22fc128309886b7a1bc1ecde0af))
+- keep the fact check independent of the report's author ([a511450](https://github.com/ryan-mcginty/orchestrator-plugin/commit/a51145035ae4f61f5be4abe3a82e571cb2d4c243))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.10.0...v3.10.1
+
 ## 3.10.0 (2026-12-12)
 
 ### Features
