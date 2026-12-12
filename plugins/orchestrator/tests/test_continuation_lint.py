@@ -403,8 +403,8 @@ class SizeWarningTests(LintCase):
 
     def test_orchestrator_template_tells_the_successor_to_boot(self):
         hint = continuation.template("orchestrator")
-        self.assertIn("An orchestrator's successor runs orchestrator-reseat", hint)
-        self.assertNotIn("An orchestrator's successor runs orchestrator-reseat", continuation.template("seat"))
+        self.assertIn("An orchestrator's successor boots first", hint)
+        self.assertNotIn("An orchestrator's successor boots first", continuation.template("seat"))
 
 
 class ArchiveTests(LintCase):
