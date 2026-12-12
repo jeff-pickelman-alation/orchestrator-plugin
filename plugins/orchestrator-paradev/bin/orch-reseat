@@ -11,7 +11,9 @@ In order, stopping at the first failure:
      lints clean (`orch-continuation-lint --kind orchestrator`). Then the model check (below). Nothing is written
      before the gate and the check hold.
   2. Writes `reseating` (compare-and-swap on the epoch it read) with the bound and this session's terminal id.
-  3. Launches `superset agents create --local --prompt "Read <continuation> and follow it."` with --model.
+  3. Launches `superset agents create --local --prompt "Read <continuation> and follow it. You are a re-seated
+     orchestrator: run orchestrator-reseat § The successor's boot (orch-boot, then orch-own-workspace) before anything
+     else."` with --model.
   4. Reads back: waits for the Claude Code banner on the new terminal, then for the address file to show a newer
      epoch at `state: online`. This is the old session's last act.
 

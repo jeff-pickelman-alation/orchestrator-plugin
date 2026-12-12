@@ -27,6 +27,9 @@ CORE_BIN = os.path.join(CORE, "bin")
 PARADEV = os.path.join(os.path.dirname(CORE), "orchestrator-paradev")
 RESEAT = os.environ.get("ORCH_RESEAT_UNDER_TEST") or os.path.join(PARADEV, "bin", "orch-reseat")
 MANIFEST = os.path.join(PARADEV, ".claude-plugin", "plugin.json")
+sys.path.insert(0, os.path.join(PARADEV, "lib"))
+
+import selfreseat
 
 EXIT_BAD = 2
 EXIT_REFUSED = 3
@@ -120,6 +123,14 @@ SUCCESSOR = textwrap.dedent(r'''
                     "--epoch", fields["epoch"], "--state", "online", "--name", "orch-successor",
                     "--ref", "b2b2b2"], check=True, capture_output=True)
 ''')
+
+
+class SuccessorPromptTests(unittest.TestCase):
+    def test_prompt_reads_the_continuation_and_names_the_boot(self):
+        prompt = selfreseat.successor_prompt("/x/continuation.md")
+        self.assertTrue(prompt.startswith("Read /x/continuation.md and follow it."), prompt)
+        for needle in ("orchestrator-reseat", "The successor's boot", "orch-boot", "orch-own-workspace"):
+            self.assertIn(needle, prompt)
 
 
 class ReseatCase(unittest.TestCase):
@@ -355,7 +366,7 @@ class HandOverTests(ReseatCase):
         self.assertEqual([c[:2] for c in calls], [["agents", "create"], ["terminals", "wait"]])
         create = calls[0]
         for flag, value in (("--workspace", "ws-1"), ("--agent", "claude"), ("--model", "claude-test-model-1"),
-                            ("--prompt", "Read %s and follow it." % self.continuation)):
+                            ("--prompt", selfreseat.successor_prompt(self.continuation))):
             self.assertEqual(create[create.index(flag) + 1], value)
         self.assertIn("--local", create)
         wait = calls[1]

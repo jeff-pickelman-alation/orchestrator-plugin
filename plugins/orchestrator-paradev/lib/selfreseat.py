@@ -113,6 +113,13 @@ def address_get(records, token=None, timeout=None):
     return paradevws.address_fields(proc.stdout)
 
 
+def successor_prompt(continuation):
+    """The successor's whole first prompt. It names the boot because the successor reads a continuation the way a
+    /clear resume does, at its Next step, and would otherwise never run the boot that takes the address online."""
+    return ("Read %s and follow it. You are a re-seated orchestrator: run orchestrator-reseat \u00a7 The successor's "
+            "boot (orch-boot, then orch-own-workspace) before anything else." % continuation)
+
+
 def plan(args, bound, terminal, prompt):
     """The commands, in order, with the values only a real run learns shown as placeholders."""
     records = args.dir
@@ -150,7 +157,7 @@ def reseat(args):
     interval = resolve_poll()
     call_timeout = resolve_call_timeout()
     check_budget(args)
-    prompt = "Read %s and follow it." % args.prompt_file
+    prompt = successor_prompt(args.prompt_file)
     steps = plan(args, bound, terminal, prompt)
 
     if args.dry_run:
