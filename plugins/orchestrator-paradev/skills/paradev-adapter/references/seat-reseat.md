@@ -12,7 +12,7 @@ nothing in flight). Then, from the orchestrator's session:
 ```
 orch-seat-reseat --dir <records> --seat <roster name> --model <a model name the launcher accepts>
                  --continuation <the seat's continuation> --token <your token> --no-seat-work
-                 [--accept-turn "<why>"] [--ignore-terminal <id> ...]
+                 [--accept-turn "<why>"] [--accept-stopped-agents "<why>"] [--ignore-terminal <id> ...]
 ```
 
 Give the Bash call a timeout above the run's budget (600000 ms). The command holds the gate, the launch, the
@@ -40,6 +40,18 @@ prints the flags) holds every step.
   continuation is current, or a seam report that printed the path above its last line. The reason is printed on the
   `gate:` line and saved beside the turn's last `⏺` line. It is false when anyone has sent the seat anything since
   that turn. It never gets past a running turn, a queued message or a screen with no done line: those refuse anyway.
+- **`--accept-stopped-agents "<why>"`** is your assertion that a footer reading `← <n> agent · ↓ to manage` is a seat's
+  agents list of stopped or done rows. The gate cannot see the list (it is not on the screen it reads), and a RUNNING
+  subagent draws the same segment, so the flag is false whenever you have not looked or asked the seat. The footer clears
+  by itself within minutes: waiting is the alternative. It drops that segment only when no other counted segment shares
+  its line; a shell, task, monitor, `esc to interrupt` or any other `to manage` source still refuses. The reason and the
+  dropped segment are printed on the `gate:` line, saved beside the prompt row, and must match on every read. The
+  segment's spelling is one peer's report, not a capture; a different spelling is simply refused.
+- **The auto-compact hint and the idle-subscription notice** need no flag: the gate skips the right-aligned
+  `<N>% until auto-compact` / `auto-compact next` line (real capture, once, in the slot above the box) and the wrapped
+  `∷ ... asked to be told when this session is next idle —` notice with its `it will get one automated status notice`
+  wrap lines (reported, never captured). A hint beside a joined notice row, a weekly-limit line or an effort line is
+  refused until a capture backs it.
 - **Prompt row text.** The read cannot tell the harness's suggested next prompt from a draft your partner is typing
   (both show as `❯ <text>`), so the command passes the row on the turn, never on its text. It prints the text on
   `gate:` and `closed:`, and saves it to `<records>/seat-reseat/` before the close. **The printed text is the check:**

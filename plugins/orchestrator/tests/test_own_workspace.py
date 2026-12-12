@@ -2177,6 +2177,32 @@ class OwnCase(unittest.TestCase):
         # the capture's done time moved into the test address's window; the five-minute rule is judged elsewhere
         self.assert_finished_text(self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM"))
 
+    def test_auto_compact_hint_on_the_strict_screen_path_is_finished(self):
+        """The auto-compact hint (REAL layout, 2.1.340: 55 / 61 spaces at 80 columns) in the credits line's slot reads
+        `finished` on the strict path; a busy look-alike and the near misses read `other`."""
+        real = self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM")
+        credits = re.search(r"\n( +Now using usage credits)\n", real).group(1)
+        for hint in (" " * 55 + "6% until auto-compact", " " * 61 + "auto-compact next"):
+            with self.subTest(hint=hint):
+                self.assert_finished_text(real.replace(credits, hint, 1))
+        hint = " " * 55 + "6% until auto-compact"
+        for wrong in (hint + hint, "   6% until auto-compact", hint + " soon"):
+            with self.subTest(wrong=wrong):
+                self.assert_other_text(real.replace(credits, wrong, 1))
+        self.world(reads={PREV: [real.replace(credits, "✻ Crunching… (3s)\n" + hint, 1)]})  # busy: a spinner row above the hint
+        block = self.pred_lines(self.out(self.run_own()))
+        self.assertTrue(block[0].endswith(": running"), block)
+        self.assertFalse([l for l in block if "close:" in l], block)
+
+    def test_wrapped_idle_notice_on_the_strict_screen_path_is_finished(self):
+        """The dash-ended idle-subscription notice and its wrap line (REPORTED shape, never captured)."""
+        real = self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM")
+        credits = re.search(r"\n( +Now using usage credits)\n", real).group(1)
+        first = "∷ A process claiming the address uds:/x… asked to be told when this session is next idle —"
+        wrap = "  it will get one automated status notice; it replies on its own"
+        self.assert_finished_text(real.replace(credits, first + "\n" + wrap + "\n" + credits, 1))
+        self.assert_other_text(real.replace(credits, first + "\n" + credits, 1))
+
     def test_usage_credits_near_misses_stay_other(self):
         """Control: only the known wording is skipped, whatever the alignment; each variant reads `other`."""
         real = self.screen("finished-usage-credits-real.txt").replace("done 4:07 PM", "done 6:39 AM")

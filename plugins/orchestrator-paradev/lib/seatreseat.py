@@ -122,6 +122,8 @@ def preflight(ctx):
             raise Stop(EXIT_BAD, "%s must be non-empty" % flag)
     if not SEAT_NAME.match(opts.seat):
         raise Stop(EXIT_BAD, "--seat %r is not a roster seat name" % opts.seat)
+    if opts.accept_stopped_agents is not None and not opts.accept_stopped_agents.strip():
+        raise Stop(EXIT_BAD, "--accept-stopped-agents takes a reason: what shows the seat's agents are stopped or done")
     if opts.accept_turn is not None and not opts.accept_turn.strip():
         raise Stop(EXIT_BAD, "--accept-turn takes a reason: why the last turn is safe to close on")
     if not os.path.isdir(ctx.records):
@@ -253,13 +255,14 @@ def fence(sessions, own, ignored):
 class Judged(object):
     """The gate's reading of one screen."""
 
-    def __init__(self, lines, top, row, done, turn, last):
+    def __init__(self, lines, top, row, done, turn, last, agents=()):
         self.lines = lines
         self.top = top        # the input box's top rule
         self.row = row        # the prompt row's text, stripped ('' when empty)
         self.done = done      # the index of the last turn's done line
         self.turn = turn      # "path" when the last turn ended on the continuation path, else "accepted"
         self.last = last      # the last `⏺` line above the box, or None
+        self.agents = list(agents)  # the footer agents segments --accept-stopped-agents dropped
 
 
 def judge(ctx, text, where):
@@ -270,7 +273,8 @@ def judge(ctx, text, where):
         raise Stop(EXIT_REFUSED, "the gate (%s): a turn is running on the seat's screen" % where)
     if any(QUEUED.search(line) for line in lines):
         raise Stop(EXIT_REFUSED, "the gate (%s): a queued message waits on the seat's screen" % where)
-    top, row, why = screens.idle_tail(lines, hint_ok=True)
+    agents_ok = ctx.opts.accept_stopped_agents is not None
+    top, row, why = screens.idle_tail(lines, hint_ok=True, agents_ok=agents_ok)
     if top is not None:
         why = screens.hint_reason(lines, ctx.paths, top, recap=True)
         top = top if why is None else None
@@ -290,7 +294,8 @@ def judge(ctx, text, where):
         raise Stop(EXIT_REFUSED, "the gate (%s): the last turn did not end on the continuation path; it said last: %s. "
                                  "Read the screen; only if that turn is the seat's stop, pass --accept-turn \"<why>\""
                    % (where, trimmed(last or "(no ⏺ line on the screen)", ROW_TEXT_MAX)))
-    return Judged(lines, top, "" if screens.is_blank(row) else row.strip(), done, turn, last)
+    agents = screens.agents_segments(lines[top + 3:]) if agents_ok else []
+    return Judged(lines, top, "" if screens.is_blank(row) else row.strip(), done, turn, last, agents)
 
 
 def same_turn(first, second):
@@ -299,7 +304,7 @@ def same_turn(first, second):
     n = min(first.done, second.done) + 1
     a = [l.rstrip() for l in first.lines[first.done + 1 - n:first.done + 1]]
     b = [l.rstrip() for l in second.lines[second.done + 1 - n:second.done + 1]]
-    return a == b and first.row == second.row
+    return a == b and first.row == second.row and first.agents == second.agents
 
 
 def gate(ctx, read):
@@ -349,6 +354,9 @@ def gate_line(ctx, judged):
     else:
         turn = "the last turn accepted (--accept-turn: %s); it said last: %s" % (
             ctx.opts.accept_turn.strip(), trimmed(judged.last or "(no ⏺ line on the screen)", ROW_TEXT_MAX))
+    if judged.agents:  # said only when a segment was dropped: the flag with nothing to drop claims nothing
+        turn += "; the footer's agents accepted as stopped (--accept-stopped-agents: %s; %s)" % (
+            ctx.opts.accept_stopped_agents.strip(), " | ".join(judged.agents))
     return "gate: ok (%s; %s; two reads match)" % (row, turn)
 
 
@@ -521,14 +529,16 @@ def save_row(ctx, judged):
     """Before the close: the prompt row's text, the --accept-turn reason and the turn's last `⏺` line go to a file
     in the records folder, so a draft the close destroys can still be shown to the partner. Returns the path, or
     None when there is nothing to keep (an empty row on a turn that ended on the path)."""
-    if not judged.row and judged.turn == "path":
+    if not judged.row and judged.turn == "path" and not judged.agents:
         return None
     folder = os.path.join(ctx.records, "seat-reseat")
     privatefs.make_dirs(folder)
     path = os.path.join(folder, "%s-%s-prompt-row.txt" % (ctx.opts.seat, utc_now().replace(":", "")))
-    privatefs.write_new(path, ("seat: %s\nterminal: %s\nprompt row: %s\nlast turn: %s\naccept-turn reason: %s\nlast ⏺ line: %s\n" % (
+    privatefs.write_new(path, ("seat: %s\nterminal: %s\nprompt row: %s\nlast turn: %s\naccept-turn reason: %s\nlast ⏺ line: %s\n"
+                                 "accept-stopped-agents reason: %s\nagents segments dropped: %s\n" % (
         ctx.opts.seat, ctx.predecessor, judged.row, judged.turn,
-        ctx.opts.accept_turn.strip() if ctx.opts.accept_turn else "-", judged.last or "-")).encode("utf-8"))
+        ctx.opts.accept_turn.strip() if ctx.opts.accept_turn else "-", judged.last or "-",
+        ctx.opts.accept_stopped_agents.strip() if judged.agents else "-", " | ".join(judged.agents) or "-")).encode("utf-8"))
     return path
 
 

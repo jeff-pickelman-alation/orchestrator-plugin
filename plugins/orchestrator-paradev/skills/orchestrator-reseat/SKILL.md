@@ -134,14 +134,14 @@ needs no `paradev-adapter` text for it:
    `by: screen` path is off (a hand-written hand-over or a model-change re-seat has no `prev_terminal`, so the
    predecessor is not a candidate unless a roster row names it, and its tab stays open). A `finished` close has three independent paths, and its `by:` line says which. By
    `screen`: the predecessor's last turn began before your online stamp and ended within five minutes after it, while
-   the stamp is under 12 hours old, with the continuation path on its screen (a feedback survey line pair, or an idle-compaction block, after the
+   the stamp is under 12 hours old, with the continuation path on its screen (a feedback survey line pair, an idle-compaction block, or the right-aligned harness lines (a notice, the usage-credits line, the auto-compact hint, the wrapped idle-subscription notice), after the
    `✻` line is accepted). By `hand-over`: the address's `prev_terminal` names the predecessor (the Me line alone does
    not), the address is `online` for your session id (`$CLAUDE_CODE_SESSION_ID`, or `--session`) and its `handover_since` (the
    time your token went online over the reseating) is under an hour ago,
    and its screen is not running and ends idle at the input box on two reads a few seconds apart; the text above the
    box is ignored. A read that lost the box's rules (a hidden terminal's buffer) still closes by `hand-over` when the pane
    listing reports the predecessor's agent `idle` before the first read and again after the second, two reads match, the
-   continuation path and its `done` line are on the screen with nothing after it but an idle-compaction block, a survey pair and a notice line (a
+   continuation path and its `done` line are on the screen with nothing after it but an idle-compaction block, a survey pair and the right-aligned harness lines above (a
    recap block reads `other`), and the footer names no shell, task or monitor and never says `esc to interrupt`;
    otherwise its `hand-over:` line says `input box rules missing from the read`, and one run after the pane is focused
    may close it. An exit 4 or 5 predecessor is closed this way once you are online, which is what it was waiting

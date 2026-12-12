@@ -3,7 +3,7 @@
 
   orch-seat-reseat --dir <records> --seat <roster name> --model <a model name the launcher accepts>
                    --continuation <the seat's continuation> --token <the orchestrator's token> --no-seat-work
-                   [--agent claude] [--accept-turn "<why>"] [--ignore-terminal <id> ...] [--read-gap 3]
+                   [--agent claude] [--accept-turn "<why>"] [--accept-stopped-agents "<why>"] [--ignore-terminal <id> ...] [--read-gap 3]
                    [--launch-timeout 120] [--banner-timeout 120] [--landed-timeout 60] [--dry-run] [--no-model-check]
 
 The orchestrator runs it, never the seat. The seat's row names the predecessor (`workspace=`, `terminal=`). In order,
@@ -32,7 +32,14 @@ stopping at the first refusal:
 --accept-turn "<why>" is the orchestrator's assertion, after reading the screen, that the seat's last turn is its stop
 though it did not end on the continuation path; the reason is printed on the `gate:` line and saved. It never passes a
 running turn, a queued message or a screen with no done line. --dry-run runs the gate (without the lock) and the model
-check, prints the commands a run makes and writes nothing. The model check is `orch-reseat`'s (`lib/launcher.py`).
+check, prints the commands a run makes and writes nothing.
+
+--accept-stopped-agents "<why>" is the orchestrator's assertion that the footer's `← <n> agent · ↓ to manage` segment is
+a seat's agents list holding only stopped or done rows (the gate cannot see the list). It drops that one segment, and only
+when it is the line's one counted segment; a shell, task, monitor, other counted noun or `esc to interrupt` still refuses.
+It is false while a subagent runs (the same segment shows), and the footer clears by itself within minutes, so waiting is
+the alternative. The reason and the dropped segment are printed on the `gate:` line, saved with the prompt row, and must
+match on every read. The model check is `orch-reseat`'s (`lib/launcher.py`).
 
 Output: verdict lines on stdout (`gate:`, `lint:`, `model check:`, `launched:`, `banner:`, `landed:`, `prompt row
 saved:`, `closed:`, `dead pane`, `shown:`, `re-seated:`); a refusal or failure is one line on stderr,
@@ -74,6 +81,8 @@ def parser():
     p.add_argument("--agent", default="claude", help="the agent preset to launch (default claude)")
     p.add_argument("--accept-turn", metavar="WHY",
                    help="pass a last turn that did not end on the continuation path, for this reason")
+    p.add_argument("--accept-stopped-agents", metavar="WHY",
+                   help="pass a footer whose only busy sign is `<- N agent . down to manage`, for this reason")
     p.add_argument("--ignore-terminal", action="append", default=[], metavar="ID",
                    help="a live terminal in the workspace that is not a session for this seat (repeatable)")
     p.add_argument("--read-gap", type=float, default=3, help="seconds between the gate's two reads (default 3)")

@@ -50,7 +50,7 @@ terminal with a Claude agent `idle`, on a listing taken before the first read AN
 second (the agent state is the host's, which a stale buffer cannot fake); two reads `--read-gap` apart match above the
 row (a guard against a half-drawn screen, not against a stale buffer); the screen above the row shows the continuation
 path, directly after it the `✻ ... · done <time>` line, and nothing between that line and the row but an idle-compaction block, a feedback-survey
-pair and one notice line (a recap block reads `other`); and the footer names no shell, task, monitor or selection, never
+pair and the right-aligned harness lines (one notice line, one usage-credits line, one auto-compact hint, the wrapped idle-subscription notice; a recap block reads `other`); and the footer names no shell, task, monitor or selection, never
 says `esc to interrupt`, and holds at most `screens.FOOTER_MAX` lines. The `by:` line then ends `input box rules missing
 from the read, accepted on corroboration`. Any one missing reads `other`; this run never focuses the pane.
 

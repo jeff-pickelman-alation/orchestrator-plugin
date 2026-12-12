@@ -119,8 +119,8 @@ class Modes(unittest.TestCase):
 
     def test_save_row_is_0600_in_a_0700_folder(self):
         ctx = types.SimpleNamespace(records=self.records, predecessor="T1",
-                                    opts=types.SimpleNamespace(seat="a", accept_turn=None))
-        judged = types.SimpleNamespace(row="draft", turn="mid", last="x")
+                                    opts=types.SimpleNamespace(seat="a", accept_turn=None, accept_stopped_agents=None))
+        judged = types.SimpleNamespace(row="draft", turn="mid", last="x", agents=[])
         path = seatreseat.save_row(ctx, judged)
         self.assertEqual(mode(path), 0o600)
         self.assertFolders(os.path.dirname(path))

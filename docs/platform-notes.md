@@ -71,6 +71,14 @@ example Claude Code itself refusing) still fails, with planted controls for each
 2026-12-04: CI pins 2.1.337 from today. Its strict validate run exits 1 on the three plugins with `bin/` and passes
 only through `tools/strict-filter.sh`.
 
+2026-12-11: the auto-compact hint's screen layout, replayed from raw logs of a probe run of Claude Code 2.1.340 (80 columns; the logs are kept outside the repo). It is one row
+directly above the input box's top rule, right-aligned to end two columns from the edge: `auto-compact next` after 61
+spaces on an idle screen, `<N>% until auto-compact` after 55 spaces on a busy one (under the spinner row, with `esc to
+interrupt` in the footer), so the hint alone never says idle. The row is shared: a weekly-limit line and an effort line
+were seen in the same place and are not accepted by the re-seat gate. `orch-seat-reseat` skips the hint in the notice slot
+after the done line (`screens.AUTO_COMPACT_HINT`). The wrapped idle-subscription notice (first line ending ` —`, then
+`it will get one automated status notice; ...`) is a peer's report (2.1.346), not a capture.
+
 ## userConfig delivery
 
 Probed with a throwaway plugin (exec-form `SessionStart` and `PostToolUse` hooks dumping their environment), one

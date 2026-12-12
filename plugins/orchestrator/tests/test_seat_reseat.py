@@ -914,6 +914,134 @@ class RunTests(SeatReseatCase):
         self.assertIn("successor=%s" % SUCC, again.stderr)
 
 
+DONE = "✻ Worked for 2m 24s · done 6:39 AM"
+HINT_PCT = " " * 55 + "6% until auto-compact"      # REAL layout (2.1.340, 80 columns): 55 spaces, `<N>% until auto-compact`
+HINT_NEXT = " " * 61 + "auto-compact next"        # REAL layout: 61 spaces
+IDLE_DASH = "∷ A process claiming the address uds:/x… asked to be told when this session is next idle —"
+IDLE_WRAP = "  it will get one automated status notice; it replies on its own"  # REPORTED (2.1.346), never captured
+AGENTS_FOOTER = "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent · ↓ to manage"
+
+
+class HintGateTests(SeatReseatCase):
+    """The auto-compact hint, the wrapped idle-subscription notice and the stopped-agents footer at the gate."""
+
+    def after_done(self, *extra):
+        return self.screen("finished.txt").replace(DONE, DONE + "\n\n" + "\n".join(extra))
+
+    def footer(self, text, line=AGENTS_FOOTER):
+        return text.replace("  ⏵⏵ bypass permissions on (shift+tab to cycle)", line)
+
+    def gate(self, text, *extra):
+        self.world(pred=[text, text])
+        return self.run_cmd(*extra)
+
+    def assert_passes(self, proc):
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def dry(self, text, *extra):
+        """The gate alone, repeatable inside one test: a full run replaces the row's terminal."""
+        return self.gate(text, "--dry-run", *extra)
+
+    def test_hint_wordings_pass(self):
+        for hint in (HINT_PCT, HINT_NEXT, " " * 55 + "100% until auto-compact"):
+            self.assert_passes(self.dry(self.after_done(hint)))
+
+    def test_hint_with_the_other_notices_in_any_order_passes(self):
+        usage = " " * 100 + "Now using usage credits"
+        self.assert_passes(self.dry(self.after_done(HINT_PCT, usage)))
+        self.assert_passes(self.dry(self.after_done(usage, HINT_NEXT)))
+
+    def test_hint_after_a_recap_passes(self):
+        text = self.after_done("※ recap: did the thing", HINT_PCT)
+        self.assert_passes(self.dry(text))
+
+    def test_hint_above_a_spinner_row_refuses(self):
+        """Busy control (the real busy layout: spinner row, then the hint above the box)."""
+        self.assert_refused(self.gate(self.after_done("✻ Crunching… (3s)", HINT_PCT)), EXIT_REFUSED, "running")
+
+    def test_hint_with_esc_to_interrupt_refuses(self):
+        text = self.footer(self.after_done(HINT_PCT), "  ⏵⏵ bypass permissions on · esc to interrupt")
+        self.assert_refused(self.gate(text), EXIT_REFUSED, "running")
+
+    def test_hint_twice_a_narrow_margin_and_other_wordings_refuse(self):
+        for lines in ((HINT_PCT, HINT_NEXT), ("   6% until auto-compact",), (" " * 55 + "6% until auto-compact soon",),
+                      (" " * 55 + "auto-compact next now",)):
+            self.assert_refused(self.gate(self.after_done(*lines)), EXIT_REFUSED, "unrecognised line")
+
+    def test_hint_above_the_done_line_is_not_the_slot(self):
+        text = self.screen("finished.txt").replace(DONE, HINT_PCT + "\n" + DONE)
+        self.assert_refused(self.gate(text), EXIT_REFUSED, "continuation path")
+
+    def test_wrapped_idle_notice_passes(self):
+        self.assert_passes(self.dry(self.after_done(IDLE_DASH, IDLE_WRAP)))
+        self.assert_passes(self.dry(self.after_done(IDLE_DASH, IDLE_WRAP, "  and one more wrapped line", HINT_PCT)))
+
+    def test_wrapped_idle_notice_busy_controls_refuse(self):
+        for lines in ((IDLE_DASH,), (IDLE_WRAP,), (IDLE_DASH, "⏺ Running tool"), (IDLE_DASH, IDLE_WRAP, "✻ Crunching… (3s)"),
+                      (IDLE_DASH, IDLE_WRAP, "  a", "  b", "  too many wrapped lines")):
+            self.assert_refused(self.gate(self.after_done(*lines)), EXIT_REFUSED)
+
+    def test_agents_footer_refuses_without_the_flag_and_passes_with_it(self):
+        text = self.footer(self.screen("finished.txt"))
+        self.assert_refused(self.gate(text), EXIT_REFUSED, "shell, task or monitor")
+        proc = self.gate(text, "--accept-stopped-agents", "list shows one stopped row")
+        self.assert_passes(proc)
+        self.assertIn("--accept-stopped-agents: list shows one stopped row; ← 1 agent · ↓ to manage", proc.stdout)
+        saved = [f for f in os.listdir(os.path.join(self.records, "seat-reseat"))]
+        self.assertEqual(len(saved), 1, saved)
+        with open(os.path.join(self.records, "seat-reseat", saved[0])) as fh:
+            self.assertIn("accept-stopped-agents reason: list shows one stopped row", fh.read())
+
+    def test_flag_with_nothing_to_drop_claims_nothing(self):
+        proc = self.gate(self.screen("finished.txt"), "--accept-stopped-agents", "why")
+        self.assert_passes(proc)
+        self.assertNotIn("accept-stopped-agents", proc.stdout)
+
+    def test_flag_never_passes_other_busy_footers(self):
+        for line in ("  · 1 shell · ← 1 agent · ↓ to manage", "  2 workflows · ← 1 agent · ↓ to manage",
+                     "  ← 1 agent · ↓ to manage · 1 monitor", "  ← 1 agent · esc to interrupt · ↓ to manage",
+                     "  1 shell · ↓ to manage", "  ← 1 agent · 3 tasks", "  3 jobs  ← 1 agent · ↓ to manage",
+                     "  ← 1 agent · ↓ to manage  2 workflows", "  x  2 workflows · ← 1 agent · ↓ to manage"):
+            self.assert_refused(self.gate(self.footer(self.screen("finished.txt"), line), "--accept-stopped-agents", "why"),
+                                EXIT_REFUSED)
+
+    def test_flag_needs_a_reason(self):
+        self.assert_refused(self.gate(self.footer(self.screen("finished.txt")), "--accept-stopped-agents", " "),
+                            EXIT_BAD, "takes a reason")
+
+    def test_agents_segment_changing_between_reads_refuses(self):
+        first = self.footer(self.screen("finished.txt"))
+        second = self.footer(self.screen("finished.txt"), AGENTS_FOOTER.replace("1 agent", "2 agents"))
+        self.world(pred=[first, second])
+        self.assert_refused(self.run_cmd("--accept-stopped-agents", "why"), EXIT_REFUSED, "changed between two reads")
+
+    def test_moving_hint_counter_between_reads_refuses(self):
+        self.world(pred=[self.after_done(HINT_PCT), self.after_done(HINT_PCT.replace(" 6%", "  5%"))])
+        self.assert_refused(self.run_cmd(), EXIT_REFUSED, "changed between two reads")
+
+
+class ScreensHintTests(unittest.TestCase):
+    def test_agents_segments_and_footer_reason(self):
+        self.assertIsNotNone(screens.footer_reason([AGENTS_FOOTER]))
+        self.assertIsNone(screens.footer_reason([AGENTS_FOOTER], agents_ok=True))
+        self.assertEqual(screens.agents_segments([AGENTS_FOOTER]), ["← 1 agent · ↓ to manage"])
+        self.assertEqual(screens.agents_segments(["  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"]), [])
+        self.assertIsNone(screens.footer_reason(["  ← for agents"], agents_ok=True))
+        self.assertEqual(screens.agents_segments(["  ← 1\u00a0agent · ↓ to manage"]), ["← 1\u00a0agent · ↓ to manage"])
+
+    def test_hint_is_a_whole_line_after_a_wide_margin(self):
+        for line in (HINT_PCT, HINT_NEXT, " " * 20 + "0% until auto-compact"):
+            self.assertTrue(screens.AUTO_COMPACT_HINT.match(line), line)
+        for line in ("6% until auto-compact", " " * 19 + "6% until auto-compact", HINT_PCT + " x", " " * 55 + "1000% until auto-compact",
+                     " " * 55 + "% until auto-compact"):
+            self.assertFalse(screens.AUTO_COMPACT_HINT.match(line), line)
+
+    def test_dash_idle_notice_is_a_harness_line(self):
+        self.assertTrue(screens.is_harness_line(IDLE_DASH))
+        self.assertTrue(screens.is_harness_line("∷ A process claiming the address asked to be told when this session is next idle"))
+        self.assertFalse(screens.is_running_wide(["x", IDLE_DASH, "─" * 20, "❯ ", "─" * 20]))
+
+
 class ScreensTests(unittest.TestCase):
     """The `screens` helpers the gate adds, on the fixtures (the continuation path substituted)."""
 
