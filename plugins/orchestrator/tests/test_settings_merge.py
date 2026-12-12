@@ -352,6 +352,18 @@ class MergeCase(unittest.TestCase):
         self.assertIn("+      \"%s\"" % os.path.join(self.tmp, "cfg-records"),
                       self.run_cli("plan", "add-directory", os.path.join(self.tmp, "cfg-records")).stdout)  # control
 
+    def test_add_directory_refuses_the_default_config_dir_when_another_is_set(self):
+        """`~/.claude` holds a person's credentials and transcripts whatever `$CLAUDE_CONFIG_DIR` points at, so it
+        and folders in it are refused too. Control: a sibling sharing its prefix is listed."""
+        default = os.path.join(self.tmp, ".claude")
+        self.assertNotEqual(default, self.cfg)
+        for path in (default, os.path.join(default, "projects"), os.path.join(default, "not-yet")):
+            with self.subTest(path=path):
+                proc = self.run_cli("plan", "add-directory", path, expect=2)
+                self.assertIn("in the config dir", proc.stderr)
+        self.assertIn("+      \"%s\"" % os.path.join(self.tmp, ".claude-records"),
+                      self.run_cli("plan", "add-directory", os.path.join(self.tmp, ".claude-records")).stdout)
+
     def test_add_directory_same_folder_other_spelling_is_no_change(self):
         self.write(self.user, {"permissions": {"additionalDirectories": ["~/rec", "/x//y/../z"]}})
         self.assertIn("no change", self.run_cli("plan", "add-directory", os.path.join(self.tmp, "rec")).stdout)

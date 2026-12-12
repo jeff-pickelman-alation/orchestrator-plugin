@@ -70,14 +70,10 @@ def main(argv):
         parser.error("set-autocompact needs true or false")
     if args.op == "add-directory" and not (args.value and os.path.isabs(args.value)):
         parser.error("add-directory needs an absolute path")
-    cfg = config.config_dir(os.environ)
-    if args.op == "add-directory" and (config.too_broad(args.value, [config.home_dir(os.environ), cfg])
-                                       or config.inside(args.value, cfg)):
-        # Listing such a folder lets every session read all of $HOME, or the config dir or part of it (session
-        # transcripts, credentials), without asking. Refused before the already-listed check, so an earlier listing of
-        # one is never reported as fine.
-        parser.error("add-directory: %s is /, $HOME, a folder above $HOME or the config dir, or in the config dir; "
-                     "list the records folder itself" % args.value)
+    if args.op == "add-directory" and config.listing_refused(args.value, os.environ):
+        # Refused before the already-listed check, so an earlier listing of one is never reported as fine.
+        parser.error("add-directory: %s is /, $HOME or a folder above it, or is or is in the config dir "
+                     "($CLAUDE_CONFIG_DIR or ~/.claude); list the records folder itself" % args.value)
     if args.op == "allow-rules" and args.value not in allowrules.GROUPS:
         parser.error("allow-rules needs a group: %s" % " or ".join(allowrules.GROUPS))
     if args.op == "write-policy" and not (args.value and os.path.isfile(args.value)):

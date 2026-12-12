@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import os
 
-from orchlib import questioncount, seatwait
+from orchlib import config, questioncount, seatwait
 
 
 def domains(env):
@@ -86,7 +86,7 @@ def seats_waiting(records):
 def hook_sync_main(raw, env, script):
     """`orch-inbox waiting hook-sync` on the hook payload `raw`: `(exit code, stdout, stderr)`. 0 with one line,
     `<state> <workspace>`, when the payload's session is a registered seat; 3 and nothing when it is not (or there is
-    no records root); 2 for a payload that is not a JSON object; 1 and one line for any other failure, so a preset's
+    no records root, or it is not the session this runs in); 2 for a payload that is not a JSON object; 1 and one line for any other failure, so a preset's
     hook reads a reason, never a traceback. `script` locates the core's data dir when `CLAUDE_PLUGIN_DATA` is unset."""
     try:
         payload = json.loads(raw or "null")
@@ -95,7 +95,8 @@ def hook_sync_main(raw, env, script):
     if not isinstance(payload, dict):
         return 2, "", "orch-inbox: waiting hook-sync reads a hook payload (a JSON object) on stdin\n"
     session = payload.get("session_id")
-    if not isinstance(session, str) or not session:
+    # a payload naming another session than the one this runs in is forged: seat ids are readable in the records
+    if not isinstance(session, str) or not session or config.foreign_session(session, env):
         return 3, "", ""
     try:
         found = registered(domains(env), session)

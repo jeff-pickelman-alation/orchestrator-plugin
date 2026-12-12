@@ -116,9 +116,16 @@ class BootCase(BootHelpers):
         env = dict(self.env, CLAUDE_CODE_SESSION_ID="envsess-1")
         proc = self.boot(env=env)
         self.assertIn("session: envsess-1", self.lines(proc))
-        # control: an explicit --session beats the variable
+        # an explicit --session naming another session is refused inside a session: exit 2, nothing written
         proc = self.boot("--session", "flag-2", env=env, name="alpha-1b")
-        self.assertIn("session: flag-2", self.lines(proc))
+        self.assertEqual((proc.returncode, proc.stdout), (2, ""), proc.stderr)
+        self.assertEqual(len(proc.stderr.splitlines()), 1, proc.stderr)
+        self.assertIn("not this session", proc.stderr)
+        got = self.run_cmd([sys.executable, INBOX, "address", "get", "--dir", self.dir])
+        self.assertIn("session: envsess-1", got.stdout)
+        # control: --session naming this session is the same boot
+        proc = self.boot("--session", "envsess-1", env=env, name="alpha-1b")
+        self.assertIn("session: envsess-1", self.lines(proc))
 
     def test_session_none_line(self):
         proc = self.boot()
@@ -826,6 +833,7 @@ class BootOtherFolderTests(BootHelpers):
         self.addCleanup(patch.stop)
         old = dict(os.environ)
         os.environ.update(self.env)
+        os.environ.pop("CLAUDE_CODE_SESSION_ID", None)  # `--session s1` is this run's session, not the caller's
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
         buf = io.StringIO()
         with redirect_stdout(buf):

@@ -783,7 +783,10 @@ nothing, token or not (`orchestrator-reseat`).
   are recognised when they start and marked by `orch-check-in`; `orch-mark` is the seat's own backup. Keep its
   `token:` line in your context, never in a file a successor reads. A new session always mints a new token, even
   after a clear: the epoch it increments is what makes your predecessor's unfinished claims come back for
-  reconciliation.
+  reconciliation. `orch-boot` asks even where `orc-settings` listed the plugin's commands (unless permissions are
+  bypassed): going online takes the address, so your partner sees `--dir` and any `--reopen` at its prompt. That
+  prompt is a backstop, not the consent: a `--reopen` still waits for your partner's word in chat. It boots only this
+  session: a `--session` naming another one is exit 2.
   - Act on each `->` line, and on every line that says to tell your partner.
   - A `WARNING another records folder names this session` line means a second folder's address names this session,
     and only one folder drives the `?` mark, the footer's here-part and the form: tell your partner, and close the

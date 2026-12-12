@@ -560,7 +560,9 @@ Every form that reached `h` has two or more `/`, or an `@`, then a `:`, then a `
 match the argument's shape, not the flag: a flag-shaped rule (`gh * -R *`) misses `-cR` and `repo view h/o/r`. The scp
 shape is matched by characters, not by the word `git@`: quoting can split that word in the text (`gi""t@h:o/r`) while
 the shell still hands gh `git@h:o/r`. gh also takes the host from the git remote of the folder it runs in, which no rule
-on the command text sees.
+on the command text sees. `gh api` does not: in a folder whose `origin` is the scp form of an `.invalid` host, `gh api repos/o/r/pulls/1` (with or without
+`--jq`) and `gh api graphql` aimed at api.github.com, and `pr view 1` there refused the unknown host; the control
+`gh api --hostname h.invalid repos/o/r/pulls/1` aimed at `h.invalid` (same recipe, gh 2.106.1).
 
 Claude Code's permissions page says a `*` "matches any text, including spaces" and that ask is checked before allow.
 Slashes, `$` and quoting are not stated, so they were probed: isolated config, `claude -p --permission-mode default`,
@@ -584,6 +586,26 @@ model's own account).
   stripped: `gh pr view 1 -R "h/o/r 2>/dev/null"` asked, while `--repo o/r 2>/dev/null` ran. `GH_HOST=h gh label list`
   under its own exact allow rule ran (the positive control: the prefix asks for want of a rule, not because it cannot
   run).
+
+## Paradev reads in the general group (help text, CLI 2.0.16)
+
+What the `general` group's `Bash(superset <read> *)` and `Bash(paradev <read> *)` rules let a session run with no
+prompt, from each read's own `--help` on CLI 2.0.16 (the help text only: no read was probed against another host or
+account).
+
+| Read | What it returns | Flags that pick what it reads |
+| --- | --- | --- |
+| `workspaces list` | the account's workspaces: the cloud ones when the account has any, else this machine's | `--host <machineId or cloud>`, `--local` |
+| `terminals list` | the live terminal sessions in a workspace | `--workspace`, `--host`, `--local` |
+| `terminals read` | a terminal's current screen, as text | `--workspace`, `--terminal`, `--host`, `--local`, `--max-lines` |
+| `panes list` | a workspace's tabs, in the main area and the right sidebar, and the split tree of panes in each | `--workspace`, `--host` |
+| `snapshot` | one view of a host: every workspace, its terminals, the agent in each and its state, and the pane layout | `--host` (`cloud` with `--workspace`), `--workspace` |
+
+Each also takes the global `--json`, `--quiet` and `--api-key <key>`: a Paradev API key (`sk_live_…`) used in place of
+the OAuth login, also read from `$PARADEV_API_KEY` or `$SUPERSET_API_KEY`. So the rules reach every workspace and
+terminal of the logged-in account on each of its hosts, `snapshot` all of one host at once, and with `--api-key` the
+same of any account whose key the session holds; a key typed into the command lands in the transcript. No help text
+names a write.
 
 ## MCP list (probed on 2.1.346)
 

@@ -58,7 +58,8 @@ off the address: it finishes the remaining archive steps without going online (n
 address names no session of it, so its checked close is the only guard it has). A records folder with no roster, no
 `orchestrator` row or no `workspace=` on it refuses the tokenless archive paths until a boot under the current text
 writes the row. Reopening (`orch-boot --reopen`) is
-your partner's word only.
+your partner's word only, asked for in chat first; where permissions prompt, `orch-boot`'s own prompt is a backstop,
+not the consent.
 
 **A domain whose orchestrator is already gone** still reads `online`. On your partner's word, a new session boots onto
 it with `orch-boot` (a new token; read its WARNING lines out), runs the steps above that still apply, and sets

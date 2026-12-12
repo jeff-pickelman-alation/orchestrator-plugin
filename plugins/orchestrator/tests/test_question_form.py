@@ -613,6 +613,22 @@ class HookSyncMainTests(FormCase):
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(err, "orch-questions: hook-sync failed: NotADirectoryError: [Errno 20] Not a directory\n")
 
+    def test_a_payload_naming_another_session_is_refused(self):
+        """Run inside one session, a payload naming another (the holder's id is plain text in the address file) is
+        exit 3 and syncs nothing: only that session's own hook may file or answer its questions. Control: the same
+        payload under the holder's own variable syncs."""
+        real, calls = questions.hook_sync, []
+        questions.hook_sync = lambda env, data: calls.append(data)
+        try:
+            raw = json.dumps({"session_id": SESSION, "hook_event_name": "Stop"})
+            self.assertEqual(questioncount.hook_sync_main(raw, dict(self.env, CLAUDE_CODE_SESSION_ID="intruder-1")),
+                             (3, "", ""))
+            self.assertEqual(calls, [])
+            questioncount.hook_sync_main(raw, self.env)  # control
+            self.assertEqual(len(calls), 1)
+        finally:
+            questions.hook_sync = real
+
     def test_not_here_and_bad_payload(self):
         self.assertEqual(questioncount.hook_sync_main(json.dumps({"session_id": "other"}), self.env), (3, "", ""))
         self.assertEqual(questioncount.hook_sync_main("[1]", self.env)[0], 2)

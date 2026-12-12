@@ -5,7 +5,8 @@
 
 Mints a token, reads the epoch, goes online (`--name`, `--ref` and `--session` are passed in: a command cannot read
 `ListAgents`), then lists the inbox and the questions and prints the `orch-questions how` lines, after a `->` note
-when the footer is not seen or the mode is unreadable. `--session` defaults to $CLAUDE_CODE_SESSION_ID. Everything
+when the footer is not seen or the mode is unreadable. `--session` defaults to $CLAUDE_CODE_SESSION_ID, and when
+that is set a `--session` naming another session is bad input (exit 2): a session boots only as itself. Everything
 goes to stdout, one item per line; the token is printed once, in line 1, and only after `online` is written. A `->`
 line under a row says what to do with it. On a closed address it stops (exit 3) and goes online only with
 `--reopen`, which is the partner's call.
@@ -34,7 +35,8 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import activation, address, bootrows, cliargs, inbox, migrations, notify, pluginupdate, pointer, questions
+from orchlib import (activation, address, bootrows, cliargs, config, inbox, migrations, notify, pluginupdate,
+                     pointer, questions)
 
 EXIT_STEP = 1
 EXIT_BAD = 2
@@ -111,7 +113,11 @@ def main(argv):
     except address.BadInput as exc:
         sys.stderr.write("orch-boot: %s\n" % exc)
         return EXIT_BAD
-    session = args.session or os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+    try:
+        session = config.own_session(args.session, os.environ)
+    except ValueError as exc:
+        sys.stderr.write("orch-boot: %s; a session boots only as itself\n" % exc)
+        return EXIT_BAD
     try:
         before = address.read(records)
     except (address.BadInput, OSError) as exc:

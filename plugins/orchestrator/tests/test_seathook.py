@@ -76,6 +76,16 @@ class HookSyncTests(Case):
         proc = self.sync(event("Stop"))
         self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "idle ws-a\n", ""))
 
+    def test_a_payload_naming_another_session_is_refused(self):
+        """Run inside one session, a payload naming another is exit 3 and moves nothing: a forged payload must not
+        mark another seat waiting or answered. Control: the payload under its own session's variable moves it."""
+        self.register()
+        ask = event("PreToolUse", tool_name="AskUserQuestion")
+        proc = self.sync(ask, CLAUDE_CODE_SESSION_ID=S2)
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (3, "", ""))
+        self.assertEqual(self.state("seat-a"), "idle")
+        self.assertEqual(self.sync(ask, CLAUDE_CODE_SESSION_ID=S1).stdout, "waiting ws-a\n")
+
     def test_the_event_is_applied_before_the_state_is_read(self):
         self.register()
         proc = self.sync(event("PreToolUse", tool_name="AskUserQuestion"))

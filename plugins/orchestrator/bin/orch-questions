@@ -42,8 +42,8 @@
                                             and the open count, one per line (exit 0), then, with
                                             ORCH_HOOK_SYNC_SEATS=1, one JSON object `{workspace id: waiting}` for the
                                             roster's seat rows (a retired row's workspace is false); otherwise exit 3, no output;
-                                            exit 1 with one line when it fails. The session id is the gate: it names
-                                            the holder's own session
+                                            exit 1 with one line when it fails. A payload naming another session than
+                                            a set $CLAUDE_CODE_SESSION_ID is refused (exit 3); it is for a hook
   snippet [--payload-var <name>] [--leading-newline]
                                             the sh lines that add the segment to a status-line script (printed, never
                                             written)

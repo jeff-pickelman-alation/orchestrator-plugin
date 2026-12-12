@@ -571,8 +571,9 @@ def read_pr(records, row, now, runner):
         return _pr_unknown(number, "state unreadable")
     head = armed
     if head is None:
-        proc, _ = ghrun.run_gh(runner, os.environ, ["pr", "view", str(number), "--repo", repo, "--json", "headRefOid",
-                                                    "-q", ".headRefOid"], GH_TIMEOUT)
+        # `api repos/<o>/<r>/...` goes to gh's configured host: `pr view --repo` would read a host out of the value
+        proc, _ = ghrun.run_gh(runner, os.environ, ["api", "repos/%s/pulls/%d" % (repo, number), "--jq", ".head.sha"],
+                               GH_TIMEOUT)
         head = (proc.stdout or "").strip() if proc is not None else ""
         if proc is None or proc.returncode != 0 or not _HEX.match(head):
             return _pr_unknown(number, "gh failed")

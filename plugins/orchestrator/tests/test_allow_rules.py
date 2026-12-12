@@ -36,6 +36,19 @@ class RuleListTests(unittest.TestCase):
         self.assertIn("resume-pointer", ar.PLUGIN_RISKY)
         self.assertFalse([r for r in ar.rules("plugin") + ar.rules("general") if "resume-pointer" in r])
 
+    def test_boot_and_both_hook_syncs_ask(self):
+        # boot mints a token and takes the address from any holder; each hook-sync files, answers or moves a waiting
+        # entry on a payload's session id, which any session can read and forge
+        for entry in ("boot", "questions hook-sync", "inbox waiting hook-sync"):
+            self.assertIn(entry, ar.PLUGIN_RISKY)
+        rules = ar.rules("plugin")
+        for command in ("orch-boot --dir r --name x --live-seats 0", "orc-boot --dir r --reopen",
+                        "orch-questions hook-sync", "orch-inbox waiting hook-sync", "orc-inbox waiting hook-sync"):
+            self.assertEqual([r for r in rules if matches(r, command)], [], command)
+        # control: a seat's own waiting verbs stay allowed
+        for verb in ("on", "off", "list"):
+            self.assertTrue([r for r in rules if matches(r, "orch-inbox waiting %s --dir r --from s" % verb)], verb)
+
     def test_no_risky_entry_and_no_wildcard_name_is_ever_a_rule(self):
         rules = ar.rules("plugin") + ar.rules("general")
         for entry in ar.PLUGIN_RISKY:
@@ -87,9 +100,9 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(removed, [])
         self.assertIn("Bash(orch-old *)", allow)
 
-    def test_the_shipped_history_drops_only_resume_pointer_and_whole_migrate(self):
-        self.assertEqual(ar.stale_rules("plugin"), {"Bash(orch-resume-pointer *)", "Bash(orc-resume-pointer *)",
-                                                    "Bash(orch-migrate *)", "Bash(orc-migrate *)"})
+    def test_the_shipped_history_drops_exactly_the_rules_that_now_ask(self):
+        dropped = ("resume-pointer", "migrate", "boot", "questions hook-sync", "inbox waiting")
+        self.assertEqual(ar.stale_rules("plugin"), {"Bash(%s%s *)" % (n, e) for e in dropped for n in ("orch-", "orc-")})
         self.assertEqual(ar.stale_rules("plugin", key="ask"), set())
         self.assertEqual(ar.stale_rules("general"), set())
         self.assertEqual(ar.stale_rules("general", key="ask"), set())
@@ -98,6 +111,13 @@ class MergeTests(unittest.TestCase):
         allow, _, removed = ar.merge(["Bash(orch-resume-pointer *)", "Bash(orc-resume-pointer:*)"], "plugin")
         self.assertEqual(removed, ["Bash(orch-resume-pointer *)", "Bash(orc-resume-pointer:*)"])
         self.assertFalse([r for r in allow if "resume-pointer" in r])
+
+    def test_a_re_run_removes_the_v2_rules_that_now_ask(self):
+        v2 = ["Bash(orch-boot *)", "Bash(orc-questions hook-sync:*)", "Bash(orch-inbox waiting *)", "Bash(orch-mark *)"]
+        allow, added, removed = ar.merge(v2, "plugin")
+        self.assertEqual(removed, v2[:3])
+        self.assertIn("Bash(orch-mark *)", allow)  # control: a rule still listed stays
+        self.assertIn("Bash(orch-inbox waiting on *)", added)
 
     def test_migrate_list_stays_and_keep_asks(self):
         # `keep` and `unkeep` write the record that ends or restores a notice; `list` only reads it
@@ -239,8 +259,8 @@ class StatusTests(unittest.TestCase):
                 self.assertTrue(st["accepted"])
                 for key in ("new", "missing", "stale", "ask_missing", "ask_stale"):
                     self.assertEqual(st[key], [], key)
-                # plugin v2 introduces `migrate list`; general v2 introduces no allow rule
-                self.assertEqual((st["seen"], st["latest"]), (2 if group == "plugin" else 1, 2))
+                # plugin v3 introduces the `inbox waiting` verbs; general v2 introduces no allow rule
+                self.assertEqual((st["seen"], st["latest"]), (3, 3) if group == "plugin" else (1, 2))
         # control: the general allow list alone still has its ask rules to offer
         self.assertEqual(len(ar.status(ar.merge([], "general")[0], "general")["ask_missing"]), 40)
 
@@ -345,7 +365,9 @@ def bin_subcommands(path):
             nested = _help_choices(path, name)
             found += ["%s %s" % (name, n) for n in nested] if nested else [name]
         pre = re.search(r'sys\.argv\[1\] in \(([^)]*)\)', text)  # words handled before the parser is built
-        return sorted(found + (re.findall(r'"([a-z-]+)"', pre.group(1)) if pre else []))
+        found += re.findall(r'"([a-z-]+)"', pre.group(1)) if pre else []
+        found += [" ".join(pair) for pair in re.findall(r'sys\.argv\[1:3\] == \["([a-z-]+)", "([a-z-]+)"\]', text)]
+        return sorted(found)
     for arm in re.findall(r"((?:[a-z-]+ \| )+[a-z-]+)\)", text):  # the first arm that is not the -h | --help one
         words = arm.split(" | ")
         if not any(w.startswith("-") for w in words):
@@ -397,8 +419,94 @@ class ClassificationGuardTests(unittest.TestCase):
         self.addCleanup(os.remove, fh.name)
         self.assertIn("exec", bin_subcommands(fh.name))
 
+    def test_the_reader_sees_the_words_read_before_the_parser(self):
+        # a hook-sync is answered before argparse runs, so `-h` never lists it
+        bins = {c: glob.glob(os.path.join(PLUGINS, "*", "bin", "orch-" + c))[0] for c in ("inbox", "questions")}
+        self.assertIn("waiting hook-sync", bin_subcommands(bins["inbox"]))
+        self.assertIn("waiting on", bin_subcommands(bins["inbox"]))
+        self.assertIn("hook-sync", bin_subcommands(bins["questions"]))
+
     def test_a_split_command_is_clean(self):
         self.assertEqual(classification_problems(["a", "d"], ["a", "d x"], ["d y"]), [])
+
+    def test_no_safe_rule_covers_a_risky_form(self):
+        # `Bash(orch-<entry> *)` matches every further word, so a safe entry that is a risky entry's leading words
+        # pre-allows it (`inbox waiting` covered `inbox waiting hook-sync`)
+        self.assertEqual(covering_problems(ar.PLUGIN_SAFE, ar.PLUGIN_RISKY), [])
+
+    def test_a_planted_covering_entry_is_reported(self):
+        self.assertEqual(covering_problems(["inbox waiting", "lane busy"], ["inbox waiting hook-sync", "lane run"]),
+                         ["inbox waiting covers inbox waiting hook-sync"])
+        self.assertEqual(covering_problems(["lane"], ["lane run"]), ["lane covers lane run"])
+        self.assertEqual(covering_problems(["inbox wait"], ["inbox waiting hook-sync"]), [])  # words, not letters
+
+
+def covering_problems(safe, risky):
+    """One message per safe entry whose rule also matches a risky entry: the safe entry is its leading words."""
+    return ["%s covers %s" % (s, r) for s in safe for r in risky if (r + " ").startswith(s + " ")]
+
+
+def bin_surface(path, *words):
+    """Every option string and subcommand a Python bin accepts, read from its own `-h` at each level: `--x`, `-x`,
+    and nested subcommands as `<group> <name>`. What a rule pre-allows is every one of them."""
+    import subprocess
+    env = dict(os.environ, PYTHONPATH=os.path.join(PLUGIN, "lib"))  # a planted copy outside bin/ still imports
+    out = subprocess.run([sys.executable, path] + list(words) + ["-h"], capture_output=True, text=True,
+                         timeout=30, env=env).stdout
+    found = set()
+    usage, _, rest = out.partition("\n\n")
+    for flag in re.findall(r"(?<![\w-])(--?[a-zA-Z][\w-]*)", out):
+        if flag not in ("-h", "--help"):
+            found.add(flag)
+    m = re.search(r"\{([a-z,-]+)\}\s+\.\.\.", usage)  # a subparser group ends with `...`; a flag's choices do not
+    for name in (m.group(1).split(",") if m else []):
+        nested = bin_surface(path, *(list(words) + [name])) if len(words) < 2 else []
+        found.add(" ".join(list(words) + [name]))
+        found |= set(nested)
+    return sorted(found)
+
+
+def whole_safe_bins():
+    """{entry: bin path} for each PLUGIN_SAFE entry allowed whole (no subcommand split)."""
+    return {e: glob.glob(os.path.join(PLUGINS, "*", "bin", "orch-" + e))[0] for e in ar.PLUGIN_SAFE if " " not in e}
+
+
+# What each command allowed whole accepts, reviewed for the security lens (REVIEW.md § Security lens): a flag or a
+# subcommand added to one of these bins is pre-allowed the day it ships, so it fails here until its row is edited in
+# the same change and judged there.
+WHOLE_SAFE_SURFACE = {
+    "check-in": ["--data-dir", "--dir", "--full", "--idle-minutes", "--long-minutes", "--quiet-minutes"],
+    "continuation-lint": ["--archive", "--by", "--kind", "--limit", "--print-template", "--section"],
+    "mark": ["--data-dir", "--dir", "--every-turn", "--from", "--remove", "--session", "--status", "--transcript"],
+    "own-workspace": ["--continuation", "--dir", "--domain", "--read-gap", "--session", "--terminal", "--wait",
+                      "--wait-interval", "--workspace"],
+    "pr-watch": ["--arm", "--checks-from", "--data-dir", "--dir", "--head", "--interval", "--max-gh-fails",
+                 "--max-minutes", "--min-checks", "--reader", "--rearm", "--repo", "--reviewer", "--since",
+                 "--state-dir", "--until", "--watch"],
+    "prereqs": ["--profile"],
+    "profile-detect": ["--cwd", "--effective", "--json", "--personal-path", "--remote"],
+    "roster": ["--dir", "--except", "--name", "--pane", "--root", "--terminal", "--workspace", "add", "check", "find",
+               "launched", "me", "pr", "pr add", "pr remove", "pr set", "purge", "retire", "set", "show"],
+    "session-alive": ["--terminal", "--workspace"],
+    "skill-diff": ["--all", "--from", "--section", "--skill"],
+    "workspace-mark": ["--dir", "--token", "--workspace"],
+}
+
+class SurfaceGuardTests(unittest.TestCase):
+    def test_each_whole_safe_bin_accepts_exactly_its_reviewed_surface(self):
+        got = {e: bin_surface(p) for e, p in whole_safe_bins().items()}
+        self.assertEqual(got, WHOLE_SAFE_SURFACE)
+
+    def test_a_planted_flag_is_seen(self):
+        path = whole_safe_bins()["mark"]
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read().replace('p.add_argument("--transcript"', 'p.add_argument("--target-session"', 1)
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix="-orch-mark", delete=False) as fh:
+            fh.write(text)
+        self.addCleanup(os.remove, fh.name)
+        self.assertIn("--target-session", bin_surface(fh.name))
+        self.assertNotEqual(bin_surface(fh.name), WHOLE_SAFE_SURFACE["mark"])
 
 
 if __name__ == "__main__":

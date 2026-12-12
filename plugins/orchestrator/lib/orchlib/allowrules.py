@@ -27,6 +27,33 @@ from __future__ import annotations
 
 PLUGIN_SAFE = (
     # core
+    "check-in", "continuation-lint", "mark", "migrate list", "pr-watch", "prereqs", "profile-detect",
+    "roster", "skill-diff",
+    "inbox write", "inbox list", "inbox claim", "inbox done", "inbox waiting on", "inbox waiting off",
+    "inbox waiting list", "inbox address get", "inbox address find", "inbox address rename",
+    "inbox address wait-online",
+    "questions add", "questions list", "questions answer", "questions acted", "questions notified",
+    "questions how", "questions snippet", "questions count",
+    "notify match", "notify scope",
+    "lane busy", "lane wait", "settings-merge plan",
+    # orchestrator-nx
+    "nx-lane busy", "nx-lane wait", "nx-lane names-nx",
+    # orchestrator-paradev
+    "own-workspace", "session-alive", "workspace-mark",
+)
+PLUGIN_RISKY = ("boot", "close", "reseat", "seat-reseat", "lane run", "nx-lane run", "settings-merge apply",
+                "inbox token", "inbox address set", "inbox waiting hook-sync", "questions withdraw", "questions mode",
+                "questions hook-sync", "notify send", "resume-pointer", "migrate keep", "migrate unkeep")
+# `migrate keep` and `unkeep` write a record that ends or brings back a session-start notice. `resume-pointer set` tells the next session started by a /clear in that project, or below it when it is a repo's root, to read a file and
+# continue from it: an instruction to another session, so it asks.
+# `boot` mints a token and goes online over any holder's address (and `--reopen` lifts a closed effort): it is what
+# `inbox token` and `inbox address set` do, and a session waiting for a hand-over's `reseating` could take the address
+# in the window, so it asks; the prompt shows `--dir`, `--session` and `--reopen`. Each `hook-sync` files, answers or
+# moves a waiting entry on the session id in a payload on stdin, and that id is plain text in the address file, so a
+# forged payload would answer the partner's question: only hooks call them, by full path, and no rule governs a hook.
+
+# The plugin list as v2 offered it, kept so a re-run removes what v3 no longer allows.
+_PLUGIN_V2_SAFE = (
     "boot", "check-in", "continuation-lint", "mark", "migrate list", "pr-watch", "prereqs", "profile-detect",
     "roster", "skill-diff",
     "inbox write", "inbox list", "inbox claim", "inbox done", "inbox waiting", "inbox address get",
@@ -35,16 +62,9 @@ PLUGIN_SAFE = (
     "questions how", "questions snippet", "questions count", "questions hook-sync",
     "notify match", "notify scope",
     "lane busy", "lane wait", "settings-merge plan",
-    # orchestrator-nx
     "nx-lane busy", "nx-lane wait", "nx-lane names-nx",
-    # orchestrator-paradev
     "own-workspace", "session-alive", "workspace-mark",
 )
-PLUGIN_RISKY = ("close", "reseat", "seat-reseat", "lane run", "nx-lane run", "settings-merge apply",
-                "inbox token", "inbox address set", "questions withdraw", "questions mode", "notify send",
-                "resume-pointer", "migrate keep", "migrate unkeep")
-# `migrate keep` and `unkeep` write a record that ends or brings back a session-start notice. `resume-pointer set` tells the next session started by a /clear in that project, or below it when it is a repo's root, to read a file and
-# continue from it: an instruction to another session, so it asks.
 
 GH_READS = ("pr view", "pr list", "pr checks", "pr diff", "pr status", "run view", "run list", "issue view",
             "issue list", "repo view")
@@ -60,14 +80,13 @@ PARADEV_NAMES = ("superset", "paradev")  # one CLI under two names
 GH_HOST_SHAPES = ("*/*/*", "*@*:*/*", "*$*", "*`*")
 
 
+def _plugin_rules(entries):
+    return ["Bash(%s%s *)" % (name, entry) for entry in entries for name in ("orch-", "orc-")]
+
+
 def _plugin_v1():
     # v1 listed `migrate` whole and `resume-pointer`; v2 lists `migrate list` alone and drops `resume-pointer`.
-    v1 = tuple("migrate" if e == "migrate list" else e for e in PLUGIN_SAFE) + ("resume-pointer",)
-    return ["Bash(%s%s *)" % (name, entry) for entry in v1 for name in ("orch-", "orc-")]
-
-
-def _plugin_v2():
-    return ["Bash(%s%s *)" % (name, entry) for entry in PLUGIN_SAFE for name in ("orch-", "orc-")]
+    return _plugin_rules(tuple("migrate" if e == "migrate list" else e for e in _PLUGIN_V2_SAFE) + ("resume-pointer",))
 
 
 def _general_v1():
@@ -83,7 +102,7 @@ def _general_ask_v2():
 # `(version, allow rules, ask rules)`; a rule on an earlier list that the current one dropped is stale and is offered
 # for removal in the same diff, for each key on its own.
 HISTORY = {
-    "plugin": [(1, _plugin_v1()), (2, _plugin_v2())],
+    "plugin": [(1, _plugin_v1()), (2, _plugin_rules(_PLUGIN_V2_SAFE)), (3, _plugin_rules(PLUGIN_SAFE))],
     "general": [(1, _general_v1()), (2, _general_v1(), _general_ask_v2())],
 }
 KEYS = ("allow", "ask")

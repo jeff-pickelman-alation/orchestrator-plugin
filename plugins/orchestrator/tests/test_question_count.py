@@ -225,6 +225,16 @@ class HereTests(CountCase):
         self.assertTrue(self.seg("s1").startswith(ROW + SEP + "questions: 2 here"))  # control: the matching id is here...
         self.assertTrue(os.path.exists(self.stamp(d)))  # ...and stamps
 
+    def test_a_payload_naming_another_session_does_not_stamp(self):
+        """`count` is pre-allowed and reads its payload from stdin: run inside one session with a payload naming the
+        holder, it must not stamp `footer-seen` (which tells `how` the partner sees the footer). Control: the
+        holder's own variable stamps."""
+        d = self.domain("a", 2, session="s1")
+        self.seg("s1", env=dict(self.env, CLAUDE_CODE_SESSION_ID="s2"))
+        self.assertFalse(os.path.exists(self.stamp(d)))
+        self.seg("s1", env=dict(self.env, CLAUDE_CODE_SESSION_ID="s1"))
+        self.assertTrue(os.path.exists(self.stamp(d)))
+
     def test_domain_without_session_line_never_here(self):
         d = self.domain("a", 2)
         self.assertEqual(self.seg("s1"), "")

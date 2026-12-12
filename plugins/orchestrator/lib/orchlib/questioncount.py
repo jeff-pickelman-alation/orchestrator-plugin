@@ -199,8 +199,8 @@ def hook_sync_main(raw, env):
     records folder, its open count) when the payload's session is here, and a third, the model's line as a JSON
     string, when the preset asked for it (`ORCH_HOOK_SYNC_CONTEXT`) and this call said it first, then, when the preset
     asked for it (`ORCH_HOOK_SYNC_SEATS`), `{workspace id: waiting}` for the roster's seat rows as a JSON object
-    (`seathook.seats_waiting`); 3 and nothing when it is not; 2 for a payload
-    that is not a JSON object; 1 and one line for any other failure, so a preset's hook reads a reason, never a
+    (`seathook.seats_waiting`); 3 and nothing when it is not, or when it is not the session this runs in; 2 for a
+    payload that is not a JSON object; 1 and one line for any other failure, so a preset's hook reads a reason, never a
     traceback. The question module loads only once the session is here: this runs at every turn end."""
     try:
         payload = json.loads(raw or "null")
@@ -209,7 +209,9 @@ def hook_sync_main(raw, env):
     if not isinstance(payload, dict):
         return 2, "", "orch-questions: hook-sync reads a hook payload (a JSON object) on stdin\n"
     try:
-        if here_records(env, payload.get("session_id")) is None:
+        session = payload.get("session_id")
+        # a payload naming another session than the one this runs in is forged: the id is plain text in the address
+        if config.foreign_session(session, env) or here_records(env, session) is None:
             return 3, "", ""
         from orchlib import questions  # questions imports this module
 
@@ -354,7 +356,7 @@ def segment(env, payload, now=None):
     here, unknown_here = _pick_here(readable, session)
     if here is None and not unknown_here:
         return ""
-    if here is not None:
+    if here is not None and not config.foreign_session(session, env):  # a forged payload must not say the footer shows
         _stamp(here, now)
     total = sum(len(d.open_names) for d in readable)
     with_questions = sum(1 for d in readable if d.open_names)

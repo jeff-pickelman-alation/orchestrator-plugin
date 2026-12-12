@@ -108,7 +108,7 @@ That read-back is your last act. From the moment `reseating` is written:
 | 0 | Successor online at a new epoch | End your turn. Issue nothing further, not even a `done` you forgot: the successor reconciles it. **Your reply's LAST line is your continuation's absolute path, nothing after it:** your successor closes your terminal by what it finds: that path as your finished turn's last line, or the address naming your terminal and your successor online (the hand-over path), so keep the path last either way |
 | 2 | Bad arguments (timeouts summing past 570 s included), a model the launcher does not accept (or a check that could not be made, or one that started a session: the error names it and how to close it), or a command missing from `PATH`; nothing was written | You are still online. Fix what the error names, or hold |
 | 3 | The gate refused; nothing was written | You are still online. Fix what the refusal names, or hold |
-| 4 | Launched, but the read-back failed (no banner, or no new epoch in time); or the `reseating` write timed out and its outcome could not be read, or another session now holds the address (nothing was launched) | Leave `reseating` standing. Tell your partner in your own reply (not a message to a seat): the successor's terminal id (none if nothing was launched), the item paths anyone is waiting on, and that the bound runs out at `since + bound_minutes`. Print your continuation's path last. Then stop |
+| 4 | Launched, but the read-back failed (no banner, or no new epoch in time: the successor's `orch-boot` waiting at its permission prompt is one cause, since it asks unless permissions are bypassed); or the `reseating` write timed out and its outcome could not be read, or another session now holds the address (nothing was launched) | Leave `reseating` standing. Tell your partner in your own reply (not a message to a seat): the successor's terminal id (none if nothing was launched), the item paths anyone is waiting on, and that the bound runs out at `since + bound_minutes`. Print your continuation's path last. Then stop |
 | 5 | The launch command failed, or hung past `--launch-timeout` (default 120 s) | As for 4: leave `reseating`, tell your partner, stop |
 | none: the shell call reports it is still running in the background | The call outlived its limit | Do nothing else. Treat its eventual exit by this table, and never start a second `orch-reseat` |
 
@@ -123,7 +123,8 @@ needs no `paradev-adapter` text for it:
 
 1. `orch-boot --dir <records> --name <name> --ref <ref> --live-seats <n>`, the name and ref from the first line of
    `ListAgents` (`This session is <name> [<ref>]`). It mints the token, goes online and reads the inbox and the
-   questions; process what it prints as `orchestrator` § *The inbox and the address file* says (`reconcile` rows
+   questions. It asks for permission unless permissions are bypassed (`orc-settings` keeps it asking), and your
+   predecessor's read-back waits on that yes. Process what it prints as `orchestrator` § *The inbox and the address file* says (`reconcile` rows
    included; `answered` and `orphan-withdrawn` question rows are acted on like `reconcile` items). Exit 3: re-read and
    stop. (When it prints a standalone `->` line about the workspace backend's own-workspace step, that is step 2.)
 2. `orch-own-workspace --dir <records> --continuation <your continuation's path> --domain <domain> --wait 240`, with

@@ -26,6 +26,25 @@ def config_dir(env):
     return env.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
 
 
+def own_session(flag, env):
+    """The session a command acts for: `$CLAUDE_CODE_SESSION_ID` when it is set, else `flag` (None when neither is).
+    Raises ValueError when both are set and differ. A command pre-allowed by an allow rule runs with no prompt, so a
+    flag must not point it at a session it does not run in; removing the variable takes a prefix (`env -u`, `export`)
+    that the rule does not cover, so it asks."""
+    own = env.get("CLAUDE_CODE_SESSION_ID") or None
+    if own and flag and flag != own:
+        raise ValueError("--session %s is not this session (%s)" % (flag, own))
+    return own or flag or None
+
+
+def foreign_session(claimed, env):
+    """Whether a hook payload's `session_id` names a session other than the one this process runs in. A real hook
+    always has the two equal (`docs/platform-notes.md` § Hook gating and session ids); with no variable there is
+    nothing to compare against, so nothing is foreign."""
+    own = env.get("CLAUDE_CODE_SESSION_ID")
+    return bool(own) and claimed != own
+
+
 def home_dir(env):
     """$HOME from `env`, else the account's home folder."""
     return env.get("HOME") or os.path.expanduser("~")
@@ -103,6 +122,15 @@ def inside(path, folder):
 def user_settings_path(env):
     """The user `settings.json` of the running session's config dir."""
     return os.path.join(config_dir(env), "settings.json")
+
+
+def listing_refused(path, env):
+    """Whether `path` must not go on `additionalDirectories`: listed, every session reads it without asking. That is
+    `/`, `$HOME` or a folder above it, and the config dir or any folder in it, for both `$CLAUDE_CONFIG_DIR` and
+    `~/.claude`: the default one keeps credentials and transcripts whatever the variable points at."""
+    home = home_dir(env)
+    configs = [config_dir(env), os.path.join(home, ".claude")]
+    return too_broad(path, [home] + configs) or any(inside(path, c) for c in configs)
 
 
 def installed_plugins(directory):

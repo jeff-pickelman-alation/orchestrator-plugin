@@ -90,7 +90,7 @@ class Ctx:
 def resolve_repo(args):
     """(repo, None) | (None, message) | ("n/a", None) for a forge this tool doesn't read."""
     if args.repo:
-        if not re.match(r"^[^/\s]+/[^/\s]+$", args.repo) or any(part in (".", "..") for part in args.repo.split("/")):
+        if not repoid.valid_owner_repo(args.repo):
             return None, "--repo must look like <owner>/<repo>"
         return args.repo, None
     key = repoid.repo_key(os.getcwd())

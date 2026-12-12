@@ -1,9 +1,9 @@
 """Tests for orch-check-in (orchlib.checkin and bin/orch-check-in).
 
 A `World` builds a temp records folder (roster, inbox), a temp data dir (session state files), and a fake runner that
-stands in for every child process: `ps`, `lsof`, `git`, `orch-session-alive` and the unarmed `gh pr view` are answered in
-process; the real `bin/orch-pr-watch` runs against `tests/fakegh.py` exactly as test_pr_watch.py does. Every fake `ps`
-prints the caller's own pid row (the `ps_ok` control). Times are seconds BEFORE the world's `now`, and `advance` moves
+stands in for every child process: `ps`, `lsof`, `git`, `orch-session-alive` and the unarmed head read (`gh api`) are
+answered in process; the real `bin/orch-pr-watch` runs against `tests/fakegh.py` exactly as test_pr_watch.py does.
+Every fake `ps` prints the caller's own pid row (the `ps_ok` control). Times are seconds BEFORE the world's `now`, and `advance` moves
 the clock and re-writes every state file, transcript and process row so that ages stay as they were. Every pid, id,
 path and name is invented. The state-file shapes follow tests/fixtures/hook/2.1.335 (the probed hook inputs); the
 process rows follow tests/fixtures/procs (hand-built, shaped on a real capture).
@@ -1400,18 +1400,27 @@ class PrTests(World):
         self.assertEqual(code, 1)
         gh = [argv for argv, _ in self.runner.calls if argv[0] == "gh"]
         self.assertEqual(len(gh), 1)
-        self.assertEqual(gh[0][:3], ["gh", "pr", "view"])
+        self.assertEqual(gh[0][:2], ["gh", "api"])
 
     def test_pr_unarmed_gh_argv(self):
         self.pr(1, ready="yes")
         self.run_check()
         (argv, kw), = [call for call in self.runner.calls if call[0][0] == "gh"]
-        self.assertEqual(argv, ["gh", "pr", "view", "1", "--repo", fx.REPO, "--json", "headRefOid", "-q", ".headRefOid"])
+        # `gh api repos/<o>/<r>/...` goes to the configured host, never one the row's text names
+        self.assertEqual(argv, ["gh", "api", "repos/%s/pulls/1" % fx.REPO, "--jq", ".head.sha"])
         self.assertEqual(kw["timeout"], 30)
         # the head read starts gh through orchlib.ghrun, like orch-pr-watch: no prompt, no colour
         env = kw.get("env") or {}
         self.assertEqual(env.get("GH_PROMPT_DISABLED"), "1")
         self.assertEqual(env.get("NO_COLOR"), "1")
+
+    def test_a_planted_row_naming_another_host_sends_no_gh(self):
+        """A roster row whose repo names another host (`git@h:o/r`, which `gh --repo` would aim at h) is a roster
+        error: check-in says so and starts no gh. Control: the plain repo reads the head through gh."""
+        self.pr(1, ready="yes", repo="git@h:x/r")
+        lines, code = self.run_check()
+        self.assertEqual(code, 2, lines)
+        self.assertEqual([argv for argv, _ in self.runner.calls if argv[0] == "gh"], [])
 
     def test_pr_unarmed_gh_raising_prints_unknown(self):
         self.pr(1)

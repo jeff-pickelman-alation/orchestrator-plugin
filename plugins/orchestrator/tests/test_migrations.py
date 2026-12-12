@@ -251,8 +251,8 @@ V2_RULE = "Bash(orch-roster *)"
 
 
 class AllowNoticeCase(MigrationCase):
-    """The allow-rules groups. The shipped history has only v1, so a v2 is patched into the one HISTORY dict that every
-    allowrules default already points at; each "no notice" test has its positive control under the same patch."""
+    """The allow-rules groups. A fixed history is patched into the one HISTORY dict that every allowrules default
+    already points at, so these tests do not move with each shipped list; each "no notice" test has its positive control under the same patch."""
 
     def setUp(self):
         super().setUp()
@@ -276,6 +276,53 @@ class AllowNoticeCase(MigrationCase):
         cfg = os.path.join(self.tmp, "cfg2")
         os.makedirs(cfg, exist_ok=True)
         return {"CLAUDE_CONFIG_DIR": cfg, "HOME": self.tmp}
+
+
+class ShippedPluginListTests(MigrationCase):
+    """Against the shipped history, unpatched: a person who accepted the v2 plugin list holds `Bash(orch-boot *)` and
+    the two hook-sync rules, which v3 drops because they would take the address or forge a hook payload with no
+    prompt. The session-start notice must tell them to re-run, and a re-run must remove those rules."""
+
+    def setUp(self):
+        super().setUp()
+        from orchlib import allowrules
+        self.allowrules = allowrules
+        self.v2 = allowrules._plugin_rules(allowrules._PLUGIN_V2_SAFE)
+        self.dropped = ["Bash(orch-boot *)", "Bash(orc-boot *)", "Bash(orch-inbox waiting *)",
+                        "Bash(orc-inbox waiting *)", "Bash(orch-questions hook-sync *)", "Bash(orc-questions hook-sync *)"]
+        self.added = ["Bash(%s-inbox waiting %s *)" % (p, w) for w in ("on", "off", "list") for p in ("orch", "orc")]
+
+    def test_v2_holds_the_rules_v3_drops(self):
+        for rule in self.dropped:
+            self.assertIn(rule, self.v2)
+            self.assertNotIn(rule, self.allowrules.rules("plugin"))
+
+    def test_an_acceptor_of_v2_is_told_to_rerun_and_a_rerun_removes_the_dropped_rules(self):
+        self.write("settings.json", {"permissions": {"allow": list(self.v2)}})
+        st = self.allowrules.status(self.v2, "plugin")
+        self.assertEqual(sorted(st["missing"]), sorted(self.added))
+        self.assertEqual(sorted(st["stale"]), sorted(self.dropped))
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (6, 6)})
+        text = migrations.notice(self.env, self.data, managed_path=self.managed)
+        self.assertIn("the plugin's commands (6 to add, 6 to remove)", text)
+        self.assertIn("/orc-settings", text)
+        merged, _added, removed = self.allowrules.merge(list(self.v2), "plugin")
+        for rule in self.dropped:
+            self.assertIn(rule, removed)
+            self.assertNotIn(rule, merged)
+        # control: the re-run's result silences the notice
+        self.write("settings.json", {"permissions": {"allow": merged}})
+        self.assertNotIn("allow-rules-plugin", migrations.allow_groups(self.env, self.data)[1])
+
+    def test_a_decline_recorded_at_v2_still_shows_the_rules_v3_dropped(self):
+        """A person who answered no at v2 keeps the v2 rules; v3 dropping `boot` and the hook-syncs is a newer drop,
+        so the notice comes back with only the removals."""
+        self.write("settings.json", {"permissions": {"allow": list(self.v2)}})
+        migrations.keep(self.data, "allow-rules-plugin", self.settings(), 0, latest=2)
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (0, 6)})
+        # control: a decline that already covers v3 stays silent
+        migrations.keep(self.data, "allow-rules-plugin", self.settings(), 0, latest=3)
+        self.assertNotIn("allow-rules-plugin", migrations.allow_groups(self.env, self.data)[1])
 
 
 class AllowGroupTests(AllowNoticeCase):

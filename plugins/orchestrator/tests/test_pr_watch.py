@@ -1153,7 +1153,8 @@ class CliOneShotTests(CliCase):
         self.assertEqual(self.calls(), [])
 
     def test_exit2_unsafe_repo_and_bad_numbers(self):
-        for repo in ("../x", "x/..", "./x", "x/."):
+        # a host-shaped repo (`gh --repo` would aim at `h`) is refused like a path-shaped one
+        for repo in ("../x", "x/..", "./x", "x/.", "git@h:x/r", "h:x/r", "-x/r"):
             code, _, err = self.cli("1", "--head", fx.HEAD, "--repo", repo, "--state-dir", self.state)
             self.assertEqual(code, 2, repo)
         for flag, value in (("--interval", "-5"), ("--max-gh-fails", "0"), ("--max-minutes", "-1")):

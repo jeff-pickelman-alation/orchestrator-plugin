@@ -1095,10 +1095,11 @@ def hook_sync(env, data):
     `mark-hook-seen` (not for the retrier's synthetic `Retry` payload: a retrier is no evidence the hook loads), and
     return `(records, open count, line)`. `line` is the `additionalContext` for the model when this call said it
     first, else None: a preset loaded without the core's hook must say it, and with both it is said once. A filing
-    or recording failure still returns the records and count, so the mark runs. It files and answers on a session
-    id alone: sound, because the id comes from the harness's payload for the session the address names
-    (`session:`), checked under the lock, and it is no weaker than the token, which sits in the same address file.
-    None when the session is not here or lost the address meanwhile."""
+    or recording failure still returns the records and count, so the mark runs. It files and answers on the
+    payload's session id, checked under the lock against the address's `session:`. That id is plain text in the
+    address file, so the id alone is no gate: the caller is (a hook, by full path, under no allow rule, with a
+    payload naming another session than this process's refused before this runs). None when the session is not
+    here or lost the address meanwhile."""
     records, line = form_hook(env, data, say=bool(env.get("ORCH_HOOK_SYNC_CONTEXT")),
                               marked=data.get("hook_event_name") != "Retry")  # the preset's own hook marks next
     if records is None:

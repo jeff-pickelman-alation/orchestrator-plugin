@@ -31,7 +31,7 @@ import os
 import re
 import urllib.parse
 
-from orchlib import address, private
+from orchlib import address, private, repoid
 
 ROSTER_NAME = "roster"
 
@@ -45,7 +45,6 @@ REQUIRED = {
 }
 _KEY = re.compile(r"^[A-Za-z0-9_.-]+$")
 _BAD_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
-_REPO = re.compile(r"^[^/\s]+/[^/\s]+$")
 _COMMENT = "#"
 _ISO = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z", re.ASCII)
 _NUMBER = re.compile(r"^(0|[1-9][0-9]*)\Z", re.ASCII)
@@ -176,7 +175,7 @@ def _check_row(kind, row, n):
     if kind == "pr":
         if not _NUMBER.match(row["number"]):
             raise RosterError("number must be an integer, found %r" % row["number"], n)
-        if not _REPO.match(row["repo"]) or any(part in (".", "..") for part in row["repo"].split("/")):
+        if not repoid.valid_owner_repo(row["repo"]):
             raise RosterError("repo must be owner/name, found %r" % row["repo"], n)
         if row.get("ready", "no") not in ("yes", "no"):
             raise RosterError("ready must be yes or no, found %r" % row["ready"], n)

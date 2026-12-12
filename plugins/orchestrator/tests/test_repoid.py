@@ -117,6 +117,21 @@ class NormaliseTests(unittest.TestCase):
         self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
 
 
+class OwnerRepoTests(unittest.TestCase):
+    """`valid_owner_repo` keeps a host, an option or a path out of a repo that reaches gh from a file."""
+
+    def test_host_option_and_path_forms_refused(self):
+        for value in (ssh_url("h", "x/r"), "https://evil.example/x/r", "h:x/r", "-x/r", "x/-r", "a" + AT + "b/r",
+                      "x/r?y", "x/r%2f", "x/r/", "h/x/r", "_x/r", "x/.", "x/..", "x", "", None):
+            self.assertFalse(repoid.valid_owner_repo(value), value)
+
+    def test_underscore_owner_accepted(self):
+        """A GitHub Enterprise Managed User login is `<handle>_<shortcode>` and can own repositories: `_` gives gh
+        no host, option or path meaning, so refusing it only makes such a roster unreadable."""
+        for value in ("mona_corp/tool", "x_y/r", "my-org/my_repo.v2-x", "o/.github"):
+            self.assertTrue(repoid.valid_owner_repo(value), value)
+
+
 class ChooseRemoteTests(GitCase):
     def test_gh_resolved_remote_wins(self):
         path = self.repo(remotes={"origin": "https://github.com/me/r.git", "upstream": "https://github.com/team/r.git"})

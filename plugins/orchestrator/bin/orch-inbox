@@ -229,9 +229,13 @@ def parser():
         p.add_argument("item")
         p.add_argument("--token", required=True)
     add("token", cmd_token, needs_dir=False)
-    p = add("waiting", cmd_waiting)
-    p.add_argument("what", choices=("on", "off", "list"))
-    p.add_argument("--from", dest="seat", help="the seat's roster `from` (on, off)")
+    # one subcommand per verb, so an allow rule can name each (`inbox waiting on`) and `waiting hook-sync`, read
+    # before the parser, stays out of them
+    waiting = sub.add_parser("waiting").add_subparsers(dest="what", required=True)
+    for verb in ("on", "off", "list"):
+        p = add(verb, cmd_waiting, parent=waiting)
+        if verb != "list":
+            p.add_argument("--from", dest="seat", help="the seat's roster `from`")
 
     addr = sub.add_parser("address").add_subparsers(dest="addr_cmd", required=True)
     p = add("get", cmd_get, parent=addr)

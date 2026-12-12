@@ -16,7 +16,7 @@ HOOK = os.path.join(PLUGIN, "hooks", "session_state.py")
 FIXTURES = os.path.join(HERE, "fixtures", "hook", "2.1.335")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import seatwait, sessionstate
+from orchlib import config, seatwait, sessionstate
 
 T0 = float(int(time.time()))  # the real clock: file mtimes are real and the prune compares them with `now`
 SID = "sess-1"
@@ -65,6 +65,33 @@ class StateCase(unittest.TestCase):
     def state(self, sid=SID):
         with open(os.path.join(sessionstate.sessions_dir(self.dir), sid + ".json"), encoding="utf-8") as fh:
             return json.load(fh)
+
+
+class OwnSessionTests(unittest.TestCase):
+    """The one rule for which session a command or a payload may act for: the one `$CLAUDE_CODE_SESSION_ID` names
+    when it is set. A pre-allowed command takes no prompt, so a flag or payload naming another session must not
+    reach that session's state."""
+
+    def test_own_session_flag_must_match_a_set_variable(self):
+        env = {"CLAUDE_CODE_SESSION_ID": "this-1"}
+        self.assertEqual(config.own_session(None, env), "this-1")
+        self.assertEqual(config.own_session("", env), "this-1")  # an empty flag is no flag
+        self.assertEqual(config.own_session("this-1", env), "this-1")
+        with self.assertRaises(ValueError) as cm:
+            config.own_session("other-2", env)
+        self.assertIn("not this session", str(cm.exception))
+        # control: outside a session (no variable) the flag is the only source and stands
+        self.assertEqual(config.own_session("other-2", {}), "other-2")
+        self.assertIsNone(config.own_session(None, {}))
+
+    def test_foreign_session(self):
+        env = {"CLAUDE_CODE_SESSION_ID": "this-1"}
+        self.assertTrue(config.foreign_session("other-2", env))
+        self.assertTrue(config.foreign_session(None, env))  # a payload naming no session is not this one's
+        self.assertFalse(config.foreign_session("this-1", env))
+        # control: with no variable there is nothing to compare against
+        self.assertFalse(config.foreign_session("other-2", {}))
+        self.assertFalse(config.foreign_session("other-2", {"CLAUDE_CODE_SESSION_ID": ""}))
 
 
 class RecordTests(StateCase):

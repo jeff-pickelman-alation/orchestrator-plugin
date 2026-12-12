@@ -317,6 +317,18 @@ class TooBroadTests(unittest.TestCase):
         self.assertFalse(config.too_broad(self.proj, [self.home]))
         self.assertFalse(config.too_broad(self.home + "x", [self.home]))  # a sibling sharing the prefix
 
+    def test_listing_refused_covers_home_both_config_dirs_and_inside_them(self):
+        """The add-directory guard: `$HOME`, anything above it, `$CLAUDE_CONFIG_DIR` and `~/.claude` (which keeps
+        credentials and transcripts whatever the variable says), and anything inside either config dir."""
+        cfg = os.path.join(self.tmp, "cfg")
+        env = {"HOME": self.home, "CLAUDE_CONFIG_DIR": cfg}
+        default = os.path.join(self.home, ".claude")
+        for path in (os.sep, self.home, self.tmp, cfg, os.path.join(cfg, "projects"), default,
+                     os.path.join(default, "projects")):
+            self.assertTrue(config.listing_refused(path, env), path)
+        for path in (self.proj, os.path.join(self.home, ".claude-records"), cfg + "-records"):
+            self.assertFalse(config.listing_refused(path, env), path)  # control: siblings sharing a prefix
+
     def test_symlinks_resolve_both_ways(self):
         link = os.path.join(self.tmp, "link")
         os.symlink(self.home, link)
@@ -593,8 +605,8 @@ class NoticeTests(DispatcherCase):
 
 
 class AllowRulesNoticeTests(DispatcherCase):
-    """The `/orc-settings` re-run notice rides the same one `systemMessage`. The shipped lists have only v1, so a v2 is
-    patched into the one HISTORY dict every allowrules default points at."""
+    """The `/orc-settings` re-run notice rides the same one `systemMessage`. A fixed history is patched into
+    the one HISTORY dict every allowrules default points at, so these tests do not move with each shipped list."""
 
     def setUp(self):
         super().setUp()
@@ -739,7 +751,9 @@ class ShippedListsNoticeTests(DispatcherCase):
         v1 = {g: allowrules.HISTORY[g][0][1] for g in allowrules.GROUPS}
         text = self.run_hook(v1["plugin"] + v1["general"], [])
         self.assertIn("/orc-settings", text)
-        self.assertIn("the plugin's commands (2 to add, 4 to remove)", text)  # migrate list x2; resume-pointer, migrate x2
+        # to add: migrate list and inbox waiting on|off|list (x2 spellings); to remove: v1's resume-pointer and migrate,
+        # and v3's dropped boot, inbox waiting and questions hook-sync (x2)
+        self.assertIn("the plugin's commands (8 to add, 10 to remove)", text)
         self.assertIn("(40 to add)", text)  # the general group's ask entries
         allow, ask = v1["plugin"] + v1["general"], []
         for group in allowrules.GROUPS:  # what a yes to each group writes

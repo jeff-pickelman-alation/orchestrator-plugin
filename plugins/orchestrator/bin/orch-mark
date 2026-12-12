@@ -5,7 +5,8 @@
 Mark this session as an orchestrator's or a seat's, so the plugin's hooks act in it (the context-seam notice, the
 question hooks). A seat runs it as its first step; the orchestrator's `orch-boot` and a check-in that matches a seat
 mark it too, so this is the backup. It also seeds the session's state file when it has none (or none with a process),
-so `orch-check-in` reads the seat as working, not unknown. The session defaults to $CLAUDE_CODE_SESSION_ID.
+so `orch-check-in` reads the seat as working, not unknown. The session defaults to $CLAUDE_CODE_SESSION_ID; when that
+is set, a `--session` naming another session is bad input, `--status` included: a session marks only itself.
 
 A seat also passes `--dir <records> --from <seat>`: after the mark, that registers the session as the seat whose roster
 row carries that `from`, so the session's hooks keep its waiting-on-the-partner entry and the orchestrator's footer
@@ -27,7 +28,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import activation, cliargs, pointer, seatreg, seatwait, sessionstate
+from orchlib import activation, cliargs, config, pointer, seatreg, seatwait, sessionstate
 
 
 def main(argv):
@@ -35,7 +36,8 @@ def main(argv):
     what = p.add_mutually_exclusive_group()
     what.add_argument("--remove", action="store_true", help="remove the mark")
     what.add_argument("--status", action="store_true", help="say whether the session is marked or watched")
-    p.add_argument("--session", help="the session id (default $CLAUDE_CODE_SESSION_ID)")
+    p.add_argument("--session", help="the session id (default $CLAUDE_CODE_SESSION_ID; inside a session, only that "
+                                     "one)")
     p.add_argument("--data-dir", help="the plugin data dir")
     p.add_argument("--transcript", help="the session's transcript path, for the seeded state")
     p.add_argument("--dir", help="register as a seat of this records folder (with --from)")
@@ -51,7 +53,11 @@ def main(argv):
     if args.seat and not seatwait.valid(args.seat):
         sys.stderr.write("orch-mark: not a seat name: %r\n" % args.seat)
         return 2
-    session = args.session or os.environ.get("CLAUDE_CODE_SESSION_ID")
+    try:
+        session = config.own_session(args.session, os.environ)
+    except ValueError as exc:
+        sys.stderr.write("orch-mark: %s; a session marks, unmarks, registers and reads only itself\n" % exc)
+        return 2
     if not sessionstate.is_session_id(session):
         sys.stderr.write("orch-mark: no usable session id: pass --session <id> or run it inside a session\n")
         return 2
