@@ -12,7 +12,7 @@ In order, stopping at the first failure:
      before the gate and the check hold.
   2. Writes `reseating` (compare-and-swap on the epoch it read) with the bound and this session's terminal id.
   3. Launches `superset agents create --local --prompt <prompt>` with --model. The prompt is `Read <continuation> and
-     follow it.` plus the instruction to run the orchestrator-reseat boot first (selfreseat.successor_prompt).
+     follow it.` plus the instruction to run every step of the orchestrator-reseat boot first (selfreseat.successor_prompt).
   4. Reads back: waits for the Claude Code banner on the new terminal, then for the address file to show a newer
      epoch at `state: online`. This is the old session's last act.
 

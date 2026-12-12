@@ -186,9 +186,9 @@ How a seat's workspace is created, re-seated and closed depends on the backend.
   only verdict lines), and `orch-reseat`, the
   orchestrator's **self-re-seat**: at a boundary, when no subagent or background task is running and no question waits
   on you, the orchestrator writes `reseating`, launches its successor, reads back the banner and the address epoch, and
-  closes. The successor's first prompt names the `orchestrator-reseat` boot, so it boots before it takes the
-  continuation's Next step. The successor sets `online` with a new token and processes the inbox. This is a standing authorisation, so
-  it is off unless your policy says `reseat-self: yes`. Without it, take the human path above.
+  closes. The successor's first prompt tells it to run every step of the `orchestrator-reseat` successor boot before
+  the continuation's Next step; an orchestrator cleared by hand is not told, and runs `orch-boot` itself. The successor
+  sets `online` with a new token and processes the inbox. This is a standing authorisation, so it is off unless your policy says `reseat-self: yes`. Without it, take the human path above.
 
 Self-re-seat is designed so that a report sent before or during a hand-over is acted on exactly once: only the session
 holding the current token can claim an item, and a report written under `reseating` waits on disk for the successor.
