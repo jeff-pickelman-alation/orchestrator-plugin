@@ -2,6 +2,21 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.10.0 (2026-12-12)
+
+### Features
+
+- add the orc-settings skill to offer the records folder and allow rules ([255b816](https://github.com/ryan-mcginty/orchestrator-plugin/commit/255b816a9d53b0a4348b0e94ea26027e2f149625))
+- prompt a re-run of orc-settings at session start while an accepted group is behind ([83fb3ec](https://github.com/ryan-mcginty/orchestrator-plugin/commit/83fb3ecbba88ed69a84ac7f97f42017f9ee14f16))
+
+### Fixes
+
+- harden the orc-settings allow rules, the resume pointer and add-directory ([850fd0d](https://github.com/ryan-mcginty/orchestrator-plugin/commit/850fd0d12679a628a72952232fe39bfd442b5534))
+- accept the auto-compact hint and the wrapped idle notice at the reseat gate, and a stopped-agents footer on request ([a8faf57](https://github.com/ryan-mcginty/orchestrator-plugin/commit/a8faf57b26bb9485d89671c0186a61b4abec71bb))
+- keep the plugin allow rules from booting, forging hook payloads or naming another host ([5aa64f7](https://github.com/ryan-mcginty/orchestrator-plugin/commit/5aa64f73fd5d88749b34e8af1377a224f71713af))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.9.0...v3.10.0
+
 ## 3.9.0 (2026-12-12)
 
 ### Features
