@@ -114,8 +114,8 @@ def address_get(records, token=None, timeout=None):
 
 
 def successor_prompt(continuation):
-    """The successor's whole first prompt, plain ASCII with no quote character (the shell metacharacters of the path
-    it carries are the launcher's to quote). It names the boot because the successor reads a continuation the way a
+    """The successor's whole first prompt. Its fixed text is ASCII with no quote character; the path it carries is
+    whatever the caller passed, and quoting it is the launcher's job. It names the boot because the successor reads a continuation the way a
     /clear resume does, at its Next step, and would otherwise never run the boot that takes the address online."""
     return ("Read %s and follow it. You are a re-seated orchestrator: before anything else, run the boot in the "
             "orchestrator-reseat skill, every step of its successor boot section, beginning with orch-boot."

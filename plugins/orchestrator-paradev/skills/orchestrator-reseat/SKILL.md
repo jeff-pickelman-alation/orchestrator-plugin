@@ -118,7 +118,8 @@ and the seat escalates to your partner itself.
 
 ## The successor's boot
 
-The successor is a fresh session reading your continuation. It boots in this order (online before the close), and
+The successor is a fresh session reading your continuation; `orch-reseat`'s launch prompt tells it to run this boot
+before the continuation's Next step. It boots in this order (online before the close), and
 needs no `paradev-adapter` text for it:
 
 1. `orch-boot --dir <records> --name <name> --ref <ref> --live-seats <n>`, the name and ref from the first line of
