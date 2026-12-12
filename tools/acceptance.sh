@@ -205,6 +205,31 @@ grep -q '^{"systemMessage": "Prose-ask check' "$WORK/prose.out" && pass "the pro
 contains "the prose-ask hook logs the ask for the orchestrator's session" "$PDATA/prose-ask/fires.jsonl" '"session": "acc-prose"'
 contains "the prose-ask log carries the judge's verdict" "$PDATA/prose-ask/fires.jsonl" '"judge": "ASK"'
 
+# The SessionStart notices run from the cache on a synthetic startup payload (scratch config and data dirs). Control:
+# `autoCompactEnabled: false` makes the hook print one systemMessage. The `orc-settings` re-run notice needs a group
+# that is accepted and behind the installed list, which one rule of a group is without any newer list version: a group
+# the installed list fully covers stays quiet, one that lacks rules fires, and a marked (seat) session is not told.
+SNC="$WORK/notice-cfg"; SND="$WORK/notice-data"; mkdir -p "$SNC" "$SND"
+notice_hook() { # notice_hook <settings json>: the hook's stdout+stderr go to $WORK/notice.out
+    printf '%s' "$1" > "$SNC/settings.json"
+    printf '{"hook_event_name":"SessionStart","source":"startup","session_id":"acc-notice","cwd":"%s"}' "$WORK" |
+        env HOME="$PAH" CLAUDE_CONFIG_DIR="$SNC" CLAUDE_PLUGIN_DATA="$SND" CLAUDE_PLUGIN_ROOT="$CORE" CLAUDE_CODE_ENTRYPOINT=cli \
+            python3 "$CORE/hooks/session_start.py" > "$WORK/notice.out" 2>&1
+}
+check "the SessionStart hook exits 0 with the auto-compact value set to false" 0 notice_hook '{"autoCompactEnabled": false}'
+grep -q '"systemMessage": "orchestrator plugin: auto-compact is off' "$WORK/notice.out" && pass "the SessionStart hook prints the auto-compact notice (control: the notice path is wired)" || fail "the SessionStart hook prints the auto-compact notice (control: the notice path is wired)" "$(head -c 200 "$WORK/notice.out")"
+ALLOWJSON=$(PYTHONPATH="$CORE/lib" python3 -c 'import json; from orchlib import allowrules as a; print(json.dumps({"permissions": {"allow": a.rules("plugin") + a.rules("general"), "ask": a.rules("general", key="ask")}}))')
+check "the SessionStart hook exits 0 with both allow groups accepted" 0 notice_hook "$ALLOWJSON"
+[ ! -s "$WORK/notice.out" ] && pass "no orc-settings notice while the installed lists are fully allowed" || fail "no orc-settings notice while the installed lists are fully allowed" "$(head -c 200 "$WORK/notice.out")"
+# An accepted group that lacks rules is behind the installed list without any new version: the notice must fire.
+check "the SessionStart hook exits 0 with one plugin rule accepted" 0 notice_hook '{"permissions": {"allow": ["Bash(orch-boot *)"]}}'
+grep -q '"systemMessage": "orchestrator plugin: the permission rules you allowed in .* are behind this plugin version' "$WORK/notice.out" && pass "the orc-settings notice fires for an accepted group that lacks rules" || fail "the orc-settings notice fires for an accepted group that lacks rules" "$(head -c 300 "$WORK/notice.out")"
+# A marked session is a seat's: the same settings print no re-run line.
+mkdir -p "$SND/active" && : > "$SND/active/acc-notice"
+check "the SessionStart hook exits 0 in a marked (seat) session" 0 notice_hook '{"permissions": {"allow": ["Bash(orch-boot *)"]}}'
+[ ! -s "$WORK/notice.out" ] && pass "no orc-settings notice in a marked seat session" || fail "no orc-settings notice in a marked seat session" "$(head -c 200 "$WORK/notice.out")"
+rm -f "$SND/active/acc-notice"
+
 for p in orchestrator-nx orchestrator-paradev orchestrator-superpowers; do
     check "install $p" 0 cfgrun claude plugin install "$p@$MP" </dev/null
 done

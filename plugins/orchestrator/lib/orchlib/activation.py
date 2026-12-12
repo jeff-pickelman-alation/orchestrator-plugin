@@ -498,18 +498,36 @@ def pointer_text(record):
             "continuation path." % target)
 
 
-def _migration_notice(payload, env, data_dir):
-    """The migration notice for a session that renders it: `startup` and `clear` (a `resume` shows no SessionStart
-    message) in an interactive session (not a headless `claude -p` or SDK one, which nobody reads). The entrypoint is the
-    test: `CLAUDE_CODE_CHILD_SESSION` cannot be, because Claude Code sets it for every hook it runs, interactive
-    sessions included (docs/platform-notes.md § Hook environment and the SessionStart notice). A read only, so a plain
-    session still writes nothing. Any failure is no notice."""
+def is_seat(payload, env, decider):
+    """Whether the session is a seat's, for the one notice that is not meant for seats: marked, or a roster row could
+    claim it (a pointer set by a marked session counts), and no online address names it (that is an orchestrator's).
+    `decider()` returns the session's `Decision`. A brand-new seat that is neither marked nor in a roster row yet is
+    not seen as one, and a person's own terminal opened right after a dispatch can read as one. Read only; any
+    failure is "not a seat"."""
+    try:
+        session = payload.get("session_id")
+        if not _valid(session) or questioncount.here_records(env, session) is not None:
+            return False
+        return decider().kind in ("marked", "pointer", "watch")
+    except Exception:
+        return False
+
+
+def _migration_notice(payload, env, data_dir, decider=None, in_time=lambda: True):
+    """The migration notices (auto-compact, the `orc-settings` re-run) for a session that renders them: `startup` and
+    `clear` (a `resume` shows no SessionStart message) in an interactive session (not a headless `claude -p` or SDK
+    one, which nobody reads). The entrypoint is the test: `CLAUDE_CODE_CHILD_SESSION` cannot be, because Claude Code
+    sets it for every hook it runs, interactive sessions included (docs/platform-notes.md § Hook environment and the
+    SessionStart notice). A read only, so a plain session still writes nothing. The re-run line is left out of a seat's
+    session, and of one whose seat check would start after the hook's deadline (`in_time`). Any failure is no
+    notice."""
     if payload.get("source") not in ("startup", "clear") or not data_dir:
         return None
     if sessionstate.is_headless_entrypoint(env.get("CLAUDE_CODE_ENTRYPOINT")):
         return None
     try:
-        return migrations.notice(env, data_dir)
+        return migrations.notice(
+            env, data_dir, show_allow=lambda: decider is not None and in_time() and not is_seat(payload, env, decider))
     except Exception:
         return None
 
@@ -533,7 +551,14 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
                 text = pointer_text(record)
         except Exception:
             record = None
-    notice = _migration_notice(payload, env, data_dir)
+    decided = []
+
+    def decider():  # the one `decide`, shared by the notice's seat check and stage (e)
+        if not decided:
+            decided.append(decide(env, payload, data_dir, clock(), record))
+        return decided[0]
+
+    notice = _migration_notice(payload, env, data_dir, decider, lambda: clock() - t0 <= ENTRY_DEADLINE)
     if (text or notice) and emit:  # one object: the pointer for the model, the notice for the person
         out = {}
         if text:
@@ -553,7 +578,7 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
     decision = None
     if clock() - t0 <= ENTRY_DEADLINE:
         try:
-            decision = decide(env, payload, data_dir, clock(), record)
+            decision = decider()
         except Exception:
             decision = None
     recorded = False

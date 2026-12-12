@@ -173,18 +173,18 @@ class CliTests(MigrationCase):
 
     def test_list_keep_unkeep_roundtrip(self):
         self.write("settings.json", {"autoCompactEnabled": False})
-        proc = self.run_cli("list", "--data-dir", self.data)
+        proc = self.run_cli("list", IDENT, "--data-dir", self.data)
         self.assertEqual((proc.returncode, proc.stdout), (0, "%s: pending\n" % IDENT))
         proc = self.run_cli("keep", IDENT, "--data-dir", self.data)
         self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "kept: %s" % IDENT))
-        self.assertEqual(self.run_cli("list", "--data-dir", self.data).stdout, "%s: kept\n" % IDENT)
+        self.assertEqual(self.run_cli("list", IDENT, "--data-dir", self.data).stdout, "%s: kept\n" % IDENT)
         proc = self.run_cli("unkeep", IDENT, "--data-dir", self.data)
         self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "unkept: %s" % IDENT))
-        self.assertEqual(self.run_cli("list", "--data-dir", self.data).stdout, "%s: pending\n" % IDENT)
+        self.assertEqual(self.run_cli("list", IDENT, "--data-dir", self.data).stdout, "%s: pending\n" % IDENT)
 
     def test_list_when_resolved(self):
         proc = self.run_cli("list", "--data-dir", self.data)
-        self.assertEqual((proc.returncode, proc.stdout), (0, "%s: clear\n" % IDENT))
+        self.assertEqual((proc.returncode, proc.stdout), (0, "".join("%s: clear\n" % i for i in migrations.IDENTS)))
 
     def test_keep_when_not_pending_writes_nothing(self):
         proc = self.run_cli("keep", IDENT, "--data-dir", self.data)
@@ -230,6 +230,12 @@ class CliTests(MigrationCase):
                 migrations.keep(self.data, IDENT, "x", 0)
         self.assertEqual(os.listdir(os.path.join(self.data, "migrations")), [])
 
+    def test_keep_of_an_allow_group_writes_a_record_even_when_nothing_is_pending(self):
+        proc = self.run_cli("keep", "allow-rules-general", "--data-dir", self.data)
+        self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "kept: allow-rules-general"))
+        self.assertEqual(self.run_cli("list", "allow-rules-general", "--data-dir", self.data).stdout,
+                         "allow-rules-general: kept\n")
+
     def test_no_data_dir_is_exit_2(self):
         proc = self.run_cli("list")
         self.assertEqual(proc.returncode, 2)
@@ -238,3 +244,229 @@ class CliTests(MigrationCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+PLUGIN_V1 = ["Bash(orch-boot *)", "Bash(orc-boot *)", "Bash(orch-mark *)", "Bash(orc-mark *)"]
+V2_RULE = "Bash(orch-roster *)"
+
+
+class AllowNoticeCase(MigrationCase):
+    """The allow-rules groups. The shipped history has only v1, so a v2 is patched into the one HISTORY dict that every
+    allowrules default already points at; each "no notice" test has its positive control under the same patch."""
+
+    def setUp(self):
+        super().setUp()
+        from orchlib import allowrules
+        self.allowrules = allowrules
+        history = {"plugin": [(1, list(PLUGIN_V1)), (2, PLUGIN_V1 + [V2_RULE])],
+                   "general": [(1, ["Bash(gh pr view *)"])]}
+        patcher = mock.patch.dict(allowrules.HISTORY, history, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def allow(self, rules, **extra):
+        data = {"permissions": {"allow": rules}}
+        data.update(extra)
+        self.write("settings.json", data)
+
+    def groups(self, env=None):
+        return migrations.allow_groups(env or self.env, self.data)[1]
+
+    def other_env(self):
+        cfg = os.path.join(self.tmp, "cfg2")
+        os.makedirs(cfg, exist_ok=True)
+        return {"CLAUDE_CONFIG_DIR": cfg, "HOME": self.tmp}
+
+
+class AllowGroupTests(AllowNoticeCase):
+    def test_accepted_group_missing_a_rule_is_pending(self):
+        self.allow(PLUGIN_V1)
+        self.assertEqual(self.groups(), {"allow-rules-plugin": (1, 0)})
+        self.assertIn("allow-rules-plugin", migrations.pending(self.env, self.data, managed_path=self.managed))
+
+    def test_a_group_that_is_complete_is_not_pending(self):
+        self.allow(PLUGIN_V1 + [V2_RULE])
+        self.assertEqual(self.groups(), {})
+
+    def test_a_group_never_accepted_is_not_pending(self):
+        self.allow(["Bash(ls *)"])
+        self.assertEqual(self.groups(), {})
+        self.allow(PLUGIN_V1)  # control: the same patch with an accepted group does fire
+        self.assertEqual(len(self.groups()), 1)
+
+    def test_a_stale_rule_alone_is_pending(self):
+        self.allowrules.HISTORY["plugin"] = [(1, PLUGIN_V1 + ["Bash(orch-old *)"]), (2, PLUGIN_V1)]
+        self.allow(PLUGIN_V1 + ["Bash(orch-old *)"])
+        self.assertEqual(self.groups(), {"allow-rules-plugin": (0, 1)})
+
+    def ask_history(self):
+        """A general group whose v2 adds an ask rule, and whose v3 drops it again (3-tuples carry the ask list)."""
+        self.allowrules.HISTORY["general"] = [(1, ["Bash(gh pr view *)"]),
+                                              (2, ["Bash(gh pr view *)"], ["Bash(gh pr view */*/*)"]),
+                                              (3, ["Bash(gh pr view *)"], [])]
+
+    def test_a_missing_ask_rule_counts_as_missing_and_a_rerun_silences_it(self):
+        self.ask_history()
+        del self.allowrules.HISTORY["general"][2]
+        self.allow(["Bash(gh pr view *)"])
+        self.assertEqual(self.groups(), {"allow-rules-general": (1, 0)})
+        self.write("settings.json", {"permissions": {"allow": ["Bash(gh pr view *)"], "ask": ["Bash(gh pr view */*/*)"]}})
+        self.assertEqual(self.groups(), {})
+
+    def test_an_ask_entry_a_newer_list_dropped_counts_as_stale(self):
+        self.ask_history()
+        self.write("settings.json", {"permissions": {"allow": ["Bash(gh pr view *)"], "ask": ["Bash(gh pr view */*/*)"]}})
+        self.assertEqual(self.groups(), {"allow-rules-general": (0, 1)})
+
+    def test_a_decline_stays_silent_for_a_missing_ask_rule_but_not_for_a_dropped_one(self):
+        self.ask_history()
+        self.allowrules.HISTORY["general"] = self.allowrules.HISTORY["general"][:2]
+        self.allow(["Bash(gh pr view *)"])
+        migrations.keep_ident(self.env, self.data, "allow-rules-general", 0, managed_path=self.managed)  # declined at v2
+        self.assertEqual(self.groups(), {})
+        self.ask_history()  # v3 drops the ask rule the person holds
+        self.write("settings.json", {"permissions": {"allow": ["Bash(gh pr view *)"], "ask": ["Bash(gh pr view */*/*)"]}})
+        self.assertEqual(self.groups(), {"allow-rules-general": (0, 1)})
+
+    def test_a_decline_after_a_drop_is_not_undone_by_a_release_that_only_adds(self):
+        self.allowrules.HISTORY["plugin"] = [(1, PLUGIN_V1 + ["Bash(orch-old *)"]), (2, PLUGIN_V1)]
+        self.allow(PLUGIN_V1 + ["Bash(orch-old *)"])
+        migrations.keep_ident(self.env, self.data, "allow-rules-plugin", 0, managed_path=self.managed)  # declined at v2
+        self.allowrules.HISTORY["plugin"].append((3, PLUGIN_V1 + [V2_RULE]))  # v3 only adds
+        self.assertEqual(self.groups(), {})
+        self.allowrules.HISTORY["plugin"].append((4, PLUGIN_V1))  # v4 drops V2_RULE
+        self.allow(PLUGIN_V1 + ["Bash(orch-old *)", V2_RULE])
+        self.assertEqual(self.groups(), {"allow-rules-plugin": (0, 1)})
+
+    def test_an_ask_list_of_the_wrong_shape_holds_no_protection(self):
+        self.ask_history()
+        del self.allowrules.HISTORY["general"][2]
+        self.write("settings.json", {"permissions": {"allow": ["Bash(gh pr view *)"], "ask": "x"}})
+        self.assertEqual(self.groups(), {"allow-rules-general": (1, 0)})
+
+    def test_odd_settings_shapes_are_no_groups(self):
+        self.allow(PLUGIN_V1)
+        self.assertEqual(len(self.groups()), 1)  # control
+        for data in ({"permissions": []}, {"permissions": {"allow": "x"}}, {"permissions": {}}, []):
+            self.write("settings.json", data)
+            self.assertEqual(self.groups(), {}, data)
+        self.allow([7, None, {}, ["Bash(orch-boot *)"]])
+        self.assertEqual(self.groups(), {})
+        with open(self.settings(), "w") as fh:
+            fh.write("{not json")
+        self.assertEqual(self.groups(), {})
+        os.remove(self.settings())
+        self.assertEqual(self.groups(), {})
+
+    def test_a_decline_silences_and_unkeep_restores(self):
+        self.allow(PLUGIN_V1)
+        migrations.keep_ident(self.env, self.data, "allow-rules-plugin", 1700000000)
+        self.assertEqual(self.groups(), {})
+        self.assertEqual(migrations.ident_state(self.env, self.data, "allow-rules-plugin"), "kept")
+        self.assertTrue(migrations.unkeep(self.data, "allow-rules-plugin", self.settings()))
+        self.assertEqual(len(self.groups()), 1)
+
+    def test_a_decline_is_written_even_when_nothing_is_pending(self):
+        """One hand-written rule reads as accepted once a later list extends it: the decline must already be on disk."""
+        self.allowrules.HISTORY["general"] = [(1, ["Bash(gh pr view *)"])]
+        self.allow([])
+        self.assertEqual(migrations.keep_ident(self.env, self.data, "allow-rules-general", 0), "kept: allow-rules-general")
+        self.allowrules.HISTORY["general"] = [(1, ["Bash(gh pr view *)"]), (2, ["Bash(gh pr view *)", "Bash(gh pr list *)"])]
+        self.allow(["Bash(gh pr view:*)"])  # a stray hand-written rule
+        self.assertEqual(self.groups(), {})
+        os.remove(migrations.keep_path(self.data, "allow-rules-general", self.settings()))  # control
+        self.assertEqual(self.groups(), {"allow-rules-general": (1, 0)})
+
+    def test_a_decline_covers_later_additions_but_not_a_later_removal(self):
+        self.allowrules.HISTORY["plugin"] = [(1, PLUGIN_V1 + ["Bash(orch-old *)"])]
+        self.allow(PLUGIN_V1 + ["Bash(orch-old *)"][:0])
+        migrations.keep_ident(self.env, self.data, "allow-rules-plugin", 0)
+        with open(migrations.keep_path(self.data, "allow-rules-plugin", self.settings())) as fh:
+            self.assertEqual(json.load(fh)["latest"], 1)
+        self.allowrules.HISTORY["plugin"].append((2, PLUGIN_V1 + [V2_RULE]))  # adds only
+        self.assertEqual(self.groups(), {})
+        self.allowrules.HISTORY["plugin"].append((3, PLUGIN_V1))  # drops orch-old, which the person holds
+        self.allow(PLUGIN_V1 + ["Bash(orch-old *)"])
+        self.assertEqual(self.groups(), {"allow-rules-plugin": (0, 1)})
+        migrations.keep_ident(self.env, self.data, "allow-rules-plugin", 0)  # declined again at v3
+        self.assertEqual(self.groups(), {})
+
+    def test_a_decline_whose_record_is_unreadable_stays_silent(self):
+        self.allow(PLUGIN_V1)
+        path = migrations.keep(self.data, "allow-rules-plugin", self.settings(), 0)
+        with open(path, "w") as fh:
+            fh.write("not json")
+        self.assertEqual(self.groups(), {})
+
+    def test_a_decline_is_per_settings_file_in_a_shared_data_dir(self):
+        other = self.other_env()
+        self.allow(PLUGIN_V1)
+        with open(os.path.join(other["CLAUDE_CONFIG_DIR"], "settings.json"), "w") as fh:
+            json.dump({"permissions": {"allow": PLUGIN_V1}}, fh)
+        migrations.keep_ident(self.env, self.data, "allow-rules-plugin", 0)
+        self.assertEqual(self.groups(), {})
+        self.assertEqual(len(self.groups(other)), 1)
+        migrations.keep_ident(other, self.data, "allow-rules-plugin", 0)
+        self.assertTrue(migrations.unkeep(self.data, "allow-rules-plugin", self.settings()))
+        self.assertEqual(len(self.groups()), 1)  # un-declining one leaves the other declined
+        self.assertEqual(self.groups(other), {})
+
+    def test_autocompact_keep_still_writes_nothing_when_not_pending(self):
+        self.assertEqual(migrations.keep_ident(self.env, self.data, IDENT, 0, managed_path=self.managed),
+                         "not pending: %s" % IDENT)
+        self.assertFalse(os.path.exists(os.path.join(self.data, "migrations")))
+
+    def test_an_allow_record_needs_its_settings_file(self):
+        with self.assertRaises(ValueError):
+            migrations.keep_path(self.data, "allow-rules-plugin")
+
+
+class AllowNoticeTests(AllowNoticeCase):
+    def test_notice_names_the_command_the_group_and_counts_but_no_rule(self):
+        self.allow(PLUGIN_V1)
+        line = migrations.notice(self.env, self.data, managed_path=self.managed)
+        self.assertIn("/orc-settings", line)
+        self.assertIn("the plugin's commands (1 to add)", line)
+        self.assertIn(self.settings(), line)
+        self.assertNotIn("Bash(", line)
+        self.assertNotIn("\n", line)
+
+    def test_no_notice_when_complete_or_declined(self):
+        self.allow(PLUGIN_V1)
+        self.assertIsNotNone(migrations.notice(self.env, self.data, managed_path=self.managed))  # control
+        migrations.keep_ident(self.env, self.data, "allow-rules-plugin", 0)
+        self.assertIsNone(migrations.notice(self.env, self.data, managed_path=self.managed))
+
+    def test_both_notices_are_two_lines_and_each_survives_the_other_failing(self):
+        self.allow(PLUGIN_V1, autoCompactEnabled=False)
+        both = migrations.notice(self.env, self.data, managed_path=self.managed, lead="-> ")
+        lines = both.split("\n")
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(all(l.startswith("-> ") for l in lines))
+        with mock.patch.object(migrations, "allow_groups", side_effect=RuntimeError("boom")):
+            only = migrations.notice(self.env, self.data, managed_path=self.managed)
+        self.assertIn("auto-compact", only)
+        with mock.patch.object(migrations, "pending_found", side_effect=RuntimeError("boom")):
+            only = migrations.notice(self.env, self.data, managed_path=self.managed)
+        self.assertIn("/orc-settings", only)
+
+    def test_cli_list_keep_unkeep_for_an_allow_group(self):
+        self.allow(PLUGIN_V1)
+        args = ("--data-dir", self.data)
+        ident = "allow-rules-plugin"
+        loader = importlib.machinery.SourceFileLoader("orch_migrate_cli2", CLI)
+        spec = importlib.util.spec_from_loader("orch_migrate_cli2", loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+
+        def run(*argv):
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, self.env, clear=True), contextlib.redirect_stdout(out):
+                rc = module.main(list(argv))
+            return rc, out.getvalue().strip()
+
+        self.assertEqual(run("list", ident, *args), (0, "%s: pending" % ident))
+        self.assertEqual(run("keep", ident, *args), (0, "kept: %s" % ident))
+        self.assertEqual(run("list", ident, *args), (0, "%s: kept" % ident))
+        self.assertEqual(run("unkeep", ident, *args), (0, "unkept: %s" % ident))
+        self.assertEqual(run("list", ident, *args), (0, "%s: pending" % ident))

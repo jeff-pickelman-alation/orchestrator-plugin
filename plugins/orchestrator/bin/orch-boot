@@ -150,7 +150,7 @@ def main(argv):
     update = pluginupdate.notice(ROOT, os.environ)
     if update:
         print(update)
-    try:  # the global auto-compact value this plugin no longer sets: told until the person reverts or keeps it
+    try:  # the global auto-compact value this plugin no longer sets, and the orc-settings re-run: told until answered
         pending = migrations.notice(os.environ, pointer.data_dir_for(args.data_dir, os.environ, __file__), lead="-> ")
     except Exception:
         pending = None

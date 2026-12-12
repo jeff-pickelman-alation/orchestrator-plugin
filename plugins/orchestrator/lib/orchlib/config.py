@@ -100,6 +100,11 @@ def inside(path, folder):
     return target is not None and any(_identity(a) == target for a in _ancestors(path))
 
 
+def user_settings_path(env):
+    """The user `settings.json` of the running session's config dir."""
+    return os.path.join(config_dir(env), "settings.json")
+
+
 def installed_plugins(directory):
     """The `plugins` map of `<directory>/plugins/installed_plugins.json` (`<name>@<marketplace>` to a list of
     entries), or {} when the file is missing, unreadable or not that shape. `directory` is a Claude config dir."""

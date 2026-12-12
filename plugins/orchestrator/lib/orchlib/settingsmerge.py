@@ -127,7 +127,7 @@ def render(data, old_text):
 
 
 def user_settings_path(env):
-    return os.path.join(config.config_dir(env), "settings.json")
+    return config.user_settings_path(env)
 
 
 def policy_path(env):

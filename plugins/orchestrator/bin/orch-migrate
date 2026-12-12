@@ -1,13 +1,23 @@
 #!/usr/bin/env python3
 """orch-migrate list | keep <ident> | unkeep <ident> [--data-dir <dir>]
 
-Answer the plugin's notice about a setting it used to change. The one ident is `autocompact-global`: Claude Code's
-auto-compact is off in the user settings for every session, which the plugin no longer does (it holds auto-compaction
-off only in orchestrator and seat sessions). `keep` records that the person wants it that way and ends the notice;
-`unkeep` brings the notice back. To turn auto-compact back on, the setup skill's step Auto-compact changes the setting.
+Answer the plugin's session-start notices. Three idents:
+
+  autocompact-global   Claude Code's auto-compact is off in the user settings for every session, which the plugin no
+                       longer does (it holds auto-compaction off only in orchestrator and seat sessions). `keep`
+                       records that the person wants it that way; the setup skill's step Auto-compact changes it.
+  allow-rules-plugin   the `/orc-settings` group of the plugin's commands, and
+  allow-rules-general  the group of read-only gh and Paradev commands: pending while the person accepted the group and
+                       the installed list adds or drops rules. `keep` records a decline, for this config dir's user
+                       settings.json only; `/orc-settings` runs it when the person says no to the group. A decline
+                       covers the list version then current: a later list that only adds rules stays quiet, one that
+                       drops a rule the person holds brings the notice back.
+
+`keep` ends the notice and `unkeep` brings it back.
 
   list     <ident>: pending | kept | clear   (one line per ident)
-  keep     kept: <ident>  |  not pending: <ident>  (nothing is written when there is nothing to keep)
+  keep     kept: <ident>  |  not pending: <ident>  (autocompact-global writes nothing when there is nothing to keep; an
+           allow group is always recorded)
   unkeep   unkept: <ident>  |  no keep record: <ident>
 
 Exit 0; 2 for bad input (one line on stderr), including a data dir that cannot be found.
@@ -19,7 +29,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import cliargs, migrations, pointer
+from orchlib import cliargs, config, migrations, pointer
 
 
 def main(argv):
@@ -37,29 +47,23 @@ def main(argv):
         p.error("cannot find the plugin data dir; pass --data-dir <dir>")
     idents = [args.ident] if args.ident else list(migrations.IDENTS)
     if args.verb == "list":
-        waiting = migrations.pending(os.environ, data_dir)
         for ident in idents:
-            state = "pending" if ident in waiting else ("kept" if migrations.kept(data_dir, ident) else "clear")
-            print("%s: %s" % (ident, state))
+            print("%s: %s" % (ident, migrations.ident_state(os.environ, data_dir, ident)))
         return 0
+    settings = config.user_settings_path(os.environ)
     if args.verb == "unkeep":
         try:
-            removed = migrations.unkeep(data_dir, args.ident)
+            removed = migrations.unkeep(data_dir, args.ident, settings)
         except OSError as exc:
             sys.stderr.write("orch-migrate: cannot remove the record: %s\n" % (exc.strerror or exc))
             return 2
         print(("unkept: %s" if removed else "no keep record: %s") % args.ident)
         return 0
-    waiting, found = migrations.pending_found(os.environ, data_dir)
-    if args.ident not in waiting or found is None:
-        print("not pending: %s" % args.ident)
-        return 0
     try:
-        migrations.keep(data_dir, args.ident, found[0], time.time())
+        print(migrations.keep_ident(os.environ, data_dir, args.ident, time.time()))
     except OSError as exc:
         sys.stderr.write("orch-migrate: cannot record the choice: %s\n" % (exc.strerror or exc))
         return 2
-    print("kept: %s" % args.ident)
     return 0
 
 

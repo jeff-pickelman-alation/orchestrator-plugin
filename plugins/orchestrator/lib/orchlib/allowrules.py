@@ -20,7 +20,8 @@ also writes `permissions.ask` entries for those shapes, and for a `$` (a value b
 rule text cannot see): ask outranks allow, so such a call still asks while `--repo <owner>/<repo>` does not
 (docs/platform-notes.md § gh reads and other hosts).
 
-Every list is data for `orch-settings-merge allow-rules`; nothing here reads or writes a file.
+Every list is data for `orch-settings-merge allow-rules` and for the session-start notice (`migrations`); nothing
+here reads or writes a file.
 """
 from __future__ import annotations
 

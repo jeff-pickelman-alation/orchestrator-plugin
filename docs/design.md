@@ -237,7 +237,8 @@ block, no continuation. Its own failure exits 0 and prints nothing.
 - Does not turn auto-compact off: the plugin holds it off in orchestrator and seat sessions only. When the user
   settings (or, while they are silent, the legacy `~/.claude.json`) hold `autoCompactEnabled: false`, it offers to
   revert it (the same write rules) or to keep it (`orch-migrate keep`), and a one-line notice repeats at session
-  startup, `/clear` and `orch-boot` until one of those happens. The legacy file is read, never written.
+  startup, `/clear` and `orch-boot` until one of those happens. A second notice line, for the `orc-settings` groups,
+  follows the same path (see below). The legacy file is read, never written.
 - Checks prerequisites and reports what is missing, installing nothing itself:
   - a workspace backend (Superset/Paradev or none);
   - `gh` signed in;
@@ -246,7 +247,11 @@ block, no continuation. Its own failure exits 0 and prints nothing.
 - **Profile drafting is a second entry, per repo.** It detects a repo's facts, drafts the shared profile (keyed items,
   each marked rule or default and sourced) and the person's own per-repo file, and writes each through
   `orch-settings-merge` with a diff and a yes. A personal-only skill goes in the personal file. Setup never commits.
-- Hands permissions to the **`orc-settings`** skill (step 4b; it also runs alone): three groups, each its own diff and
+- Hands permissions to the **`orc-settings`** skill (step 4b; it also runs alone; a session-start notice, one line at
+  `startup` and `/clear` and in `orch-boot`, asks for a re-run while a group the person accepted lacks rules the
+  installed lists name or holds a dropped one, and a no to the group, recorded per group and per `settings.json` through
+  `orch-migrate keep`, ends it for later additions and comes back for a later dropped rule; seat sessions are not
+  told at their start): three groups, each its own diff and
   yes (the records folder in `additionalDirectories`, the plugin's everyday commands, not those that close or re-seat a
   session, run a program, change who holds the address or message another effort, a read-only `gh` and Paradev list), in the user `settings.json` only, through `orch-settings-merge`. A command
   that can run a program or act on another session is split by subcommand and keeps asking; no git rule is offered

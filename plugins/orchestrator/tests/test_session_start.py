@@ -592,6 +592,173 @@ class NoticeTests(DispatcherCase):
         self.assertNotIn("systemMessage", self.out[0])
 
 
+class AllowRulesNoticeTests(DispatcherCase):
+    """The `/orc-settings` re-run notice rides the same one `systemMessage`. The shipped lists have only v1, so a v2 is
+    patched into the one HISTORY dict every allowrules default points at."""
+
+    def setUp(self):
+        super().setUp()
+        from orchlib import allowrules
+        v1 = ["Bash(orch-boot *)", "Bash(orc-boot *)"]
+        patcher = mock.patch.dict(allowrules.HISTORY, {"plugin": [(1, v1), (2, v1 + ["Bash(orch-mark *)"])],
+                                                       "general": [(1, ["Bash(gh pr view *)"])]}, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"permissions": {"allow": v1}}, fh)
+
+    def env(self, **extra):
+        hook = {"CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_ENTRYPOINT": "cli"}
+        hook.update(extra)
+        return super().env(**hook)
+
+    def messages(self):
+        return [o.get("systemMessage") for o in self.out if o.get("systemMessage")]
+
+    def test_notice_on_startup_and_clear_only(self):
+        for source in ("startup", "clear"):
+            self.out = []
+            self.start(source=source)
+            self.assertEqual(len(self.messages()), 1, source)
+            self.assertIn("/orc-settings", self.messages()[0])
+        for source in ("resume", "compact"):
+            self.out = []
+            self.start(source=source)
+            self.assertEqual(self.messages(), [], source)
+
+    def test_notice_skipped_for_headless_sessions(self):
+        self.start(env=self.env(CLAUDE_CODE_ENTRYPOINT="sdk-cli"))
+        self.assertEqual(self.messages(), [])
+        self.start()  # control
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_decline_stops_it(self):
+        from orchlib import migrations
+        self.start()
+        self.assertEqual(len(self.messages()), 1)  # control
+        migrations.keep_ident(self.env(), self.data, "allow-rules-plugin", 0)
+        self.out = []
+        self.start()
+        self.assertEqual(self.messages(), [])
+
+    def test_it_joins_the_other_notice_in_one_message(self):
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"autoCompactEnabled": False, "permissions": {"allow": ["Bash(orch-boot *)"]}}, fh)
+        self.start()
+        self.assertEqual(len(self.out), 1)
+        text = self.out[0]["systemMessage"]
+        self.assertIn("autoCompactEnabled", text)
+        self.assertIn("/orc-settings", text)
+
+    def test_a_marked_seat_session_is_not_told_but_an_unmarked_one_is(self):
+        self.start()
+        self.assertEqual(len(self.messages()), 1)  # control: the same session unmarked
+        self.out = []
+        activation.mark(self.data, SID)
+        self.start()
+        self.assertEqual(self.messages(), [])
+
+    def test_an_orchestrator_session_is_told_though_marked(self):
+        self.effort("a", session=SID)  # an online address names the session
+        activation.mark(self.data, SID)
+        self.start()
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_session_a_roster_row_could_claim_is_not_told_but_an_unlisted_new_seat_is_told_once(self):
+        wt = os.path.join(self.tmp, "wt")
+        os.makedirs(wt)
+        self.effort("a", rows=[("s", {"worktree": wt})])
+        self.start(cwd=wt)
+        self.assertEqual(self.messages(), [])  # a seat the roster lists: not told, though not yet marked
+        self.start(cwd=self.tmp, sid="22222222-2222-3333-4444-555555555555")  # control: no row claims it
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_slow_start_leaves_the_rerun_line_out_instead_of_scanning(self):
+        ticks = iter(range(0, 10000, 100))
+        self.start(clock=lambda: next(ticks))
+        self.assertEqual(self.messages(), [])
+        self.out = []
+        self.start()  # control: the same session at normal speed is told
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_cleared_seat_whose_pointer_was_set_by_a_marked_session_is_not_told(self):
+        proj = os.path.join(self.tmp, "proj")  # a pointer on HOME itself is never read
+        os.makedirs(proj)
+        target = os.path.join(self.tmp, "CONT.md")
+        open(target, "w").close()
+        pointer.write(self.data, proj, target, marked=True)
+        self.start(source="clear", cwd=proj)
+        self.assertEqual(self.messages(), [])
+        pointer.write(self.data, proj, target, marked=False)  # control: an unmarked pointer is told
+        self.start(source="clear", cwd=proj, sid="22222222-2222-3333-4444-555555555555")
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_seat_session_still_gets_the_autocompact_line(self):
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"autoCompactEnabled": False, "permissions": {"allow": ["Bash(orch-boot *)"]}}, fh)
+        activation.mark(self.data, SID)
+        self.start()
+        text = self.messages()[0]
+        self.assertIn("autoCompactEnabled", text)
+        self.assertNotIn("/orc-settings", text)
+
+    def test_a_decline_stays_silent_for_additions_and_returns_for_a_removal(self):
+        from orchlib import allowrules, migrations
+        v1 = ["Bash(orch-boot *)", "Bash(orc-boot *)"]
+        allowrules.HISTORY["plugin"] = [(1, v1 + ["Bash(orch-old *)"])]
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"permissions": {"allow": v1}}, fh)
+        migrations.keep_ident(self.env(), self.data, "allow-rules-plugin", 0)  # declined at v1
+        allowrules.HISTORY["plugin"].append((2, v1 + ["Bash(orch-new *)"]))  # v2 adds only
+        self.start()
+        self.assertEqual(self.messages(), [])
+        allowrules.HISTORY["plugin"].append((3, v1))  # v3 drops orch-old: the person holds it
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"permissions": {"allow": v1 + ["Bash(orch-old *)"]}}, fh)
+        self.start()
+        self.assertEqual(len(self.messages()), 1)
+        self.assertIn("1 to remove", self.messages()[0])
+        self.assertNotIn("to add", self.messages()[0])
+
+
+class ShippedListsNoticeTests(DispatcherCase):
+    """The real hook with the lists this plugin ships (not a patched history): a person who accepted the first lists
+    is told, and is quiet once the merge a re-run applies has been written."""
+
+    def run_hook(self, allow, ask):
+        with open(os.path.join(self.cfg, "settings.json"), "w") as fh:
+            json.dump({"permissions": {"allow": allow, "ask": ask}}, fh)
+        payload = {"hook_event_name": "SessionStart", "source": "startup", "session_id": "s", "cwd": self.tmp}
+        proc = subprocess.run([sys.executable, HOOK], input=json.dumps(payload), capture_output=True, text=True,
+                              env=dict(self.env(), CLAUDE_PLUGIN_DATA=self.data, CLAUDE_CODE_ENTRYPOINT="cli"), timeout=30)
+        self.assertEqual(proc.returncode, 0)
+        return json.loads(proc.stdout)["systemMessage"] if proc.stdout else ""
+
+    def test_a_first_list_acceptor_is_told_and_a_rerun_silences_it(self):
+        from orchlib import allowrules
+        v1 = {g: allowrules.HISTORY[g][0][1] for g in allowrules.GROUPS}
+        text = self.run_hook(v1["plugin"] + v1["general"], [])
+        self.assertIn("/orc-settings", text)
+        self.assertIn("the plugin's commands (2 to add, 4 to remove)", text)  # migrate list x2; resume-pointer, migrate x2
+        self.assertIn("(40 to add)", text)  # the general group's ask entries
+        allow, ask = v1["plugin"] + v1["general"], []
+        for group in allowrules.GROUPS:  # what a yes to each group writes
+            allow = allowrules.merge(allow, group)[0]
+            ask = allowrules.merge(ask, group, key="ask")[0]
+        self.assertEqual(self.run_hook(allow, ask), "")
+
+    def test_a_current_acceptor_is_quiet(self):
+        from orchlib import allowrules
+        self.assertEqual(self.run_hook(allowrules.rules("plugin") + allowrules.rules("general"),
+                                       allowrules.rules("general", key="ask")), "")
+
+    def test_a_missing_ask_entry_alone_is_told_and_counts_as_to_add(self):
+        from orchlib import allowrules
+        ask = allowrules.rules("general", key="ask")
+        text = self.run_hook(allowrules.rules("plugin") + allowrules.rules("general"), ask[1:])
+        self.assertIn("(1 to add)", text)
+
+
 class RearmTests(DispatcherCase):
     """A compaction ends the hold: the soft record and the notice tiers of a marked session are removed, so the hold
     is off until the next notice and the notices fire again on the way back up."""

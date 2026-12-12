@@ -26,6 +26,11 @@ Run it alone (`/orc-settings`, or `/orch-settings`) whenever you like; setup run
 it cannot tell which permission mode a person runs in, and with permissions bypassed there is no prompt to end. A second
 run with nothing new prints `no change` for each group.
 
+A session-start notice says when to run it again: while a group the person accepted (one of its rules is in the file)
+lacks rules the installed plugin lists (an `ask` entry it lacks counts, since it is a protection), or holds one it dropped, every `startup` and `/clear` says so in one line and names this command, until the person runs it or answers no.
+A no to that group here stops the notice for it (step 4), in this config folder only; it stays quiet when a later
+release only adds rules, and comes back if a later release drops a rule the person still has. Seat sessions are not told at their start.
+
 ## The rules for every write
 
 Before the first write, Read the `orchestrator-setup` skill's file (`${CLAUDE_SKILL_DIR}/../orchestrator-setup/SKILL.md`), its
@@ -126,7 +131,23 @@ effort's: whatever is on that screen, a secret included.
 
 Then `orch-settings-merge plan allow-rules general`.
 
-### 4. Report
+### 4. Record the answers, then report
+
+For the plugin group and the gh and Paradev group, record the answer so the session-start notice follows it
+(`orch-migrate`, which keeps a record per group and per `settings.json` in the plugin's data folder):
+
+- A **no** to a group: `orch-migrate keep allow-rules-plugin` or `orch-migrate keep allow-rules-general`. It writes the
+  record whether or not the notice is showing now, because one rule of a group written by hand reads as having accepted
+  it once a later release adds rules. Silence is not a no: write nothing.
+- A **yes** that the apply carried out, or a plan that printed `no change`: `orch-migrate unkeep allow-rules-<group>`
+  (`unkept` or `no keep record` are both fine). Never after a refused apply: nothing was written, and an earlier no
+  stands.
+- The commands print one line; relay it only when it is an error. A record that cannot be written (exit 2, for example
+  an in-place plugin with no data folder) is one line to the person, and the group's answer stands: go on.
+- `orch-migrate keep` and `unkeep` are not in the pre-allowed plugin group, so the person is asked to approve each
+  call: say that it only records their answer.
+
+Then the report.
 
 Read the settings file back and show the person the lines this run added or removed under `permissions.allow` and
 `permissions.ask`, and the `permissions.additionalDirectories` list. Then one line per group: what was added or removed (counts), the backup path,
