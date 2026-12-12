@@ -15,7 +15,7 @@ import closeguard
 import orcname
 import paradevws
 import screens
-from paradevws import Stop, agent_states, json_of, panes_of
+from paradevws import Stop, agent_states, json_of, panes_of, tag_set
 
 UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 ME_TERMINAL = re.compile(r"\bterminal\W{0,3}(%s)" % UUID)
@@ -228,12 +228,6 @@ def background_panes(listing):
     if not active or active not in [tab.get("id") for tab in tabs]:
         return set()
     return set(pane["id"] for tab in tabs if tab.get("id") != active for pane in tab.get("panes") or [])
-
-
-def tag_set(value):
-    if isinstance(value, list):
-        return set(str(v).strip() for v in value)
-    return set(t.strip() for t in str(value or "").split(",") if t.strip())
 
 
 class Reader:
@@ -541,7 +535,7 @@ def run(args):
             print("  focus it: superset panes focus --workspace %s --pane %s --json" % (wid, shown[0]))
         # the exact `me` line for this session: the row names this terminal (and its pane when one shows it), never
         # the predecessor's
-        print("  roster: orch-roster --dir %s me --name <name> --workspace %s --terminal %s%s" % (
+        print("  roster: orch-roster me --dir %s --name <name> --workspace %s --terminal %s%s" % (
             shlex.quote(records), shlex.quote(wid), shlex.quote(own),
             " --pane %s" % shlex.quote(shown[0]) if len(shown) == 1 else ""))
     else:

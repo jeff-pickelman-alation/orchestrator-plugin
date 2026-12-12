@@ -51,6 +51,13 @@ def entries(timeout=60):
     return [e for e in listing if isinstance(e, dict)]
 
 
+def tag_set(value):
+    """The tags of a workspace listing entry: a list, or a comma-separated string."""
+    if isinstance(value, list):
+        return set(str(v).strip() for v in value)
+    return set(t.strip() for t in str(value or "").split(",") if t.strip())
+
+
 def same_dir(path, here):
     try:
         return os.path.samefile(path, here)

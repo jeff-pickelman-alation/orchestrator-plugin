@@ -219,6 +219,124 @@ class WriteTests(Records):
         self.assertEqual(r.seat("n")["dispatched"], "2026-12-03T01:02:03Z")
 
 
+class BroadWorktreeTests(Records):
+    """A row's `worktree=` is plain text any session can write; a hook later matches every session's cwd against it,
+    so a worktree that covers every project is refused, as `orch-resume-pointer` refuses one."""
+
+    def broad(self):
+        home = os.path.expanduser("~")
+        config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(home, ".claude")
+        return ["/", os.path.dirname(home), home, config]
+
+    def test_the_edit_refuses_a_worktree_that_covers_every_project_in_any_spelling(self):
+        home = os.path.expanduser("~")
+        spellings = self.broad() + [home + "/", os.path.join(home, "x", ".."), "/nonexistent/../", "//"]
+        for path in spellings:
+            r = roster.parse(BASE)
+            for call in (lambda r=r, path=path: roster.add(r, "c", {"from": "c", "worktree": path}),
+                         lambda r=r, path=path: roster.set_seat(r, "a", {"worktree": path})):
+                with self.assertRaises(roster.RosterError, msg=path) as raised:
+                    call()
+                self.assertIn("worktree", str(raised.exception))
+        # control: a project folder below home is taken
+        roster.add(roster.parse(BASE), "c", {"from": "c", "worktree": os.path.join(home, "proj")})
+
+    def test_add_and_set_refuse_it_and_leave_the_file_alone(self):
+        self.put(BASE)
+        for path in self.broad():
+            for args in (("add", "c", "from=c-from", "worktree=" + path), ("set", "a", "worktree=" + path)):
+                res = self.run_cli(*args)
+                self.assertEqual(res.returncode, 2, args)
+                self.assertIn("worktree", res.stderr)
+        self.assertEqual(self.get(), BASE)
+
+    def test_a_hand_written_row_still_reads_so_it_hides_no_other_seat(self):
+        """The hooks skip such a row; refusing it at parse would make the whole effort's roster unreadable."""
+        self.put("seat name=a from=a worktree=/\nseat name=b from=b worktree=/b/wt\n")
+        res = self.run_cli("check")
+        self.assertEqual((res.returncode, res.stdout.strip()), (0, "roster ok: 2 seats, 0 retired, 0 prs"))
+
+
+class MatchableWorktreeTests(unittest.TestCase):
+    def test_only_a_checkout_root_may_claim_sessions(self):
+        from orchlib import config
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = os.path.join(tmp, "worktrees")
+            os.makedirs(os.path.join(folder, "one", ".git"))
+            self.assertFalse(config.matchable_worktree(folder))  # a folder of worktrees: no `.git` of its own
+            self.assertTrue(config.matchable_worktree(os.path.join(folder, "one")))
+            self.assertFalse(config.matchable_worktree(os.path.join(tmp, "absent")))  # not yet created
+            self.assertFalse(config.matchable_worktree("/"))
+
+
+class DirAfterVerbTests(Records):
+    """A permission rule matches the command text by prefix, so the verb comes first and `--dir` after it; the older
+    `--dir` before the verb still works."""
+
+    def run_after(self, verb, *args):
+        return subprocess.run([sys.executable, CLI, verb, "--dir", self.dir] + list(args), capture_output=True,
+                              text=True)
+
+    def test_every_verb_takes_dir_after_it(self):
+        self.put(BASE)
+        for verb, args in (("check", ()), ("show", ()), ("me", ("--name", "orch")), ("add", ("c", "from=c-from")),
+                           ("set", ("c", "slice=s")), ("retire", ("c",)), ("purge", ("c",)),
+                           ("launched", ("T77", "of=a")), ("pr add", ("9", "repo=o/r")),
+                           ("pr set", ("9", "ready=yes")), ("pr remove", ("9",))):
+            res = self.run_after(*verb.split(), *args)
+            self.assertEqual(res.returncode, 0, (verb, res.stderr))
+
+    def test_both_orders_give_the_same_result(self):
+        self.put(BASE)
+        before = self.run_cli("set", "b", "slice=x")
+        mid = self.get()
+        self.put(BASE)
+        after = self.run_after("set", "b", "slice=x")
+        self.assertEqual((before.returncode, after.returncode, self.get()), (0, 0, mid))
+
+    def test_two_different_dirs_after_the_verb_are_refused(self):
+        self.put(BASE)
+        res = self.run_after("set", "b", "slice=x", "--dir", self.dir + "-other")
+        self.assertEqual((res.returncode, "--dir given twice" in res.stderr), (2, True))
+        self.assertEqual(self.get(), BASE)
+        same = self.run_after("set", "b", "slice=x", "--dir", self.dir)  # the same value twice is no conflict
+        self.assertEqual(same.returncode, 0, same.stderr)
+
+    def test_a_dir_before_the_verb_survives_a_verb_without_one(self):
+        self.put(BASE)
+        self.assertEqual(self.run_cli("show").stdout, BASE)  # `--dir` given only before the verb
+        res = subprocess.run([sys.executable, CLI, "show"], capture_output=True, text=True)
+        self.assertEqual((res.returncode, "--dir is required" in res.stderr), (2, True))
+
+    def test_two_different_dirs_are_refused(self):
+        self.put(BASE)
+        res = subprocess.run([sys.executable, CLI, "--dir", self.dir, "set", "--dir", self.dir + "x", "b", "slice=x"],
+                             capture_output=True, text=True)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("twice", res.stderr)
+        self.assertEqual(self.get(), BASE)
+
+    def test_dir_cannot_be_abbreviated_after_a_verb(self):
+        self.put(BASE)
+        self.assertEqual(self.run_after("set", "b", "slice=x").returncode, 0)
+        res = subprocess.run([sys.executable, CLI, "set", "--di", self.dir, "b", "slice=y"], capture_output=True,
+                             text=True)
+        self.assertEqual(res.returncode, 2)
+
+    def test_dir_between_the_name_and_the_fields_is_refused_not_misread(self):
+        self.put(BASE)
+        res = subprocess.run([sys.executable, CLI, "set", "b", "--dir", self.dir, "slice=x"], capture_output=True,
+                             text=True)
+        self.assertEqual(res.returncode, 2)
+        self.assertEqual(self.get(), BASE)
+
+    def test_find_needs_no_dir_either_way(self):
+        res = subprocess.run([sys.executable, CLI, "find", "--terminal", "T1", "--root", self.dir],
+                             capture_output=True, text=True)
+        self.assertEqual((res.returncode, res.stdout.strip()), (1, "none"))
+
+
 class CliTests(Records):
     def test_check_and_show(self):
         self.put(BASE)

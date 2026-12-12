@@ -41,7 +41,7 @@ partner sees which seat waits, not only how many. Nobody runs a command for it: 
   session last put on it (`idle` for a session that is not a seat there), so a turn that changes nothing calls no
   `superset` at all, and a prompt asks the core only when that cache does not say `idle`. A session that put the mark
   on a row it no longer holds (retired, or its roster row moved) takes it off at its next event.
-- **Your own hook, at each of your turn ends,** puts every seat row right from the roster (`ORCH_HOOK_SYNC_SEATS`):
+- **Your own hook, at each of your turn ends,** puts every seat row that carries your effort's tag right from the roster (`ORCH_HOOK_SYNC_SEATS`; the tag is the one your own workspace is named for, so a workspace not yet named and tagged for the effort reconciles nothing, and a row naming a workspace without the tag is left alone):
   it adds the mark to a waiting seat's row its own hook missed and strips it from one that no longer waits, from a
   retired row, and from a dead seat's once its entry has moved (its `SessionEnd`, or `orch-check-in`). It uses the
   listing your own `? ` mark already reads, and its renames share what is left of the hook's time: rows left over

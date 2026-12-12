@@ -177,8 +177,9 @@ orchestrator's nor a seat's. The hooks therefore start their Python only where t
 - **The watch** covers the gap before a seat can be marked. A seat's session starts before its roster row carries
   its terminal, so the one SessionStart dispatcher (`hooks/session_start.py`, ungated and synchronous: Claude Code
   waits for it before the first prompt's hooks) tests each `online` or `reseating` effort's roster for a row that
-  could be this session's: terminal equal, working directory inside the row's worktree, or dispatched in the last 15
-  minutes from a backend terminal. A hit writes `watch/<session id>/<origin>`, which opens the `state` gate so the
+  could be this session's: terminal equal, working directory inside a row's worktree (a checkout root, not a folder
+  of worktrees, `/` or `$HOME`), or dispatched in the last 15 minutes from a backend terminal (that match identifies
+  nothing, so one dispatch opens a watch for the first session only, and it alone does not make a session a seat). A hit writes `watch/<session id>/<origin>`, which opens the `state` gate so the
   session's state is recorded; `orch-check-in` then marks it or releases the entry. Headless sessions are never
   watched.
 - **Dispatcher limits.** The dispatcher prints before it does anything slow, skips a stage that would start more than

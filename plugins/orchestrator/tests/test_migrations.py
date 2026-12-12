@@ -289,8 +289,10 @@ class ShippedPluginListTests(MigrationCase):
         self.allowrules = allowrules
         self.v2 = allowrules._plugin_rules(allowrules._PLUGIN_V2_SAFE)
         self.dropped = ["Bash(orch-boot *)", "Bash(orc-boot *)", "Bash(orch-inbox waiting *)",
-                        "Bash(orc-inbox waiting *)", "Bash(orch-questions hook-sync *)", "Bash(orc-questions hook-sync *)"]
-        self.added = ["Bash(%s-inbox waiting %s *)" % (p, w) for w in ("on", "off", "list") for p in ("orch", "orc")]
+                        "Bash(orc-inbox waiting *)", "Bash(orch-questions hook-sync *)", "Bash(orc-questions hook-sync *)",
+                        "Bash(orch-roster *)", "Bash(orc-roster *)"]
+        self.added = (["Bash(%s-inbox waiting %s *)" % (p, w) for w in ("on", "off", "list") for p in ("orch", "orc")]
+                      + ["Bash(%s-roster %s *)" % (p, w) for w in ("show", "check", "find") for p in ("orch", "orc")])
 
     def test_v2_holds_the_rules_v3_drops(self):
         for rule in self.dropped:
@@ -302,16 +304,27 @@ class ShippedPluginListTests(MigrationCase):
         st = self.allowrules.status(self.v2, "plugin")
         self.assertEqual(sorted(st["missing"]), sorted(self.added))
         self.assertEqual(sorted(st["stale"]), sorted(self.dropped))
-        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (6, 6)})
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (12 + 22, 8)})
         text = migrations.notice(self.env, self.data, managed_path=self.managed)
-        self.assertIn("the plugin's commands (6 to add, 6 to remove)", text)
+        self.assertIn("the plugin's commands (34 to add, 8 to remove)", text)
         self.assertIn("/orc-settings", text)
         merged, _added, removed = self.allowrules.merge(list(self.v2), "plugin")
         for rule in self.dropped:
             self.assertIn(rule, removed)
             self.assertNotIn(rule, merged)
-        # control: the re-run's result silences the notice
+        # control: the re-run's result silences the notice, only once its ask entries are written too
         self.write("settings.json", {"permissions": {"allow": merged}})
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (22, 0)})
+        asks = self.allowrules.merge([], "plugin", key="ask")[0]
+        self.write("settings.json", {"permissions": {"allow": merged, "ask": asks}})
+        self.assertNotIn("allow-rules-plugin", migrations.allow_groups(self.env, self.data)[1])
+
+    def test_a_decline_recorded_at_v3_still_shows_the_whole_roster_rule_v4_dropped(self):
+        v3 = self.allowrules._plugin_rules(self.allowrules._PLUGIN_V3_SAFE)
+        self.write("settings.json", {"permissions": {"allow": v3}})
+        migrations.keep(self.data, "allow-rules-plugin", self.settings(), 0, latest=3)
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (0, 2)})
+        migrations.keep(self.data, "allow-rules-plugin", self.settings(), 0, latest=4)  # control: a decline at v4
         self.assertNotIn("allow-rules-plugin", migrations.allow_groups(self.env, self.data)[1])
 
     def test_a_decline_recorded_at_v2_still_shows_the_rules_v3_dropped(self):
@@ -319,9 +332,9 @@ class ShippedPluginListTests(MigrationCase):
         so the notice comes back with only the removals."""
         self.write("settings.json", {"permissions": {"allow": list(self.v2)}})
         migrations.keep(self.data, "allow-rules-plugin", self.settings(), 0, latest=2)
-        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (0, 6)})
-        # control: a decline that already covers v3 stays silent
-        migrations.keep(self.data, "allow-rules-plugin", self.settings(), 0, latest=3)
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (0, 8)})
+        # control: a decline that already covers v4 stays silent
+        migrations.keep(self.data, "allow-rules-plugin", self.settings(), 0, latest=4)
         self.assertNotIn("allow-rules-plugin", migrations.allow_groups(self.env, self.data)[1])
 
 

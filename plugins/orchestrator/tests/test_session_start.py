@@ -393,9 +393,9 @@ if __name__ == "__main__":
 # ---- the dispatcher's rules --------------------------------------------------------------------------------------
 
 SID = "11111111-2222-3333-4444-555555555555"
-def fresh():
+def fresh(ago=60):
     """A `dispatched` stamp a minute old, read when the test runs: the full suite takes longer than the launch window."""
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 60))
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - ago))
 OLD = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 3 * 3600))
 
 
@@ -678,11 +678,18 @@ class AllowRulesNoticeTests(DispatcherCase):
 
     def test_a_session_a_roster_row_could_claim_is_not_told_but_an_unlisted_new_seat_is_told_once(self):
         wt = os.path.join(self.tmp, "wt")
-        os.makedirs(wt)
+        os.makedirs(os.path.join(wt, ".git"))
         self.effort("a", rows=[("s", {"worktree": wt})])
         self.start(cwd=wt)
         self.assertEqual(self.messages(), [])  # a seat the roster lists: not told, though not yet marked
         self.start(cwd=self.tmp, sid="22222222-2222-3333-4444-555555555555")  # control: no row claims it
+        self.assertEqual(len(self.messages()), 1)
+
+    def test_a_launch_window_watch_alone_does_not_hide_the_notice(self):
+        """A row with only `dispatched=` opens a C4 watch for a backend session; that is no proof of a seat."""
+        self.effort("a", rows=[("s", {"dispatched": fresh()})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.assertTrue(activation.is_watched(self.data, SID))
         self.assertEqual(len(self.messages()), 1)
 
     def test_a_slow_start_leaves_the_rerun_line_out_instead_of_scanning(self):
@@ -751,9 +758,10 @@ class ShippedListsNoticeTests(DispatcherCase):
         v1 = {g: allowrules.HISTORY[g][0][1] for g in allowrules.GROUPS}
         text = self.run_hook(v1["plugin"] + v1["general"], [])
         self.assertIn("/orc-settings", text)
-        # to add: migrate list and inbox waiting on|off|list (x2 spellings); to remove: v1's resume-pointer and migrate,
-        # and v3's dropped boot, inbox waiting and questions hook-sync (x2)
-        self.assertIn("the plugin's commands (8 to add, 10 to remove)", text)
+        # to add: migrate list, inbox waiting on|off|list and roster show|check|find (x2 spellings) plus 22 ask entries
+        # (the roster's writes and the flag-first spellings); to remove: v1's resume-pointer and migrate, v3's dropped
+        # boot, inbox waiting and questions hook-sync, and the whole `roster` rule (x2)
+        self.assertIn("the plugin's commands (36 to add, 12 to remove)", text)
         self.assertIn("(40 to add)", text)  # the general group's ask entries
         allow, ask = v1["plugin"] + v1["general"], []
         for group in allowrules.GROUPS:  # what a yes to each group writes
@@ -764,7 +772,8 @@ class ShippedListsNoticeTests(DispatcherCase):
     def test_a_current_acceptor_is_quiet(self):
         from orchlib import allowrules
         self.assertEqual(self.run_hook(allowrules.rules("plugin") + allowrules.rules("general"),
-                                       allowrules.rules("general", key="ask")), "")
+                                       allowrules.rules("plugin", key="ask") + allowrules.rules("general", key="ask")),
+                         "")
 
     def test_a_missing_ask_entry_alone_is_told_and_counts_as_to_add(self):
         from orchlib import allowrules
@@ -838,6 +847,7 @@ class CandidacyTests(DispatcherCase):
     def test_c3_cwd_in_worktree(self):
         wt = os.path.join(self.tmp, "wt")
         os.makedirs(os.path.join(wt, "sub"))
+        os.makedirs(os.path.join(wt, ".git"))
         self.effort("a", rows=[("s", {"worktree": wt})])
         self.start(cwd=os.path.join(wt, "sub"))
         self.assertEqual(activation.watched(self.data, SID)[0].criterion, "c3")
@@ -883,6 +893,63 @@ class CandidacyTests(DispatcherCase):
         self.effort("a", roster_text="retired name=s terminal=T1\n")
         self.start(env=self.env(SUPERSET_TERMINAL_ID="T1"))
         self.assertEqual(self.watched_paths(), [])
+
+    def test_c4_claims_a_row_for_the_first_session_only(self):
+        """A launch-window match identifies nothing: a second session in a backend terminal is not watched for a row
+        the first one claimed, and the first still is on its own resume."""
+        self.effort("a", rows=[("s", {"dispatched": fresh()})])
+        other = "22222222-2222-3333-4444-555555555555"
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8"))
+        self.assertEqual(self.watched_paths(), ["a"])
+        self.assertEqual(self.watched_paths(other), [])
+        self.assertFalse(activation.is_watched(self.data, other))
+        self.start("resume", env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.assertEqual(self.watched_paths(), ["a"])
+
+    def test_a_second_seat_dispatched_in_the_same_effort_is_still_watched(self):
+        """Two rows dispatched a minute apart: the first session claims row `s`; the next must reach row `t`."""
+        self.effort("a", roster_text="seat name=s from=s dispatched=%s\nseat name=t from=t dispatched=%s\n" % (fresh(), fresh(50)))
+        other = "22222222-2222-3333-4444-555555555555"
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8"))
+        self.assertEqual([o.row for o in activation.watched(self.data, other)], ["t"])
+
+    def test_a_terminal_row_wins_over_a_launch_window_row(self):
+        self.effort("a", roster_text="seat name=s from=s dispatched=%s\nseat name=t from=t terminal=T8\n" % fresh())
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T8"))
+        self.assertEqual([(o.row, o.criterion) for o in activation.watched(self.data, SID)], [("t", "c1")])
+
+    def test_releasing_the_claimants_watch_hands_the_claim_back(self):
+        self.effort("a", rows=[("s", {"dispatched": fresh()})])
+        other = "22222222-2222-3333-4444-555555555555"
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        origin = activation.watched(self.data, SID)[0]
+        self.assertTrue(os.listdir(os.path.join(self.data, "claim")))
+        activation.unclaim(self.data, other, origin)  # not the claimant: nothing changes
+        self.assertTrue(os.listdir(os.path.join(self.data, "claim")))
+        self.assertTrue(activation.release(self.data, SID, origin.path))  # check-in's release of the watch entry
+        self.assertEqual(os.listdir(os.path.join(self.data, "claim")), [])
+        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8"))
+        self.assertEqual(self.watched_paths(other), ["a"])
+
+    def test_an_empty_claim_left_by_a_killed_hook_does_not_lock_the_row(self):
+        self.effort("a", rows=[("s", {"dispatched": fresh()})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        origin = activation.watched(self.data, SID)[0]
+        open(activation._claim_path(self.data, origin), "w").close()
+        other = "22222222-2222-3333-4444-555555555555"
+        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8"))
+        self.assertEqual(self.watched_paths(other), ["a"])
+
+    def test_a_new_dispatch_of_the_row_is_a_new_claim(self):
+        """A re-seat or a reused workspace rewrites `dispatched=`; the next session after it may claim the row."""
+        other = "22222222-2222-3333-4444-555555555555"
+        self.effort("a", rows=[("s", {"dispatched": fresh()})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.effort("a", rows=[("s", {"dispatched": fresh(30)})])
+        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8"))
+        self.assertEqual(self.watched_paths(other), ["a"])
 
     def test_c4_origin_is_not_the_launching_effort(self):
         self.effort("a", rows=[("s", {"dispatched": fresh()})])

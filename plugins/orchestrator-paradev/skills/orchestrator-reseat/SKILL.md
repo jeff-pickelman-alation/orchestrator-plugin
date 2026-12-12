@@ -156,7 +156,7 @@ needs no `paradev-adapter` text for it:
    no other roster row or records folder naming it; it has no age bound, and its `close:` line goes through `orch-close`
    like the others. An address
    with a `prev_terminal` and no `handover_since` (written before the field) gets the screen path only.
-3. `orch-roster --dir <records> me --name <name> --workspace "$SUPERSET_WORKSPACE_ID" --terminal <own terminal>`, after step 2 has read the predecessor's terminal, so the
+3. `orch-roster me --dir <records> --name <name> --workspace "$SUPERSET_WORKSPACE_ID" --terminal <own terminal>`, after step 2 has read the predecessor's terminal, so the
    `retired-terminal` row it writes keeps the predecessor a candidate. `orch-own-workspace` prints the whole line
    (`roster:`), with your own terminal and, when one pane shows it, `--pane`; pass `--pane` yourself only for that pane
    (a terminal shown in no pane yet gets no `--pane`: re-run `orch-own-workspace` once its tab is open for the new line).

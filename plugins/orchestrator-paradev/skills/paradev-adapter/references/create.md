@@ -24,7 +24,7 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    that is already there is the one to use: don't make a second. Then check the unfiltered list's `branch` fields: a
    workspace under any tag that holds your branch is one a create reuses (observed; whether anything else also
    triggers reuse isn't probed, so step 5's check stays the authority).
-4. **Add the seat's row first** (so its first turn's state file is not older than `dispatched`): `orch-roster --dir <records> add <name> from=<the exact --from the dispatch names> dispatched=now`. Then `superset workspaces create --local --project <project id> --name <domain>-<slice> --branch <branch>
+4. **Add the seat's row first** (so its first turn's state file is not older than `dispatched`): `orch-roster add --dir <records> <name> from=<the exact --from the dispatch names> dispatched=now`. Then `superset workspaces create --local --project <project id> --name <domain>-<slice> --branch <branch>
    --skip-branch-prefix --tag <domain> --agent <preset> --model <a model name the launcher accepts> --prompt "Read <dispatch path> and
    follow it." --json`. A new branch starts from `--base-branch` (default: the project's default branch). A review seat for a PR whose head is not your partner's alone: leave `--base-branch` at the default (the repo's default branch as the forge reads it), never the PR's head branch and never the PR's base when that base is another unmerged branch (a stacked PR): a checkout of either loads its `CLAUDE.md`, settings and hooks into the seat and runs its workspace setup. The model is
    the one the core's seat-model rule chose for the next stretch. `--skip-branch-prefix` makes `--branch` be used
@@ -46,12 +46,12 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    brief as its close-out baseline, and name the file on the roster row as `baseline=<path>` and in your *Carried to the partner*. Never
    start it as a second session in your own workspace: the own-workspace step reports any other terminal there as
    presumed your partner's.
-5. Read the result before anything else. **`alreadyExists: true` means the create reused the existing workspace that
+5. Read the result before anything else. (A workspace the create reused or a session you adopted is not tagged by the create: add `--tag <domain>` to it with `superset workspaces update <id> --local --tag <domain>` before you write its row's `workspace=`, or the turn-end hook never puts its seat mark right; `--tag` replaces the whole tag set, so pass every tag the workspace should keep.) **`alreadyExists: true` means the create reused the existing workspace that
    holds that branch, and still started your agent in it with your prompt.** Observed: the result carries the
    existing workspace's id and name (your `--name` is dropped) and a new `agents[0].sessionId`, and that session runs
    your prompt in the existing worktree. List its terminals at once (`superset terminals list --workspace <id>
    --local --json`). If that workspace isn't this slice's on your roster, record and close the terminal your create started
-   (`agents[0].sessionId`): `orch-roster --dir <records> launched <sessionId> of=<your name> workspace=<workspace.id>` first,
+   (`agents[0].sessionId`): `orch-roster launched --dir <records> <sessionId> of=<your name> workspace=<workspace.id>` first,
    then `orch-close` (§ Close through the pane in `SKILL.md`; the launch row is what lets the guard close that one
    terminal in a workspace that is not yours, within 30 minutes), check that tree's
    `git status --porcelain`, and tell your partner. **One that isn't on your roster isn't yours,** whatever its name: don't dispatch into it, add it or close

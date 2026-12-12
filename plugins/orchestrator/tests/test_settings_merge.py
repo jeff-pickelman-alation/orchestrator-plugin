@@ -399,8 +399,8 @@ class MergeCase(unittest.TestCase):
         self.write(self.user, {"theme": "dark"})
         before = self.read(self.user)
         out = self.run_cli("plan", "allow-rules", "plugin").stdout
-        self.assertIn('+      "Bash(orch-roster *)",', out)
-        self.assertIn('+      "Bash(orc-roster *)",', out)
+        self.assertIn('+      "Bash(orch-mark *)",', out)
+        self.assertIn('+      "Bash(orc-mark *)",', out)
         self.assertNotIn("orch-close", out)
         self.assertEqual(self.read(self.user), before)
         self.assertEqual(glob.glob(self.user + ".bak-*"), [])
@@ -452,8 +452,9 @@ class MergeCase(unittest.TestCase):
         self.assertEqual(perms["deny"], ["Bash(rm *)"])
         self.assertEqual(perms["allow"], allowrules.rules("general"))
         self.assertIn("no change", self.run_cli("apply", "allow-rules", "general").stdout)
-        self.run_cli("apply", "allow-rules", "plugin")  # the plugin group has no ask entries and leaves these alone
-        self.assertEqual(json.loads(self.read(self.user))["permissions"]["ask"], perms["ask"])
+        self.run_cli("apply", "allow-rules", "plugin")  # the plugin group's ask entries (the roster's writes) join, none go
+        self.assertEqual(json.loads(self.read(self.user))["permissions"]["ask"],
+                         perms["ask"] + allowrules.rules("plugin", key="ask"))
 
     def test_allow_rules_an_ask_that_is_not_a_list_is_refused_and_left_alone(self):
         self.write(self.user, {"permissions": {"ask": "Bash(ls)"}})
@@ -473,13 +474,13 @@ class MergeCase(unittest.TestCase):
         self.assertFalse(set(old) & set(allow))
 
     def test_allow_rules_a_rule_also_under_ask_or_deny_is_noted(self):
-        self.write(self.user, {"permissions": {"ask": ["Bash(orch-roster:*)"], "deny": ["Bash(gh pr view *)"]}})
+        self.write(self.user, {"permissions": {"ask": ["Bash(orch-mark:*)"], "deny": ["Bash(gh pr view *)"]}})
         plan = self.run_cli("plan", "allow-rules", "plugin").stdout
-        self.assertIn("note: Bash(orch-roster *) is also in permissions.ask of %s" % self.user, plan)
+        self.assertIn("note: Bash(orch-mark *) is also in permissions.ask of %s" % self.user, plan)
         self.run_cli("apply", "allow-rules", "plugin")
         again = self.run_cli("plan", "allow-rules", "plugin").stdout  # a no-change plan still says it
         self.assertIn("no change", again)
-        self.assertIn("note: Bash(orch-roster *) is also in permissions.ask", again)
+        self.assertIn("note: Bash(orch-mark *) is also in permissions.ask", again)
         general = self.run_cli("plan", "allow-rules", "general").stdout
         self.assertIn("note: Bash(gh pr view *) is also in permissions.deny", general)
 

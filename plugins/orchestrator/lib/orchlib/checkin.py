@@ -67,13 +67,14 @@ def candidates(states, row):
     terminal = row.get("terminal")
     worktree = row.get("worktree")
     dispatched = prwatchstate.epoch_or_none(row["dispatched"]) if row.get("dispatched") else None
+    usable = bool(worktree) and config.matchable_worktree(worktree)  # one look, not one per state file
     cands = []
     for st in states:
         if terminal:
             ids = [st.get("terminal")] + [t["id"] for t in _terminals_before(st)]
             if terminal not in ids:
                 continue
-        elif not (worktree and isinstance(st.get("cwd"), str) and procs.in_tree(st["cwd"], worktree)):
+        elif not (usable and isinstance(st.get("cwd"), str) and procs.in_tree(st["cwd"], worktree)):
             continue
         at = prwatchstate.epoch_or_none(st.get("at"))
         if at is None or (dispatched is not None and at < dispatched):
@@ -82,6 +83,12 @@ def candidates(states, row):
             continue
         cands.append(st)
     return cands
+
+
+def terminals_of(states, row):
+    """The terminal ids (cleaned, sorted) of a row's live candidate sessions: the ids a backend hint can offer."""
+    return sorted({_clean(c["terminal"], 128) for c in candidates(states, row)
+                   if c.get("event") != "end" and isinstance(c.get("terminal"), str) and c["terminal"]})
 
 
 def choose(states, row, snap):
@@ -93,8 +100,11 @@ def choose(states, row, snap):
     if len(cands) == 1:
         return cands[0], "ok", 1
     # With a terminal on the row the rank below tells the live holder from an ended earlier session, so an unknown
-    # marker needs no extra doubt; with only a worktree match nothing ranks them, so several files stay ambiguous.
+    # marker needs no extra doubt; with only a worktree match nothing ranks them, so several live files stay ambiguous.
     if not terminal:
+        live = [st for st in cands if st.get("event") != "end"]
+        if len(live) == 1:  # the others ended (a `/clear`'s old file): the one live session is the seat's
+            return live[0], "ok", 1
         return None, "ambiguous", len(cands)
     ranked = []
     for st in cands:
@@ -326,20 +336,15 @@ def seat_io(row, terminal, runner):
 
 
 def mark_seats(data_dir, states, seats, choices, now):
-    """Mark the session each seat row chose, and in the worktree-ambiguous case (no terminal on the row) every
-    live candidate. `{seat name: True}` when its session was marked: `ok` rows only; a `none` or `ambiguous` row, or
-    a failed mark, reads False (the row prints `marker=no`)."""
+    """Mark the session each seat row chose. `{seat name: True}` when its session was marked: `ok` rows only; a `none`
+    or `ambiguous` row, or a failed mark, reads False (the row prints `marker=no`). An `ambiguous` row marks nothing
+    even when it has no terminal (several live sessions match its worktree, and marking each would mark one that is
+    not the seat's); `build_seat` prints the hint that settles it."""
     marked = {}
     for seat, (st, status, _n) in zip(seats, choices):
-        if st is not None:
-            targets = [st]
-        elif status == "ambiguous" and not seat.get("terminal"):
-            targets = [c for c in candidates(states, seat) if c.get("event") != "end"]
-        else:
-            targets = []
         failed = False
-        for target in targets:
-            failed = activation.mark(data_dir, target.get("session"), now) is not None or failed
+        if st is not None:
+            failed = activation.mark(data_dir, st.get("session"), now) is not None
         marked[seat["name"]] = status == "ok" and not failed
     return marked
 
@@ -389,7 +394,7 @@ def waiting_since(records):
 
 
 def build_seat(row, records, states_choice, snap, reports, io, prior_identities, now, limits, marker_ok=True,
-               waiting=None):
+               waiting=None, candidate_terminals=()):
     long_s, idle_s, quiet_s = limits
     name = _clean(row["name"], 64)
     st, status, n = states_choice
@@ -503,8 +508,14 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
         head += " flags=" + ",".join(flags)
     lines.append(("! " if flags else "") + head)
     if moved:
-        lines.append("  -> orch-roster --dir %s set %s terminal=%s" % (
+        lines.append("  -> orch-roster set --dir %s %s terminal=%s" % (
             shlex.quote(records), shlex.quote(row["name"]), shlex.quote(moved[1])))
+    elif st is None and status == "ambiguous" and not terminal:
+        if candidate_terminals:  # a backend: the row can name the seat's terminal
+            lines.append("  -> orch-roster set --dir %s %s terminal=<id> (one of: %s)" % (
+                shlex.quote(records), shlex.quote(row["name"]), ", ".join(candidate_terminals)))
+        else:  # a plain worktree has no terminal id
+            lines.append("  -> end the stale session in the worktree, or have the seat run orch-mark itself")
     key = {"a": act["kind"], "e": act.get("error"), "bg": bg or 0, "cr": crons or 0, "s": session_kind,
            "p": proc_enum, "r": report_name, "m": list(moved) if moved else None, "mk": marker_ok, "run": run["kind"] + ":" +
            ",".join(run["key"]) if run["kind"] == "ok" else run["kind"], "l": local_kind, "f": flags}
@@ -633,9 +644,9 @@ def read_pr(records, row, now, runner):
 def _no_roster(records):
     path = roster.path(records)
     return ["no roster file at %s" % path,
-            "  -> orch-roster --dir %s me --name <orchestrator session> --terminal <terminal id> "
+            "  -> orch-roster me --dir %s --name <orchestrator session> --terminal <terminal id> "
             "--workspace \"$SUPERSET_WORKSPACE_ID\"" % shlex.quote(records),
-            "  -> orch-roster --dir %s add <seat> from=<--from name> terminal=<terminal id> worktree=<absolute path> "
+            "  -> orch-roster add --dir %s <seat> from=<--from name> terminal=<terminal id> worktree=<absolute path> "
             "dispatched=now" % shlex.quote(records)]
 
 
@@ -733,7 +744,7 @@ def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes,
         prior = prior_detached.get(seat["name"])
         prior = [i for i in prior if isinstance(i, list) and len(i) == 2] if isinstance(prior, list) else []
         row = build_seat(seat, records, choice, snap, reports, io, prior, now, limits, marked.get(seat["name"], False),
-                         waits.get(seat.get("from")))
+                         waits.get(seat.get("from")), terminals_of(states, seat) if choice[1] == "ambiguous" else ())
         seat_rows[seat["name"]] = row
         detached[seat["name"]] = row["identities"]
 

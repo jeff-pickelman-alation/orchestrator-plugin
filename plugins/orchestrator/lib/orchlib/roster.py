@@ -31,7 +31,7 @@ import os
 import re
 import urllib.parse
 
-from orchlib import address, private, repoid
+from orchlib import address, config, private, repoid
 
 ROSTER_NAME = "roster"
 
@@ -374,7 +374,17 @@ def _clash(r, name, from_, ignore=None):
             raise EditRefused("seat %r already uses from=%s" % (row["name"], from_))
 
 
+def _refuse_broad_worktree(fields):
+    """An edit that names a worktree covering every project (`config.too_broad_worktree`) is bad input. Only an edit is
+    refused: a hand-written row still reads, and the hooks skip it, so one bad row does not hide the effort's seats."""
+    worktree = fields.get("worktree")
+    if worktree and config.too_broad_worktree(worktree):
+        raise RosterError("worktree %r is /, $HOME, the config dir or a folder above one: it would cover every "
+                          "session below it" % worktree)
+
+
 def add(r, name, fields):
+    _refuse_broad_worktree(fields)
     fields = _resolve_now(fields)
     if "from" not in fields:
         raise RosterError("add needs from=<the --from name>")
@@ -390,6 +400,7 @@ def set_seat(r, name, fields):
     row = r.seat(name)
     if row is None:
         raise EditRefused("no seat named %r" % name)
+    _refuse_broad_worktree(fields)
     fields = _resolve_now(fields)
     _clash(r, fields.get("name"), fields.get("from"), ignore=row)
     if fields.get("name", name) != name and any(p.get("seat") == name for p in r.prs):

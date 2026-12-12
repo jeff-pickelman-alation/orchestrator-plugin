@@ -25,7 +25,7 @@ Then `orch-close --dir <records> --token <yours> --archive <workspace id>`, as a
 holds large dependency trees: it deletes the folder, and a large delete blocks your session for its whole run. It
 judges the workspace first (the effort's tag, a roster row or a closed address, a clean worktree), runs `superset
 workspaces archive <id> --local --json`, checks that the id is in `deleted` and that `failed` is empty (exit 6
-otherwise), and clears the tags only when the address is `closed`. Then run `orch-roster --dir <records> retire <name> archived=<iso>`, which keeps the workspace id in the file's `retired` row; copy it to the history file under its own `##` heading when the record is trimmed (`orchestrator` § *Writing the record*): an
+otherwise), and clears the tags only when the address is `closed`. Then run `orch-roster retire --dir <records> <name> archived=<iso>`, which keeps the workspace id in the file's `retired` row; copy it to the history file under its own `##` heading when the record is trimmed (`orchestrator` § *Writing the record*): an
 effort's close-out finds archived workspaces only by those ids. The archive keeps the branch on purpose, and `orch-close` deletes it for you afterwards when that is safe: every commit on it
 is on a remote ref, after it fetched the remote and the head of the branch's merged pull request (so a squash-merged
 branch counts; the pull request is found by the branch name, and with none found a squash-merged branch is kept, never

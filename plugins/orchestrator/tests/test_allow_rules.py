@@ -102,6 +102,7 @@ class MergeTests(unittest.TestCase):
 
     def test_the_shipped_history_drops_exactly_the_rules_that_now_ask(self):
         dropped = ("resume-pointer", "migrate", "boot", "questions hook-sync", "inbox waiting")
+        dropped += ("roster",)  # v4 allows `roster show`, `check` and `find` and no longer the whole command
         self.assertEqual(ar.stale_rules("plugin"), {"Bash(%s%s *)" % (n, e) for e in dropped for n in ("orch-", "orc-")})
         self.assertEqual(ar.stale_rules("plugin", key="ask"), set())
         self.assertEqual(ar.stale_rules("general"), set())
@@ -160,7 +161,11 @@ class AskRuleTests(unittest.TestCase):
     def test_every_gh_read_has_each_host_shape_and_nothing_else_asks(self):
         ask = ar.rules("general", key="ask")
         self.assertEqual(sorted(ask), sorted("Bash(gh %s %s)" % (c, s) for c in ar.GH_READS for s in ar.GH_HOST_SHAPES))
-        self.assertEqual(ar.rules("plugin", key="ask"), [])
+        # the plugin group asks only for the roster's writing verbs (no other plugin rule has an ask entry)
+        self.assertEqual(ar.rules("plugin", key="ask"),
+                         ["Bash(%s%s *)" % (n, e) for e in ar.ROSTER_WRITES for n in ("orch-", "orc-")]
+                         + ["Bash(orch-roster --dir*)", "Bash(orc-roster --dir*)",
+                            "Bash(orch-roster pr --dir*)", "Bash(orc-roster pr --dir*)"])
 
 
 def matches(rule, command):
@@ -195,6 +200,18 @@ DEFAULT = ["gh pr view 1 --repo o/r", "gh pr view 1 -R h.invalid/o", "gh pr list
            "gh repo view o/r", "gh pr checks 12 --repo o/r --json name"]
 
 
+class RosterSpellingTests(unittest.TestCase):
+    def test_every_spelling_of_a_roster_write_asks(self):
+        """The whole-command rule a settings file may still hold allows every spelling; each write must also hit an ask
+        rule, `pr --dir <x> <verb>` and the flag-first form included."""
+        ask = ar.rules("plugin", key="ask")
+        for name in ("orch-roster", "orc-roster"):
+            for command in ("%s set --dir /r a k=v" % name, "%s --dir /r set a k=v" % name,
+                            "%s pr add --dir /r 9 repo=o/r" % name, "%s pr --dir /r add 9 repo=o/r" % name,
+                            "%s pr --dir /r remove 9" % name, "%s --dir /r pr set 9 ready=yes" % name):
+                self.assertTrue([r for r in ask if matches(r, command)], command)
+
+
 class HostShapeTests(unittest.TestCase):
     def ask_hit(self, command, ask):
         return [r for r in ask if matches(r, command)]
@@ -225,6 +242,62 @@ class HostShapeTests(unittest.TestCase):
 def prefix_form_rules(rules):
     """The rules among `rules` that end in `:*)`, which Claude Code matches as a prefix, not as a pattern."""
     return [r for r in rules if r.endswith(":*)")]
+
+
+class RosterVerbTests(unittest.TestCase):
+    """`orch-roster` is split by verb: its reads are allowed, every write asks, and an install that accepted v3's
+    whole-command rule is told to re-run `/orc-settings`."""
+
+    def test_only_the_read_verbs_are_allowed(self):
+        allowed = sorted(e for e in ar.PLUGIN_SAFE if e.startswith("roster"))
+        self.assertEqual(allowed, ["roster check", "roster find", "roster show"])
+        self.assertEqual(sorted(ar.ROSTER_WRITES), sorted(e for e in ar.PLUGIN_RISKY if e.startswith("roster")))
+
+    def test_every_verb_the_bin_has_is_a_read_or_a_write(self):
+        path = glob.glob(os.path.join(PLUGINS, "*", "bin", "orch-roster"))[0]
+        verbs = {"roster " + v for v in bin_subcommands(path)}
+        self.assertEqual(verbs, {e for e in ar.PLUGIN_SAFE + ar.PLUGIN_RISKY if e.startswith("roster")})
+
+    def test_a_group_accepted_at_v3_is_told_to_re_run(self):
+        v3 = [r for r in ar.rules("plugin") if "roster " not in r] + ["Bash(orch-roster *)", "Bash(orc-roster *)"]
+        st = ar.status(v3, "plugin")
+        self.assertEqual(st["stale"], ["Bash(orch-roster *)", "Bash(orc-roster *)"])
+        self.assertEqual(len(st["ask_missing"]), 2 * len(ar.ROSTER_WRITES) + 4)
+        allow, added, removed = ar.merge(v3, "plugin")
+        self.assertEqual(removed, ["Bash(orch-roster *)", "Bash(orc-roster *)"])
+        self.assertFalse([r for r in allow if r.endswith("roster *)")])
+        ask, ask_added, _ = ar.merge([], "plugin", key="ask")
+        self.assertEqual(ask, ask_added)
+        self.assertIn("Bash(orch-roster set *)", ask)
+
+    def test_a_read_rule_does_not_match_the_old_flag_first_form_and_an_ask_rule_does(self):
+        rule = "Bash(orch-roster show *)"
+        self.assertTrue(matches(rule, "orch-roster show --dir /r"))
+        self.assertFalse(matches(rule, "orch-roster --dir /r show"))
+        asks = ar.rules("plugin", key="ask")
+        for name in ("orch-", "orc-"):
+            for verb in ar.ROSTER_WRITES:
+                tail = verb[len("roster "):]
+                verb_first = "%sroster %s --dir /r x" % (name, tail)
+                flag_first = "%sroster --dir /r %s x" % (name, tail)
+                flag_eq = "%sroster --dir=/r %s x" % (name, tail)
+                for text in (verb_first, flag_first, flag_eq):
+                    self.assertTrue(any(matches(a, text) for a in asks), text)
+            # control: a read in the verb-first order is not asked
+            self.assertFalse(any(matches(a, "%sroster show --dir /r" % name) for a in asks))
+
+    def test_the_v3_list_is_a_fixed_record(self):
+        v3 = [r for r in ar.HISTORY["plugin"][2][1]]
+        self.assertEqual(len(v3), 2 * 39)
+        self.assertIn("Bash(orch-roster *)", v3)
+        self.assertNotIn("Bash(orch-roster show *)", v3)
+
+    def test_the_read_verbs_accept_no_flag_a_review_has_not_seen(self):
+        """A flag added to an allowed read verb is allowed the day it ships: pinned here like the whole-allowed bins."""
+        path = glob.glob(os.path.join(PLUGINS, "*", "bin", "orch-roster"))[0]
+        for verb, want in (("show", ["--dir"]), ("check", ["--dir"]),
+                           ("find", ["--dir", "--except", "--root", "--terminal"])):
+            self.assertEqual(bin_surface(path, verb), want, verb)
 
 
 class StatusTests(unittest.TestCase):
@@ -259,8 +332,8 @@ class StatusTests(unittest.TestCase):
                 self.assertTrue(st["accepted"])
                 for key in ("new", "missing", "stale", "ask_missing", "ask_stale"):
                     self.assertEqual(st[key], [], key)
-                # plugin v3 introduces the `inbox waiting` verbs; general v2 introduces no allow rule
-                self.assertEqual((st["seen"], st["latest"]), (3, 3) if group == "plugin" else (1, 2))
+                # plugin v3 introduces the `inbox waiting` verbs and v4 the roster's read verbs; general v2 introduces no allow rule
+                self.assertEqual((st["seen"], st["latest"]), (4, 4) if group == "plugin" else (1, 2))
         # control: the general allow list alone still has its ask rules to offer
         self.assertEqual(len(ar.status(ar.merge([], "general")[0], "general")["ask_missing"]), 40)
 
@@ -405,7 +478,7 @@ class ClassificationGuardTests(unittest.TestCase):
             command, _, sub = entry.partition(" ")
             if sub:
                 split.setdefault(command, []).append(sub)
-        self.assertEqual(sorted(split), ["inbox", "lane", "migrate", "notify", "nx-lane", "questions", "settings-merge"])
+        self.assertEqual(sorted(split), ["inbox", "lane", "migrate", "notify", "nx-lane", "questions", "roster", "settings-merge"])
         for command, subs in split.items():
             path = glob.glob(os.path.join(PLUGINS, "*", "bin", "orch-" + command))[0]
             self.assertEqual(bin_subcommands(path), sorted(subs), command)
@@ -485,8 +558,6 @@ WHOLE_SAFE_SURFACE = {
                  "--state-dir", "--until", "--watch"],
     "prereqs": ["--profile"],
     "profile-detect": ["--cwd", "--effective", "--json", "--personal-path", "--remote"],
-    "roster": ["--dir", "--except", "--name", "--pane", "--root", "--terminal", "--workspace", "add", "check", "find",
-               "launched", "me", "pr", "pr add", "pr remove", "pr set", "purge", "retire", "set", "show"],
     "session-alive": ["--terminal", "--workspace"],
     "skill-diff": ["--all", "--from", "--section", "--skill"],
     "workspace-mark": ["--dir", "--token", "--workspace"],

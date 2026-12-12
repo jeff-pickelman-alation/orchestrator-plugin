@@ -19,7 +19,7 @@ import time
 
 import orcname
 import privatefs
-from paradevws import EXIT_FAILED, EXIT_REFUSED, Stop, entries, find, run
+from paradevws import EXIT_FAILED, EXIT_REFUSED, Stop, entries, find, run, tag_set
 
 PREFIX = orcname.MARK
 SEAT_MARK = orcname.SEAT_MARK
@@ -370,19 +370,26 @@ def run_holder(raw, data, core, hook_script, env):
     failure that needs a fix is said once per session, reason and channel."""
     session, event = data.get("session_id"), data.get("hook_event_name")
     started_at = monotonic()
-    records, line = None, None
+    records, line, unreconciled = None, None, False
     try:
         synced = hook_sync(core, raw, env, context=True, seats=event in TURN_END_EVENTS)
         if synced is None:
             return NOT_HOLDER
         records, count, line, seats = synced
         listing = entries(timeout=HOOK_TIMEOUT)
+        try:  # the entry the reconcile reads, resolved as the mark resolves its own (`find`), not from the env alone
+            own = find(listing, None)
+        except Stop:  # the mark below fails the same way and says why
+            own = None
         try:
             mark(count, None, timeout=HOOK_TIMEOUT, listing=listing)
         finally:  # seats is None off a turn end: the seats line was not asked for
             budget = min(RECONCILE_BUDGET, HOLDER_DEADLINE - (monotonic() - started_at))
-            for wid, _status in reconcile_seats(seats, listing, budget):
+            rows = effort_rows(listing, own)
+            for wid, _status in reconcile_seats(seats, rows, budget):
                 drop_row_caches(hook_script, env, wid)  # a seat's cache may hold a state this snapshot raced
+            if seats and not rows:
+                unreconciled = True  # said after the try: a Stop in the mark would drop the line and use up the once
     except Stop as stop:
         if stop.transient:  # a hook-sync that timed out has no records yet: the next hook or turn end tries again
             said = line
@@ -394,16 +401,36 @@ def run_holder(raw, data, core, hook_script, env):
                     said = "%s %s" % (line, note) if line else note
             return hook_output(event, said) if said else None
         channel = "system" if event in TURN_END_EVENTS else "context"
-        try:
-            first = report_once(data_dir(hook_script, env), session, channel, str(stop))
-        except OSError:  # the marker store is unwritable: say it rather than lose it
-            first = True
-        if first:
+        if _first_report(hook_script, env, session, channel, str(stop)):
             failed = ("orch-workspace-mark: the sidebar mark failed: %s. It cannot succeed until that is fixed; then "
                       "run orch-workspace-mark --dir %s --token <yours> once." % (stop, records or "<records>"))
             return hook_output(event, "%s %s" % (line, failed) if line else failed)
         return hook_output(event, line) if line else None
-    return hook_output(event, line) if line else None
+    note = _unreconciled_note(hook_script, env, session, records) if unreconciled else None
+    said = " ".join(t for t in (line, note) if t)
+    return hook_output(event, said) if said else None
+
+
+def _first_report(hook_script, env, session, channel, reason):
+    """Whether this session has not yet reported `reason` on `channel`; an unwritable marker store says it again
+    rather than lose it."""
+    try:
+        return report_once(data_dir(hook_script, env), session, channel, reason)
+    except OSError:
+        return True
+
+
+def _unreconciled_note(hook_script, env, session, records):
+    """The one line (once per session) saying the seat rows were not reconciled: the holder's own workspace is not
+    named `[orc] <tag>` and tagged `<tag>`, so no row is known to belong to this effort. None after the first time."""
+    reason = "seat rows not reconciled: the own workspace is not named and tagged for the effort"
+    if not _first_report(hook_script, env, session, "system", reason):
+        return None
+    return ("orch-workspace-mark: the seat rows in the sidebar are not kept in step: this session's own workspace is "
+            "not named `[orc] <tag>` and tagged `<tag>`, so no seat's workspace is known to belong to this effort (%s). "
+            "Name it `[orc] <tag>` and tag it (`superset workspaces update <id> --local --name <name> --tag <tag>`; "
+            "`--tag` replaces the whole tag set) and the next turn end reconciles."
+            % (records or "<records>"))
 
 
 # --- The seat mark: a seat's own row while it waits on the partner. ------------------------------------------------
@@ -456,6 +483,19 @@ def seat_mark(entry, waiting, timeout=60):
         rename(entry, bare, timeout)
         return "unmarked"
     return "unchanged"
+
+
+def effort_rows(listing, mine):
+    """The rows of `listing` that carry this effort's tag: the tag `T` of the holder's own workspace entry `mine`
+    (`find`'s answer), whose name is
+    `[orc] T` (or the legacy `T-orchestrator`, either with the mark in front) and which is tagged `T`. A roster row's
+    `workspace=` is plain text any session can write, so the turn end renames only a row the effort itself created
+    (`create.md` tags each seat's workspace); a row naming another workspace is left alone. Empty when the own
+    workspace is not in the listing or carries no tag it is named for: nothing is renamed on a guess."""
+    parsed = orcname.parse(mine.get("name")) if mine else None
+    if parsed is None or parsed[0] not in tag_set(mine.get("tags")):
+        return []
+    return [e for e in listing if parsed[0] in tag_set(e.get("tags"))]
 
 
 def reconcile_seats(seats, listing, budget=RECONCILE_BUDGET, clock=time.monotonic):

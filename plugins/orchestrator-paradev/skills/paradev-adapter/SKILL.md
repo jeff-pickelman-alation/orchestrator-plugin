@@ -34,6 +34,8 @@ and no `running` line; never message a predecessor.
 
 ## Operations
 
+The `orch-roster` lines in these references put the verb first and `--dir` after it (`orch-roster set --dir <records> ...`), which needs the core of this release; an older core answers `unrecognized arguments`, and the fix is to update the core, not to change the order.
+
 Every other operation's rules live in a reference file beside this one. **Read `references/<file>.md` before you run
 any command of that operation:** a command run from memory of this table skips rules the file holds (the base check
 on a create, the read-back, the idle gate on a re-seat), and each of them exists because a seat was once hurt without

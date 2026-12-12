@@ -25,10 +25,16 @@ here reads or writes a file.
 """
 from __future__ import annotations
 
+# Every `orch-roster` verb that changes the roster file. A row is plain text that a hook later acts on (it names a
+# worktree a session watch matches, a workspace a turn end renames, a repository a check-in reads), so a write is the
+# partner's to approve; only `show`, `check` and `find` read. `me` writes the orchestrator's own row and asks too.
+ROSTER_WRITES = ("roster add", "roster set", "roster me", "roster launched", "roster retire", "roster purge",
+                 "roster pr add", "roster pr set", "roster pr remove")
+
 PLUGIN_SAFE = (
     # core
     "check-in", "continuation-lint", "mark", "migrate list", "pr-watch", "prereqs", "profile-detect",
-    "roster", "skill-diff",
+    "roster show", "roster check", "roster find", "skill-diff",
     "inbox write", "inbox list", "inbox claim", "inbox done", "inbox waiting on", "inbox waiting off",
     "inbox waiting list", "inbox address get", "inbox address find", "inbox address rename",
     "inbox address wait-online",
@@ -43,7 +49,8 @@ PLUGIN_SAFE = (
 )
 PLUGIN_RISKY = ("boot", "close", "reseat", "seat-reseat", "lane run", "nx-lane run", "settings-merge apply",
                 "inbox token", "inbox address set", "inbox waiting hook-sync", "questions withdraw", "questions mode",
-                "questions hook-sync", "notify send", "resume-pointer", "migrate keep", "migrate unkeep")
+                "questions hook-sync", "notify send", "resume-pointer", "migrate keep", "migrate unkeep",
+                *ROSTER_WRITES)
 # `migrate keep` and `unkeep` write a record that ends or brings back a session-start notice. `resume-pointer set` tells the next session started by a /clear in that project, or below it when it is a repo's root, to read a file and
 # continue from it: an instruction to another session, so it asks.
 # `boot` mints a token and goes online over any holder's address (and `--reopen` lifts a closed effort): it is what
@@ -101,8 +108,32 @@ def _general_ask_v2():
 # Each group's lists by version, oldest first; the last is current. An entry is `(version, allow rules)` or
 # `(version, allow rules, ask rules)`; a rule on an earlier list that the current one dropped is stale and is offered
 # for removal in the same diff, for each key on its own.
+# v3 allowed `roster` whole; v4 allows its read verbs and lists the write verbs as ask rules, so a re-run removes the
+# whole-command rule (stale) and adds the ask rules (`ask_missing`), which the session-start notice counts.
+_PLUGIN_V3_SAFE = (
+    "check-in", "continuation-lint", "mark", "migrate list", "pr-watch", "prereqs", "profile-detect",
+    "roster", "skill-diff",
+    "inbox write", "inbox list", "inbox claim", "inbox done", "inbox waiting on", "inbox waiting off",
+    "inbox waiting list", "inbox address get", "inbox address find", "inbox address rename",
+    "inbox address wait-online",
+    "questions add", "questions list", "questions answer", "questions acted", "questions notified",
+    "questions how", "questions snippet", "questions count",
+    "notify match", "notify scope",
+    "lane busy", "lane wait", "settings-merge plan",
+    "nx-lane busy", "nx-lane wait", "nx-lane names-nx",
+    "own-workspace", "session-alive", "workspace-mark",
+)
+
+
+def _roster_ask():
+    """The ask rules of v4: each writing verb, and the flag-first spelling (`orch-roster --dir <x> <verb>`), which no
+    verb rule matches (`pr --dir <x> <verb>` too, as the `pr` group takes `--dir`): a whole-command rule left in a settings file a re-run does not edit (a project's, or one saved
+    by a prompt) would otherwise allow every write through that spelling, so it asks whatever the verb."""
+    return (_plugin_rules(ROSTER_WRITES) + ["Bash(%sroster %s--dir*)" % (name, group) for group in ("", "pr ") for name in ("orch-", "orc-")])
+
 HISTORY = {
-    "plugin": [(1, _plugin_v1()), (2, _plugin_rules(_PLUGIN_V2_SAFE)), (3, _plugin_rules(PLUGIN_SAFE))],
+    "plugin": [(1, _plugin_v1()), (2, _plugin_rules(_PLUGIN_V2_SAFE)), (3, _plugin_rules(_PLUGIN_V3_SAFE)),
+               (4, _plugin_rules(PLUGIN_SAFE), _roster_ask())],
     "general": [(1, _general_v1()), (2, _general_v1(), _general_ask_v2())],
 }
 KEYS = ("allow", "ask")

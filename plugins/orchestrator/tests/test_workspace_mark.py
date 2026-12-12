@@ -878,9 +878,9 @@ class SeatCase(HookCase):
         HookCase.setUp(self)
         with open(os.path.join(self.records, "roster"), "w") as fh:
             fh.write("seat name=slice-a from=seat-a workspace=ws2\nretired name=old workspace=ws3\n")
-        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt},
-                             {"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2"},
-                             {"id": "ws3", "name": "old-seat", "worktreePath": self.wt + "3"}])
+        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt, "tags": ["dom"]},
+                             {"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2", "tags": ["dom"]},
+                             {"id": "ws3", "name": "old-seat", "worktreePath": self.wt + "3", "tags": ["dom"]}])
         seatwait.register(self.records, "seat-a", SEAT_SESSION, "ask")
 
     def rows(self):
@@ -989,8 +989,8 @@ class SeatPathTests(SeatCase):
 
     def test_a_session_in_another_row_marks_nothing(self):
         # ws4 is a seat-shaped row the seat mark could land on: only the roster's row matching the session's is marked
-        self.set_workspaces([{"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2"},
-                             {"id": "ws4", "name": "slice-b", "worktreePath": self.wt + "4"}])
+        self.set_workspaces([{"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2", "tags": ["dom"]},
+                             {"id": "ws4", "name": "slice-b", "worktreePath": self.wt + "4", "tags": ["dom"]}])
         self.seat_hook(self.seat_form("PreToolUse"), ws="ws4")
         self.assertEqual(self.updates(), [])
         self.assertEqual(self.rows(), {"ws2": "slice-a", "ws4": "slice-b"})
@@ -1025,7 +1025,7 @@ class SeatPathTests(SeatCase):
         env = self.hook_env(SUPERSET_WORKSPACE_ID="ws2")
         cache = workspacemark.seat_cache_path(HOOK, env, "ws2", SEAT_SESSION)
         workspacemark.write_cache(cache, "idle")
-        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt}])
+        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt, "tags": ["dom"]}])
         self.seat_hook(self.seat_form("PreToolUse"))
         self.assertEqual(self.updates(), [])
         self.assertFalse(os.path.exists(cache))
@@ -1133,15 +1133,69 @@ class ReconcileTests(SeatCase):
         return self.hook({"session_id": SESSION, "hook_event_name": "Stop"})
 
     def test_a_waiting_seat_is_marked_and_a_dead_seats_mark_is_stripped(self):
-        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt},
-                             {"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2"},
-                             {"id": "ws3", "name": SEAT + "old-seat", "worktreePath": self.wt + "3"}])
+        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt, "tags": ["dom"]},
+                             {"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2", "tags": ["dom"]},
+                             {"id": "ws3", "name": SEAT + "old-seat", "worktreePath": self.wt + "3", "tags": ["dom"]}])
         seatwait.move(self.records, "seat-a", "waiting")
         self.holder_stop()
         self.assertEqual(self.rows(), {"ws1": "dom-orchestrator", "ws2": SEAT + "slice-a", "ws3": "old-seat"})
         seatwait.move(self.records, "seat-a", "idle")  # the check-in moved a dead seat's entry
         self.holder_stop()
         self.assertEqual(self.rows()["ws2"], "slice-a")
+
+    def test_a_row_naming_an_untagged_workspace_is_left_alone(self):
+        """`workspace=` of a roster row is text any session can write: the turn end renames only workspaces carrying
+        this effort's tag (the tag its own workspace is named for)."""
+        with open(os.path.join(self.records, "roster"), "a") as fh:
+            fh.write("seat name=victim from=seat-v workspace=ws5\nretired name=gone workspace=ws6\n")
+        seatwait.register(self.records, "seat-v", "victim-sess", "ask")
+        seatwait.move(self.records, "seat-v", "waiting")
+        seatwait.move(self.records, "seat-a", "waiting")
+        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt, "tags": ["dom"]},
+                             {"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2", "tags": ["dom"]},
+                             {"id": "ws5", "name": "unrelated-work", "worktreePath": self.wt + "5"},
+                             {"id": "ws6", "name": SEAT + "other-effort", "worktreePath": self.wt + "6",
+                              "tags": ["other"]}])
+        self.holder_stop()
+        self.assertEqual(self.rows(), {"ws1": "dom-orchestrator", "ws2": SEAT + "slice-a", "ws5": "unrelated-work",
+                                       "ws6": SEAT + "other-effort"})  # the tagged seat is marked; the others are not
+        self.assertEqual([u[2] for u in self.updates()], ["ws2"])
+
+    def test_an_own_workspace_with_no_tag_it_is_named_for_reconciles_nothing_and_says_so_once(self):
+        seatwait.move(self.records, "seat-a", "waiting")
+        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt},
+                             {"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2", "tags": ["dom"]}])
+        first = self.holder_stop()
+        self.assertEqual(self.rows()["ws2"], "slice-a")
+        self.assertIn("not kept in step", first)
+        self.assertEqual(self.holder_stop(), "")  # once per session, reason and channel
+        # control: a tagged own workspace says nothing about it
+        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt, "tags": ["dom"]},
+                             {"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2", "tags": ["dom"]}])
+        self.assertNotIn("not kept in step", self.hook({"session_id": "other-session", "hook_event_name": "Stop"}))
+
+    def test_the_note_is_not_used_up_when_the_mark_fails(self):
+        """A transient Stop in the mark drops the note; the next turn end that completes still says it."""
+        seatwait.move(self.records, "seat-a", "waiting")
+        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": self.wt},
+                             {"id": "ws2", "name": "slice-a", "worktreePath": self.wt + "2", "tags": ["dom"]}])
+        real = workspacemark.mark
+        data = json.dumps({"session_id": SESSION, "hook_event_name": "Stop"})
+
+        def failing(*_a, **_k):
+            raise workspacemark.Stop(1, "the rename failed", transient=True)
+        self.patched(mark=failing, start_retrier=lambda *_: "started")
+        workspacemark.run_holder(data, json.loads(data), workspacemark.core_bin(PARADEV, self.hook_env()) or "core",
+                                 HOOK, self.hook_env())
+        self.patched(mark=real)
+        self.assertIn("not kept in step", self.holder_stop())
+
+    def test_effort_rows_reads_the_tag_from_the_own_workspace_entry(self):
+        listing = [{"id": "o", "name": "? [orc] dom", "tags": ["x", "dom"]}, {"id": "a", "name": "n", "tags": "dom, y"},
+                   {"id": "b", "name": "n", "tags": ["dom2"]}, {"id": "c", "name": "n"}]
+        self.assertEqual([e["id"] for e in workspacemark.effort_rows(listing, listing[0])], ["o", "a"])
+        self.assertEqual(workspacemark.effort_rows(listing, listing[1]), [])  # not named for a tag
+        self.assertEqual(workspacemark.effort_rows(listing, None), [])
 
     def test_the_orchestrators_own_mark_is_untouched(self):
         self.ask()
@@ -1190,6 +1244,7 @@ class ReconcileTests(SeatCase):
         budgets = []
         self.patched(hook_sync=lambda *a, **k: (self.records, 0, None, {"ws2": True}),
                      entries=lambda **k: [{"id": "ws1", "name": "dom-orchestrator"}],
+                     find=lambda listing, workspace: listing[0],
                      mark=lambda *a, **k: ("unchanged", "dom-orchestrator"),
                      reconcile_seats=lambda seats, listing, budget: budgets.append(budget) or [])
         data = json.dumps({"session_id": SESSION, "hook_event_name": "Stop"})

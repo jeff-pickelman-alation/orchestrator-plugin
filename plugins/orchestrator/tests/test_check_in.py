@@ -203,7 +203,7 @@ class World(unittest.TestCase):
     def seat(self, name, from_=None, terminal=AUTO, workspace=AUTO, dispatched=3600, report=50, worktree=True,
              extra=""):
         wt = os.path.join(self.tmp, "wt", name)
-        os.makedirs(wt, exist_ok=True)
+        os.makedirs(os.path.join(wt, ".git"), exist_ok=True)  # a row's worktree matches only a checkout root
         terminal = "T-" + name if terminal is AUTO else terminal
         workspace = "W-" + name if workspace is AUTO else workspace
         parts = ["seat", "name=" + name, "from=" + (from_ or name), "session=" + name]
@@ -393,7 +393,7 @@ class SessionChoiceTests(World):
         text = "\n".join(lines)
         self.assertIn("s2-last", text)
         self.assertIn("moved T-a -> T9", text)
-        self.assertIn("-> orch-roster --dir %s set a terminal=T9" % self.records, text)
+        self.assertIn("-> orch-roster set --dir %s a terminal=T9" % self.records, text)
         self.assertIn(("W-a", "T9"), self.liveness_calls)
         self.assertNotIn(("W-a", "T-a"), self.liveness_calls)
         self.assertNotIn("ended", text)
@@ -513,6 +513,21 @@ class SessionChoiceTests(World):
         lines, _ = self.run_check()
         self.assertIn("activity=ambiguous(2)", self.line(lines, "a"))
 
+    def test_a_broad_worktree_row_has_no_candidates(self):
+        """A row `worktree=/` would make every live session a candidate, and `mark_seats` marks each candidate of an
+        ambiguous row."""
+        info = self.seat("a", terminal=False)
+        sts = [{"session": "S1", "cwd": info["worktree"], "at": iso(self.now - 100), "turn": "closed"},
+               {"session": "S2", "cwd": "/somewhere/else", "at": iso(self.now - 100), "turn": "closed"}]
+        self.assertEqual(checkin.candidates(sts, {"name": "a", "worktree": "/"}), [])
+        # control: the same states match a project worktree
+        self.assertEqual([c["session"] for c in checkin.candidates(sts, {"name": "a", "worktree": info["worktree"]})],
+                         ["S1"])
+        marked = []
+        with mock.patch.object(checkin.activation, "mark", lambda *a, **k: marked.append(a[1]) or None):
+            checkin.mark_seats(self.data, sts, [{"name": "a", "worktree": "/"}], [(None, "ambiguous", 2)], self.now)
+        self.assertEqual(marked, [])
+
     def test_no_terminal_cwd_fallback_two_files_ambiguous(self):
         info = self.seat("a", terminal=False)
         self.state("S1", terminal=None, cwd=info["worktree"] + "/sub", at=100)
@@ -535,7 +550,7 @@ class SessionChoiceTests(World):
         lines, _ = self.run_check()
         self.assertEqual(self.liveness_calls, [("W-a", "T9")])
         text = "\n".join(lines)
-        self.assertIn("  -> orch-roster --dir %s set a terminal=T9" % self.records, text)
+        self.assertIn("  -> orch-roster set --dir %s a terminal=T9" % self.records, text)
         self.assertIn("moved", flags_of(self.line(lines, "a")))
 
 
@@ -1682,8 +1697,8 @@ class ErrorAndTextTests(World):
         lines, code = self.run_check()
         self.assertEqual(code, 2)
         text = "\n".join(lines)
-        self.assertIn("orch-roster --dir %s me" % self.records, text)
-        self.assertIn("orch-roster --dir %s add" % self.records, text)
+        self.assertIn("orch-roster me --dir %s" % self.records, text)
+        self.assertIn("orch-roster add --dir %s" % self.records, text)
 
     def test_cli_runs_end_to_end(self):
         self.basic("a")
@@ -1750,18 +1765,43 @@ class MarkingTests(World):
         self.state("S-live", terminal=None, cwd=info["worktree"], scratchpad=None)
         self.state("S-other", terminal=None, cwd=info["worktree"], scratchpad=None, event=second_event, at=500)
 
-    def test_ambiguous_worktree_marks_every_live_candidate(self):
+    def test_one_ended_and_one_live_session_marks_the_live_one(self):
         self.two_worktree_states("end")
         lines, _ = self.run_check()
         self.assertTrue(self.marked("S-live"))
         self.assertFalse(self.marked("S-other"))  # the ended one after a clear is not marked
-        self.assertIn("ambiguous(2)", self.line(lines, "a"))
+        self.assertNotIn("ambiguous", self.line(lines, "a"))
+        self.assertNotIn("marker=no", self.line(lines, "a"))
 
-    def test_ambiguous_row_prints_marker_no(self):
+    def test_two_live_sessions_mark_nothing_and_a_plain_worktree_gets_no_terminal_hint(self):
         self.two_worktree_states("stop")
         lines, _ = self.run_check()
+        self.assertFalse(self.marked("S-live") or self.marked("S-other"))
+        self.assertIn("ambiguous(2)", self.line(lines, "a"))
         self.assertIn("marker=no", self.line(lines, "a"))
-        self.assertTrue(self.marked("S-live") and self.marked("S-other"))
+        text = "\n".join(lines)
+        self.assertNotIn("terminal=<id>", text)
+        self.assertIn("orch-mark", text)
+
+    def test_two_live_sessions_with_terminals_get_the_terminal_hint(self):
+        info = self.seat("a", terminal="")
+        self.state("S-1", terminal="TT1", cwd=info["worktree"], scratchpad=None)
+        self.state("S-2", terminal="TT2", cwd=info["worktree"], scratchpad=None)
+        lines, _ = self.run_check()
+        self.assertFalse(self.marked("S-1") or self.marked("S-2"))
+        self.assertIn("terminal=<id> (one of: TT1, TT2)", "\n".join(lines))
+
+    def test_a_folder_of_worktrees_row_has_no_candidates_and_marks_nothing(self):
+        """A row naming a folder with no `.git` that holds two checkouts claims no state file."""
+        folder = os.path.join(self.tmp, "folder")
+        for name in ("one", "two"):
+            os.makedirs(os.path.join(folder, name, ".git"))
+        sts = [{"session": n, "cwd": os.path.join(folder, n), "at": iso(self.now - 100), "turn": "closed"}
+               for n in ("one", "two")]
+        row = {"name": "a", "worktree": folder}
+        self.assertEqual(checkin.candidates(sts, row), [])
+        os.makedirs(os.path.join(folder, ".git"))  # control: the same folder as a checkout root claims both
+        self.assertEqual(len(checkin.candidates(sts, row)), 2)
 
     def test_none_row_prints_marker_no(self):
         self.seat("a")

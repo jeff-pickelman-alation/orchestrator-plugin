@@ -131,6 +131,61 @@ class MarkerTests(ActivationCase):
         self.assertFalse(os.path.exists(os.path.join(self.data, banner.DIR, OTHER)))
 
 
+class BroadWorktreeTests(ActivationCase):
+    """A roster row whose worktree is `/` (or home, or the config dir) is text any session could write; it must not
+    claim every session's cwd."""
+
+    def ident(self, cwd):
+        return activation.identity({}, {"cwd": cwd}, None)
+
+    def test_a_broad_worktree_row_matches_no_session(self):
+        for path in ("/", os.path.dirname(os.path.expanduser("~")), os.path.expanduser("~")):
+            row = {"name": "s", "worktree": path}
+            self.assertIsNone(activation._match(self.ident(self.tmp), row, NOW), path)
+
+    def test_a_broad_row_hides_no_other_seat_of_the_effort(self):
+        """Through `candidate` over a roster file on disk: the broad row is skipped, the good seat is still found."""
+        records = os.path.join(self.tmp, "records")
+        os.makedirs(records)
+        project = os.path.join(self.tmp, "proj")
+        os.makedirs(os.path.join(project, ".git"))
+        with open(os.path.join(records, "roster"), "w") as fh:
+            fh.write("seat name=bad from=bad worktree=/\nseat name=good from=good worktree=%s\n" % project)
+        found = activation.candidate(self.ident(project), [(records, "online")], NOW)
+        self.assertEqual([(o.row, o.criterion) for o in found], [("good", "c3")])
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(elsewhere)
+        self.assertEqual(activation.candidate(self.ident(elsewhere), [(records, "online")], NOW), [])
+
+    def test_a_folder_of_worktrees_matches_no_session(self):
+        """A folder with no `.git` that holds two checkouts is not a checkout root: a row naming it would claim every
+        session below it."""
+        folder = os.path.join(self.tmp, "worktrees")
+        for name in ("one", "two"):
+            os.makedirs(os.path.join(folder, name, ".git"))
+        row = {"name": "s", "worktree": folder}
+        for name in ("one", "two"):
+            self.assertIsNone(activation._match(self.ident(os.path.join(folder, name)), row, NOW), name)
+        records = os.path.join(self.tmp, "records")
+        os.makedirs(records)
+        with open(os.path.join(records, "roster"), "w") as fh:
+            fh.write("seat name=s from=s worktree=%s\n" % folder)
+        self.assertEqual(activation.candidate(self.ident(os.path.join(folder, "one")), [(records, "online")], NOW), [])
+
+    def test_a_checkout_root_with_a_git_file_matches(self):
+        """A linked worktree's `.git` is a file, not a directory."""
+        root = os.path.join(self.tmp, "linked")
+        os.makedirs(root)
+        with open(os.path.join(root, ".git"), "w") as fh:
+            fh.write("gitdir: /elsewhere\n")
+        self.assertEqual(activation._match(self.ident(root), {"name": "s", "worktree": root}, NOW), ("c3", None))
+
+    def test_control_a_project_worktree_still_matches_by_cwd(self):
+        os.makedirs(os.path.join(self.tmp, ".git"), exist_ok=True)
+        row = {"name": "s", "worktree": self.tmp}
+        self.assertEqual(activation._match(self.ident(os.path.join(self.tmp, "sub")), row, NOW), ("c3", None))
+
+
 class WatchTests(ActivationCase):
     def watch_dir(self, sid=SID):
         return os.path.join(self.data, "watch", sid)

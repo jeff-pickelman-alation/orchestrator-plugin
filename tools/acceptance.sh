@@ -218,7 +218,7 @@ notice_hook() { # notice_hook <settings json>: the hook's stdout+stderr go to $W
 }
 check "the SessionStart hook exits 0 with the auto-compact value set to false" 0 notice_hook '{"autoCompactEnabled": false}'
 grep -q '"systemMessage": "orchestrator plugin: auto-compact is off' "$WORK/notice.out" && pass "the SessionStart hook prints the auto-compact notice (control: the notice path is wired)" || fail "the SessionStart hook prints the auto-compact notice (control: the notice path is wired)" "$(head -c 200 "$WORK/notice.out")"
-ALLOWJSON=$(PYTHONPATH="$CORE/lib" python3 -c 'import json; from orchlib import allowrules as a; print(json.dumps({"permissions": {"allow": a.rules("plugin") + a.rules("general"), "ask": a.rules("general", key="ask")}}))')
+ALLOWJSON=$(PYTHONPATH="$CORE/lib" python3 -c 'import json; from orchlib import allowrules as a; print(json.dumps({"permissions": {"allow": a.rules("plugin") + a.rules("general"), "ask": a.rules("plugin", key="ask") + a.rules("general", key="ask")}}))')
 check "the SessionStart hook exits 0 with both allow groups accepted" 0 notice_hook "$ALLOWJSON"
 [ ! -s "$WORK/notice.out" ] && pass "no orc-settings notice while the installed lists are fully allowed" || fail "no orc-settings notice while the installed lists are fully allowed" "$(head -c 200 "$WORK/notice.out")"
 # An accepted group that lacks rules is behind the installed list without any new version: the notice must fire.
@@ -535,7 +535,8 @@ for line in open(path):
         o = json.loads(line)
     except ValueError:
         continue
-    content = (o.get("message") or {}).get("content")
+    message = o.get("message") if isinstance(o, dict) else None  # a stream line's message may be plain text
+    content = message.get("content") if isinstance(message, dict) else None
     if not isinstance(content, list):
         continue
     for c in content:

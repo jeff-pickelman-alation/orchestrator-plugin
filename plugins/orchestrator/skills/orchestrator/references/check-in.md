@@ -37,7 +37,10 @@ What to do on each flag:
 - **`moved <old> -> <new>`:** the seat's session now runs in another terminal. Run the `->` line under it
   (`orch-roster set <name> terminal=<new>`) once you know the move is real; the roster then matches.
 - **`ambiguous`:** two sessions both claim the terminal, or a mix of interactive and headless files. Read the seat's
-  screen once, then fix the row; do not pick one by guess.
+  screen once, then fix the row; do not pick one by guess. A row with no `terminal=` whose worktree holds one live session
+  and an ended one marks the live one; with several live sessions it marks none, and the line says what settles it (the
+  `orch-roster set` command that takes a terminal id on a backend, else end the stale session or have the seat run
+  `orch-mark`).
 - **`marker=no`:** the check-in could not mark that seat's session (the row is ambiguous or matches no session, or
   the marker could not be written), so the plugin's hooks stay off there. Fix the row, or tell the seat to run
   `orch-mark`.
