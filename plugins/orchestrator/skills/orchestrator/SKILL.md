@@ -563,16 +563,21 @@ job in this repo. The rows that are the same in every repo:
   install step (with no seat, install in the background, output to a file, under the lane rules).
 - **Before text built from a seat's report, or from a record that copied one, leaves the effort, check the facts in it
   at their source.** Text leaves the effort when someone other than your partner and the seats will read it: a ticket
-  or PR comment, an email, or a draft your partner will send. Text a seat posts itself is out of scope here. The text
-  carries many claims at once, none of them the one a decision rests on, so re-deriving that one claim checks none of
+  or PR comment, an email, or a draft your partner will send. Text a seat posts itself is out of scope here:
+  `orchestrated-seat` § Evidence rules and § Subagent selection cover what a seat cites, runs and takes from a
+  subagent, and do not ask for this per-fact check. The text carries many claims at once, none of them the one a decision rests on, so re-deriving that one claim checks none of
   them. Read a cited `file:line` at the tree and SHA the report names. Re-run a cited command only when it is itself a
   read (a grep, a git or forge state read), and check a cited gate or test run by reading its log on disk. Make each
   read only as the principal your session already runs as, never switching login or profile. Text with more than a few
-  facts goes to a read-only subagent at the cheapest tier (it writes only its list), or to a seat when the citations
-  sit in a tree or account only that seat can read. It returns a list on disk of pass, fail or unverified rows, each
+  facts goes to a read-only subagent at the cheapest tier (it writes only its list). A fact whose citations sit in a
+  tree or account only a seat can read goes to a seat other than the one that reported it, where one can read them: a
+  dispatch that names the cheapest tier and a list path you can read, and the seat grep-verifies the list at those
+  sources before it returns it. Where only the seat that reported the fact can read them, it runs the same check on its
+  own report: its pass rows then count as not checked (cut or marked unverified, below), and its fail rows stand. The
+  subagent returns a list on disk of pass, fail or unverified rows, each
   with the fact, the quoted line and its `file:line`. That list is subagent data: verify it under "A seat's data is
-  usable and its verdict is not" (one batched grep over its quotes and line numbers, each quote read against its fact,
-  and its row count against your own count of the facts in the text). A failed fact is cut or corrected from the
+  usable and its verdict is not", for the facts whose source you can read (one batched grep over its quotes and line
+  numbers, each quote read against its fact, and its row count against your own count of the facts in the text). A failed fact is cut or corrected from the
   source, never marked unverified, and sent back to the seat that reported it. A fact with no citation, and any fact
   not checked, is cut or marked unverified. This is where a seat's error becomes something your partner said in
   public.
