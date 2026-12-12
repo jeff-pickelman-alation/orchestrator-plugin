@@ -160,15 +160,15 @@ finish it. Then:
 path as the **last line** of your reply, so your human can `/clear` and paste it without scrolling back.
 
 **After a `/clear`:** if the session starts with "Read <path> and continue from it" (in a seat's session it adds "run
-orch-mark first": do that before anything else; an orchestrator re-seated by `orch-reseat` is also told to run the
-boot in `orchestrator-reseat`: do that before the Next step; an orchestrator you cleared by hand has no such
-instruction, so it runs `orch-boot` itself first), read that file in full and continue from its *Next step*. Re-check
+orch-mark first": do that before anything else), read that file in full and continue from its *Next step*. Re-check
 anything its *State* says moves on its own, and any access or permission claim in any section, before acting on it or
 asking about it. Re-check any other stamped fact that can change (a quota, a version) only when about to act on it or
 put it in a question. Re-run the stamped command only when it is a single read command (no write, no login) and your
 session already runs as the stamped principal; never switch login or profile to do it. With no stamp, or when you
 cannot re-run it, treat the claim as unverified. A seat replaced by its orchestrator starts the same way, from a
-one-line prompt naming the file. An orchestrator re-reads `ListAgents`' first line at its first boundaries: the name
+one-line prompt naming the file. An orchestrator re-seated by `orch-reseat` starts from "Read <path> and follow it." plus an instruction to run
+the `orchestrator-reseat` boot: do that before the Next step. An orchestrator cleared by hand has no such
+instruction, so it runs `orch-boot` itself before the Next step. An orchestrator re-reads `ListAgents`' first line at its first boundaries: the name
 it booted with can be the pre-clear one (`orchestrator` § The inbox and the address file).
 
 **If the lint WARNs on size after a resume, prune at your first boundary after boot,** while the window is empty:
