@@ -215,6 +215,9 @@ orchestrator's window on what a path buys free.
   over nothing.
 - **Never cite a command you didn't run yourself.** A command copied from a note, a skill or a past session is a claim
   until you run it; say "not run" rather than quote its expected output.
+- **A label you attach to an identifier is a claim, and takes its own citation** (§ Report contract, evidence per
+  claim): the `file:line` or the command that showed what the identifier names. A label you inferred is marked
+  inferred.
 - **A claim about another system is checked at that system's source,** its own code or live behaviour, never a local
   copy of its spec (the copy goes stale). With no access to the source, mark the claim unverified and say what would
   confirm it.

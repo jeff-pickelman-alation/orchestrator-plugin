@@ -35,6 +35,9 @@ Verify what was posted, merged or filed from the source of record, not from a re
 - **[plugin]** A seat's data is usable and its verdict is not: re-derive the one claim a decision rests on
   (`orchestrator` § Adjudicating). A seat's "ready" is re-checked on the current head before the orchestrator says
   "ready", and a pending check is not a passing one (`orchestrator` § Merging and readiness).
+- **[plugin]** Before text built from a seat's report leaves the effort, each fact in it is checked at its source, cut,
+  or marked unverified; a seat cites the source of any label it attaches to an identifier, or marks the label inferred
+  (`orchestrator` § Adjudicating; `orchestrated-seat` § Evidence rules).
 - **[plugin]** After a merge, the PR reads merged and each ticket it should close reads closed; only the forge's merged
   timestamp counts (`orchestrator` § Merging and readiness; `carrying-a-pr` § Merge queue).
 - **[plugin]** A review on the head is not a review until its body is read (`carrying-a-pr` § The review channel).

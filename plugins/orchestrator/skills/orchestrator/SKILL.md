@@ -561,6 +561,21 @@ job in this repo. The rows that are the same in every repo:
   void unless what it rests on is installed at the lockfile's version. Check that first, in one read, and in your own
   tree too (its base is the one most likely stale); on a mismatch, hand the read to a seat whose dispatch has the
   install step (with no seat, install in the background, output to a file, under the lane rules).
+- **Before text built from a seat's report, or from a record that copied one, leaves the effort, check the facts in it
+  at their source.** Text leaves the effort when someone other than your partner and the seats will read it: a ticket
+  or PR comment, an email, or a draft your partner will send. Text a seat posts itself is out of scope here. The text
+  carries many claims at once, none of them the one a decision rests on, so re-deriving that one claim checks none of
+  them. Read a cited `file:line` at the tree and SHA the report names. Re-run a cited command only when it is itself a
+  read (a grep, a git or forge state read), and check a cited gate or test run by reading its log on disk. Make each
+  read only as the principal your session already runs as, never switching login or profile. Text with more than a few
+  facts goes to a read-only subagent at the cheapest tier (it writes only its list), or to a seat when the citations
+  sit in a tree or account only that seat can read. It returns a list on disk of pass, fail or unverified rows, each
+  with the fact, the quoted line and its `file:line`. That list is subagent data: verify it under "A seat's data is
+  usable and its verdict is not" (one batched grep over its quotes and line numbers, each quote read against its fact,
+  and its row count against your own count of the facts in the text). A failed fact is cut or corrected from the
+  source, never marked unverified, and sent back to the seat that reported it. A fact with no citation, and any fact
+  not checked, is cut or marked unverified. This is where a seat's error becomes something your partner said in
+  public.
 - **A claim about another system is checked at that system's source, never against a local copy of its spec**
   (`orchestrated-seat` § Evidence rules): the copy is what goes stale.
 - **The re-derivation rule has two extensions.** The source can be your own continuation, not only a seat's report,

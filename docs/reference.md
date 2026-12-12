@@ -210,8 +210,9 @@ holding the current token can claim an item, and a report written under `reseati
 An FYI on how decisions flow when an orchestrator runs seats. The skills hold the rules; this says where to look.
 
 - **Adjudication vs escalation.** The orchestrator rules on what seats report: it takes their data, re-derives the one
-  claim a decision rests on, and decides. It brings you only what is yours: scope, anything irreversible or outward
-  facing, and choices whose options have different consequences (`orchestrator` § The boundary, § Adjudicating).
+  claim a decision rests on, checks each fact in text built from a seat's report before it leaves the effort, and
+  decides. It brings you only what is yours: scope, anything irreversible or outward facing, and choices whose options
+  have different consequences (`orchestrator` § The boundary, § Adjudicating).
 - **Questions.** Each one that needs you arrives in a structured question form, with options and a recommendation, and
   as one line of prose in the same reply, so a form that vanished on a stray click can be recovered. An answer you say
   you didn't see is not a ruling, and "please clarify" leaves the question open (`orchestrator` § Surfacing a decision).
