@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.10.2 (2026-12-13)
+
+### Fixes
+
+- keep a roster row from steering the hooks, and ask before roster writes ([a641e1a](https://github.com/ryan-mcginty/orchestrator-plugin/commit/a641e1a38726d4728b37369ac61a306607ca4216))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.10.1...v3.10.2
+
 ## 3.10.1 (2026-12-12)
 
 ### Fixes
