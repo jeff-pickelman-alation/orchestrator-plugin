@@ -131,6 +131,7 @@ class SuccessorPromptTests(unittest.TestCase):
         self.assertTrue(prompt.startswith("Read /x/continuation.md."), prompt)
         for needle in ("orchestrator-reseat", "successor", "every step", "orch-boot"):
             self.assertIn(needle, prompt)
+        self.assertLess(prompt.index("orch-boot"), prompt.index("Then follow"), prompt)
         self.assertTrue(prompt.isascii() and "'" not in prompt and '"' not in prompt, prompt)
 
 

@@ -160,8 +160,9 @@ finish it. Then:
 path as the **last line** of your reply, so your human can `/clear` and paste it without scrolling back.
 
 **After a `/clear`:** if the session starts with "Read <path> and continue from it" (in a seat's session it adds "run
-orch-mark first"; in an orchestrator's, run `orch-boot` first, and when `orch-reseat` launched you the prompt also names
-the `orchestrator-reseat` boot: do that before anything else), read that file in full and continue from its *Next step*. Re-check
+orch-mark first": do that before anything else), read that file in full and continue from its *Next step*. An
+orchestrator boots before that Next step, however its session started: `orch-boot` first, and when `orch-reseat`
+launched you, the reseat boot your workspace backend ships, which that launch prompt also names. Re-check
 anything its *State* says moves on its own, and any access or permission claim in any section, before acting on it or
 asking about it. Re-check any other stamped fact that can change (a quota, a version) only when about to act on it or
 put it in a question. Re-run the stamped command only when it is a single read command (no write, no login) and your
