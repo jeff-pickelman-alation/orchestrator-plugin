@@ -52,7 +52,7 @@ PLUGIN_SAFE = (
     # orchestrator-paradev
     "own-workspace", "session-alive", "workspace-mark",
 )
-PLUGIN_RISKY = ("boot", "close", "reseat", "seat-reseat", "lane run", "nx-lane run", "nx-lane filter", "settings-merge apply",
+PLUGIN_RISKY = ("boot", "cache-ttl", "close", "reseat", "seat-reseat", "lane run", "nx-lane run", "nx-lane filter", "settings-merge apply",
                 "inbox token", "inbox address set", "inbox waiting hook-sync", "questions withdraw", "questions mode",
                 "questions hook-sync", "notify send", "resume-pointer", "migrate keep", "migrate unkeep", "unmark",
                 *ROSTER_WRITES)
@@ -61,6 +61,8 @@ PLUGIN_RISKY = ("boot", "close", "reseat", "seat-reseat", "lane run", "nx-lane r
 # `"--remove"` or `\--remove` to the parser as `--remove` while the rule text sees neither.
 # `nx-lane filter` is the judge `orch-lane --filter nx` runs as its own child, never a command a Bash call types, so no
 # rule is offered for it and typing it asks.
+# `cache-ttl set` writes a setting that changes what a session's next turns cost (and turns idle compaction off), and
+# `check` reads session transcripts; the command is listed whole, so both ask.
 # `migrate keep` and `unkeep` write a record that ends or brings back a session-start notice. `resume-pointer set` tells the next session started by a /clear in that project, or below it when it is a repo's root, to read a file and
 # continue from it: an instruction to another session, so it asks.
 # `boot` mints a token and goes online over any holder's address (and `--reopen` lifts a closed effort): it is what

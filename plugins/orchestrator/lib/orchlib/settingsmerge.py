@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 import time
 
-from . import allowrules, config, handhook, profilelines, repoid
+from . import allowrules, config, handhook, private, profilelines, repoid
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
@@ -595,6 +595,74 @@ def autocompact_override(env, cwd, managed_path, value):
         if isinstance(data, dict) and isinstance(data.get("autoCompactEnabled"), bool):
             return (path, data["autoCompactEnabled"]) if data["autoCompactEnabled"] != value else None
     return None
+
+
+# ------------------------------------------------------------------------------------------------- cache TTL writes
+
+LOCAL_SETTINGS_REL = os.path.join(".claude", "settings.local.json")
+CACHE_TTLS = ("1h", "5m")
+
+
+def plan_cache_ttl(folder, main, sub):
+    """[(path, old, new)] for `orch-cache-ttl set`: the folder's `.claude/settings.local.json` with the prompt-cache
+    keys this tool owns set for a 1h bucket and removed for a 5m one (Claude Code's default), every other key kept in
+    place. `main` is the main conversation's TTL and `sub` the subagents'; `idleCompaction` is false exactly while the
+    main conversation is on 1h, the only TTL it fires on. A file with nothing to change comes back as old == new,
+    and a missing one is not created for a 5m request."""
+    path = os.path.join(folder, LOCAL_SETTINGS_REL)
+    old = read_text(path)
+    data = parse_settings(path, old)
+    new = dict(data)
+    for key, ttl in (("promptCacheTtl", main), ("subagentPromptCacheTtl", sub)):
+        if ttl == "1h":
+            new[key] = "1h"
+        else:
+            new.pop(key, None)
+    if main == "1h":
+        new["idleCompaction"] = False
+    else:
+        new.pop("idleCompaction", None)
+    if new == data:
+        return [(path, old, old)]
+    return [(path, old, render(new, old))]
+
+
+def ensure_local_settings_ignored(folder):
+    """Make sure git ignores `<folder>/.claude/settings.local.json`, so writing it leaves `git status --porcelain`
+    empty. When no ignore rule covers it, one anchored line goes into the clone's `info/exclude`: that file is local
+    to the clone (shared by its worktrees, never committed, never pushed), so no tracked file changes and no
+    `.gitignore` edit lands in a pull request. Returns the exclude path written, or None when nothing was needed
+    (not a git work tree, or already ignored). Raises Refused when the file is tracked (an ignore rule cannot hide a
+    change to a tracked file) or git cannot decide."""
+    inside = _git(folder, ["rev-parse", "--show-toplevel"])
+    top = inside.stdout.strip()
+    if inside.returncode != 0 or not top:
+        return None
+    top = os.path.realpath(top)
+    target = os.path.join(os.path.realpath(folder), LOCAL_SETTINGS_REL)
+    ignored = _git(folder, ["check-ignore", "-q", "--", target])
+    if ignored.returncode == 0:
+        return None
+    if ignored.returncode != 1:
+        raise Refused("git check-ignore could not decide about %s: %s; nothing was changed"
+                      % (LOCAL_SETTINGS_REL, ignored.stderr.strip() or "exit %d" % ignored.returncode))
+    if _git(folder, ["ls-files", "--error-unmatch", "--", target]).returncode == 0:
+        raise Refused("%s is tracked by git here, so a change to it would show in `git status`; nothing was changed"
+                      % LOCAL_SETTINGS_REL)
+    where = _git(folder, ["rev-parse", "--git-path", "info/exclude"]).stdout.strip()
+    if not where:
+        raise Refused("git does not name this work tree's exclude file; nothing was changed")
+    exclude = where if os.path.isabs(where) else os.path.join(folder, where)
+    line = "/" + os.path.relpath(target, top).replace(os.sep, "/")
+    try:
+        private.make_dirs(os.path.dirname(exclude))
+        text = read_text(exclude) or ""
+        fd = private.open_append(exclude)
+        with os.fdopen(fd, "a", encoding="utf-8", newline="") as fh:
+            fh.write(("" if not text or text.endswith("\n") else "\n") + line + "\n")
+    except OSError as exc:
+        raise WriteFailed("%s: %s" % (exclude, exc))
+    return exclude
 
 
 # ------------------------------------------------------------------------------------------------- profile writes

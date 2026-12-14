@@ -75,6 +75,10 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    `ListAgents` (`This session is <name> [<ref>]`). Record `<name> [<ref>]` from its first message, or from
    `ListAgents` yourself.
 
+**Cache TTL.** When the seat's wake gaps run over 5 minutes and under an hour (the core's seat-model rule), run
+`orch-cache-ttl set --path <new worktree> --ttl 1h --dir <records> --seat <name>` once the workspace exists; the seat's
+next turn picks it up, and a re-seat in the same worktree keeps it. It records `cache-ttl=` on the seat's row.
+
 A session started this way runs in whatever permission mode your partner's defaults give it. **The plugin never sets
 a permission mode,** and neither do you. Messages between sessions of different permission-mode classes are held
 for a human and can expire unseen, which is one reason the inbox, not the message, is the report.

@@ -548,6 +548,13 @@ The policy file names the model ID for each tier. Without it: top tier `opus`, m
   Record the **tier and the reason** about the work, not an ID: the ID is resolved from the policy at launch, and
   when a recorded ID and the policy disagree, the policy wins.
 - **Name the models of a seat's own subagents in the dispatch;** unnamed, they inherit the seat's tier.
+- **Choose the seat's prompt-cache TTL the same way, by its wake gaps.** The cache lives 5 minutes by default, so a seat
+  that sleeps longer than that re-writes its whole context on every wake. Give a seat whose gaps run over 5 minutes
+  and under an hour the 1h TTL (cron pollers, seats waiting on the partner or on CI, you between doorbells):
+  `orch-cache-ttl set --path <worktree> --ttl 1h --dir <records> --seat <name>` right after the workspace exists, on
+  your own folder too. Leave the default for a seat in continuous work. It takes effect on the seat's next turn and a
+  re-seat in the same worktree keeps it. `orch-cache-ttl check --path <worktree>` shows what a session wrote; a 1h seat
+  shows `write_5m=0`. A 1h setting also turns idle compaction off.
 
 ## Skill-driven work
 
