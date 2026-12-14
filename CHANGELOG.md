@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.10.5 (2026-12-14)
+
+### Fixes
+
+- tell a self re-seated orchestrator's successor to run its boot ([2113b1e](https://github.com/ryan-mcginty/orchestrator-plugin/commit/2113b1e6e4ce04ab12628a84a6e0bdb2f27098e4))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.10.4...v3.10.5
+
 ## 3.10.4 (2026-12-14)
 
 ### Fixes
