@@ -46,7 +46,10 @@ class Case(unittest.TestCase):
             self.assertIsNone(activation.mark(self.data, sid))
 
     def register(self, seat="seat-a", session=S1, mode="ask"):
-        seatreg.register(self.rec, seat, session, mode, self.data, self.env)
+        # A registration takes only a session its row places, so each seat registers from its row's own workspace.
+        ws = {"seat-a": "ws-a", "seat-b": "ws-b"}.get(seat)
+        seatreg.register(self.rec, seat, session, mode, self.data,
+                         dict(self.env, SUPERSET_WORKSPACE_ID=ws) if ws else self.env)
 
     def state(self, seat):
         got = seatwait.read(self.rec, seat)

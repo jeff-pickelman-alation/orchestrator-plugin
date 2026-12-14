@@ -74,7 +74,7 @@ def candidates(states, row):
             ids = [st.get("terminal")] + [t["id"] for t in _terminals_before(st)]
             if terminal not in ids:
                 continue
-        elif not (usable and isinstance(st.get("cwd"), str) and procs.in_tree(st["cwd"], worktree)):
+        elif not (usable and isinstance(st.get("cwd"), str) and config.claims(worktree, st["cwd"])):
             continue
         at = prwatchstate.epoch_or_none(st.get("at"))
         if at is None or (dispatched is not None and at < dispatched):

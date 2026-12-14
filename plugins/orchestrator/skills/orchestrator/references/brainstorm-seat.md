@@ -28,7 +28,8 @@ to reopen, cited by path; the decisions file's absolute path, `<records>/brainst
 stretch, 1 first; a later stretch cites the earlier file), or with no records folder an absolute path outside every
 worktree, which the seat sends as its message; its first command,
 `orch-mark --dir <records> --from <seat> --every-turn`, so each turn it ends on a question counts in your footer as
-`seats waiting on you`; the exploration skill by name with its excluded steps by name; the stop
+`seats waiting on you` (it registers only where the row places it, `orchestrator` § Seat ownership: give the row
+where the seat runs); the exploration skill by name with its excluded steps by name; the stop
 rule. Drop the `orchestrator` § Dispatching items that assume a build: items 1, 5, 12, 13, 14, 15 and 17 (item 1's "report once" is replaced by the stop rule); item 16 holds.
 
 ### Starting it

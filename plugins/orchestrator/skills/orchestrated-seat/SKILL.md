@@ -35,7 +35,9 @@ doesn't matter); the `orchestrator` skill's section on what it reads first has t
 dispatch names; with no records folder, plain `orch-mark`) and check it prints `marked: <id>` and `registered:`. It
 turns on the plugin's hooks for this session (the context-seam notice; auto-compaction held after it) and registers
 you, so your orchestrator's footer shows `seats waiting on you` while a question form of yours is open. If it fails,
-put its output in your report. After a `/clear` or a re-seat, run it again: the new session has a new id.
+put its output in your report. A registration refused with exit 3 (the row names a terminal, workspace, worktree or
+branch you are not in, or a running session holds the seat) goes to your orchestrator as it is: never retry with
+another `--from`. After a `/clear` or a re-seat, run it again: the new session has a new id.
 
 **When you end a turn on a question to your partner asked in prose** (not a form), run
 `orch-inbox waiting on --dir <records> --from <your seat name>` first, so the footer counts you. Your partner's next

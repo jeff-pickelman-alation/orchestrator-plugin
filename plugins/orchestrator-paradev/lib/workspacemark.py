@@ -26,7 +26,7 @@ SEAT_MARK = orcname.SEAT_MARK
 HOOK_TIMEOUT = 8
 RETRY_INTERVAL = 60
 RETRY_ATTEMPTS = 240
-WORKSPACE_ENV = "ORCH_MARK_WORKSPACE"  # the row a by-hand --workspace run hands its retrier; a hook's has none
+WORKSPACE_ENV = "ORCH_MARK_WORKSPACE"  # the row a by-hand run took from the roster hands its retrier; a hook's has none
 
 
 def holds(records, token, timeout=60):
@@ -40,6 +40,63 @@ def holds(records, token, timeout=60):
         if sep:
             fields[key.strip()] = value.strip()
     return fields.get("holder") == "yes" and fields.get("state") == "online"
+
+
+def target(records, flag, env, call=run):
+    """The one row the bin may mark, resolved before anything is counted, listed or renamed: the command runs with no
+    prompt, and the rename and its retrier would otherwise reach any row in `workspaces list`.
+
+    `$SUPERSET_WORKSPACE_ID` set: that row, and `flag` (the bin's `--workspace`) must name it. Unset (a plain
+    terminal): the `workspace=` of the roster's `orchestrator` row, read only from a records folder under the policy's
+    root whose address names this session (`orch-inbox address find --session`), so a folder the session wrote or one
+    another session holds names nothing; `flag` must name that row. Never the current directory: a `cd` into a
+    seat's worktree would make the seat's row the target. Every refusal, a check that failed or timed out included,
+    is Stop(EXIT_REFUSED), so the bin starts no retrier for a row nothing checked."""
+    here = env.get("SUPERSET_WORKSPACE_ID")
+    if here:
+        if flag and flag != here:
+            raise Stop(EXIT_REFUSED, "--workspace %s is not this session's own workspace ($SUPERSET_WORKSPACE_ID is %s)"
+                       % (flag, here))
+        return here
+    try:
+        own = _orchestrator_row(records, env, call)
+    except Stop as stop:
+        raise Stop(EXIT_REFUSED, "cannot tell which row is this session's own, so none is marked: %s" % stop)
+    if flag and flag != own:
+        raise Stop(EXIT_REFUSED, "--workspace %s is not this session's own workspace (the roster's orchestrator row "
+                                 "names %s)" % (flag, own))
+    return own
+
+
+def _orchestrator_row(records, env, call):
+    """The `orchestrator` row's `workspace=` in `records`, once the policy root's address scan shows `records` held
+    online by this session. Stop (any code: the caller refuses) when it cannot be tied to this session or names no
+    single workspace."""
+    session = env.get("CLAUDE_CODE_SESSION_ID")
+    if not session:
+        raise Stop(EXIT_REFUSED, "$SUPERSET_WORKSPACE_ID and $CLAUDE_CODE_SESSION_ID are unset")
+    proc = call(["orch-inbox", "address", "find", "--session", session])
+    held = False
+    for line in (proc.stdout or "").splitlines():
+        if not line.startswith("match "):
+            continue
+        folder, _, rest = line[len("match "):].rpartition(" state=")
+        state, _, key = rest.partition(" key=")
+        if (state, key) == ("online", "session") and os.path.realpath(folder) == os.path.realpath(records):
+            held = True
+    if not held:
+        raise Stop(EXIT_REFUSED, "no records folder under the policy's records root is %s held online by this session"
+                   % records)
+    import closerun  # here, not at the top: the hook imports this module on every event it follows
+    try:
+        rows = closerun.read_roster(call, records)
+    except closerun.Refused as exc:
+        raise Stop(EXIT_REFUSED, str(exc))
+    named = set(fields.get("workspace") for kind, fields in rows if kind == "orchestrator" and fields.get("workspace"))
+    if len(named) != 1:
+        raise Stop(EXIT_REFUSED, "the roster's orchestrator row names %s workspace= (it must name one)"
+                   % ("no" if not named else "more than one"))
+    return named.pop()
 
 
 def count_by_hand(records, timeout=60):
@@ -135,7 +192,7 @@ def data_dir(script_path, env):
 def retry_lock_path(script_path, env, records, session, workspace=None):
     """One lock per records folder, session and row: a retrier sleeping for a predecessor session is no coverage for
     its successor, which starts its own (the predecessor's exits at its next attempt, on the changed session), and a
-    retrier for the env/cwd row is no coverage for a `--workspace` row. With no workspace the key is records and
+    retrier for the env/cwd row is no coverage for a row the bin took from the roster. With no workspace the key is records and
     session alone, the key every hook's retrier uses."""
     key = "%s\0%s" % (os.path.realpath(records), session)
     if workspace:
@@ -169,8 +226,8 @@ def start_retrier(hook_script, records, session, env, workspace=None):
     """Start the detached retrier for `records`, `session` and row unless one holds its lock. Returns `started`, `running`, or
     `unavailable: <why>` when the lock cannot be written or the child cannot start (a retrier there could never take
     the lock). The child gets the session id in its environment, never a token, and holds nothing of the caller's:
-    no stdio, own session, so a hook or a command that starts it never waits on it. `workspace` (the bin's
-    `--workspace`) is handed to the child as `ORCH_MARK_WORKSPACE`."""
+    no stdio, own session, so a hook or a command that starts it never waits on it. `workspace` (the row the bin
+    resolved from the roster) is handed to the child as `ORCH_MARK_WORKSPACE`."""
     try:
         if lock_held(retry_lock_path(hook_script, env, records, session, workspace)):
             return "running"
@@ -255,13 +312,14 @@ RETRIER_RUNNING = "-> a retrier is already running for these records: nothing to
 NO_SESSION = "-> no session id here, so no retrier: run this command again later"
 NOT_HERE = ("-> no retrier (this session is not the online holder the hooks act for): run this command again later")
 NEEDS_FIX = "-> the mark cannot succeed until that is fixed; then run this command once"
+NOT_CHECKED = "-> no retrier (the failure came before any row was checked): run this command again later"
 
 
 def after_failure(stop, hook_script, plugin_root, records, env, workspace=None):
     """The one `->` line the bin prints after an exit-1 failure. Transient: start the retrier, gated on this
     session's id (from the Bash tool's environment), and only when that session is the online holder the hooks act
     for, since the retrier's every attempt is gated the same way. Deterministic: say it needs a fix first. `workspace`
-    is the bin's `--workspace`; the retrier marks that row."""
+    is the row the bin resolved from the roster (None for the env row); the retrier marks that row."""
     if not stop.transient:
         return NEEDS_FIX
     session = env.get("CLAUDE_CODE_SESSION_ID")
@@ -489,8 +547,10 @@ def effort_rows(listing, mine):
     """The rows of `listing` that carry this effort's tag: the tag `T` of the holder's own workspace entry `mine`
     (`find`'s answer), whose name is
     `[orc] T` (or the legacy `T-orchestrator`, either with the mark in front) and which is tagged `T`. A roster row's
-    `workspace=` is plain text any session can write, so the turn end renames only a row the effort itself created
-    (`create.md` tags each seat's workspace); a row naming another workspace is left alone. Empty when the own
+    `workspace=` is plain text any session can write, so the turn end renames only a row carrying this domain's tag
+    (`create.md` tags each seat's workspace with it); a row naming an untagged workspace is left alone. The tag is the
+    domain, not the effort: another effort in the same domain, or one whose workspaces kept the tag, carries it too,
+    and its rows' seat mark can be flipped here (a name prefix only; their own hook puts it back). Empty when the own
     workspace is not in the listing or carries no tag it is named for: nothing is renamed on a guess."""
     parsed = orcname.parse(mine.get("name")) if mine else None
     if parsed is None or parsed[0] not in tag_set(mine.get("tags")):
@@ -658,8 +718,8 @@ def run_seat(raw, data, core, hook_script, env):
 
 def run_retrier(records, hook_script, plugin_root, env, sleep=time.sleep):
     """The detached retrier for `records`: one per folder, session and row (its lock), gated on the session id it was
-    started with (`ORCH_MARK_SESSION`), marking the row `ORCH_MARK_WORKSPACE` names when a `--workspace` run started
-    it, else the env/cwd row; stops once the row is right, the session no longer holds the address online, a failure
+    started with (`ORCH_MARK_SESSION`), marking the row `ORCH_MARK_WORKSPACE` names when a by-hand run that took its
+    row from the roster started it, else the env/cwd row; stops once the row is right, the session no longer holds the address online, a failure
     needs a fix, or the attempts run out."""
     session = env.get("ORCH_MARK_SESSION")
     core = core_bin(plugin_root, env)

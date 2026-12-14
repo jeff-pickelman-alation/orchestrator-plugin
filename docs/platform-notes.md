@@ -228,8 +228,10 @@ What the gate relies on, each probed on Claude Code 2.1.340 (macOS) in child ses
   seat's successor session needs marking again.
 - Exports written to `CLAUDE_ENV_FILE` do not reach later hooks.
 - The Paradev launch paths write a roster row's `dispatched=` before they start the session and `terminal=` only after
-  the banner is read back, so a seat's first hooks can run before its row names its terminal. The watch's
-  "dispatched in the last 15 minutes from a backend terminal" test covers that window.
+  the banner is read back, so a seat's first hooks can run before its row names its terminal. The watch's launch-window
+  test covers that window: dispatched in the last 15 minutes, in a backend terminal where the launching effort put it
+  (the row's workspace or successor terminal, or, while the row names neither a terminal nor a workspace, its branch
+  checked out there), one claim per row.
 - A `SessionStart` `systemMessage` shows on `startup` and `clear`, not on `resume`.
 
 Recipe: run a throwaway copy of the plugin with `--plugin-dir`, log each python start from a `sitecustomize.py` on
@@ -357,7 +359,8 @@ What the close guard hook (`orchestrator-paradev/hooks/close_guard.py`) rests on
   10 s). A finder that cannot answer (an older core, a crash, a timeout) is a `systemMessage` note and the call runs.
 - **Gate.** `hooks.json` runs the hook through `hooks/gate.sh marked`, like the other paradev hooks: it starts only in a
   session the core plugin marked as an orchestrator or seat, and fails open when the marker cannot be read. A predecessor
-  unmarked at `reseating` therefore no longer runs it.
+  unmarked at `reseating` therefore no longer runs it, and neither does a session that ran `orch-unmark`, which is not
+  pre-allowed, so the person saw the prompt that turned it off.
 - **Mode.** The `close_guard_mode` option is `log` (the default) or `refuse`; anything else reads as `log`. In `log` the hook
   exits 0 and appends one line to `${CLAUDE_PLUGIN_DATA}/close-guard/would-refuse.log` per destructive call in a guarded
   session (`$TMPDIR/orchestrator-paradev-close-guard-<uid>/` when the data variable is unset). The line holds the time, the

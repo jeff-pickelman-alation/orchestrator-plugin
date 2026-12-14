@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import contextlib
+import json
 import tempfile
 import unittest
 from unittest import mock
@@ -13,7 +14,7 @@ PLUGIN = os.path.dirname(HERE)
 INBOX = os.path.join(PLUGIN, "bin", "orch-inbox")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import activation, seatreg, seatwait, sessionstate
+from orchlib import activation, procs, seatreg, seatwait, sessionstate
 
 S1 = "11111111-1111-1111-1111-111111111111"
 S2 = "22222222-2222-2222-2222-222222222222"
@@ -104,6 +105,206 @@ class RegisterTests(Case):
         self.register("seat-b", rec=other)
         self.assertIsNone(self.state("seat-a"))  # re-pointed: the first folder no longer counts it
         self.assertEqual(self.state("seat-b", rec=other), "idle")
+
+
+ALIVE = procs.Snapshot([{"pid": 4242, "start": "Mon Jan  1 00:00:00 2024", "cwd": None, "argv": "claude"},
+                        {"pid": 5151, "start": "Tue Jan  2 00:00:00 2024", "cwd": None, "argv": "claude"}], True, True)
+
+
+class BindingTests(Case):
+    """A session registers only as a seat whose row it is in (the row's terminal, workspace, worktree or branch), or
+    a row that names none of them; and it never displaces a live holder unless it is in the row's terminal, workspace
+    or worktree (a re-seat's successor)."""
+
+    def setUp(self):
+        Case.setUp(self)
+        self.snaps = 0
+
+    def roster(self, text):
+        with open(os.path.join(self.rec, "roster"), "w") as fh:
+            fh.write("orchestrator name=o\n" + text)
+
+    def seed(self, session, pid=4242, start="Mon Jan  1 00:00:00 2024", event="start"):
+        sessionstate.safe_dir(sessionstate.sessions_dir(self.data))
+        state = {"v": 1, "session": session, "event": event, "turn": "open"}
+        if pid is not None:
+            state.update(pid=pid, pid_start=start)
+        with open(os.path.join(self.data, "sessions", session + ".json"), "w") as fh:
+            json.dump(state, fh)
+
+    def snapshot(self, snap=ALIVE):
+        def take():
+            self.snaps += 1
+            return snap
+        return take
+
+    def reg(self, session, env=None, cwd=None, snap=ALIVE, seat="seat-a"):
+        return seatreg.register(self.rec, seat, session, "ask", self.data, dict(self.env, **(env or {})), cwd=cwd,
+                                snapshot=self.snapshot(snap))
+
+    def holder(self, seat="seat-a"):
+        got = seatwait.read(self.rec, seat)
+        return got[1]["session"] if got else None
+
+    def test_a_row_naming_a_terminal_refuses_a_session_elsewhere(self):
+        self.roster("seat name=slice-a from=seat-a terminal=T1 workspace=W1\n")
+        for env in ({}, {"SUPERSET_TERMINAL_ID": "T9"}, {"SUPERSET_WORKSPACE_ID": "W9"}):
+            with self.assertRaises(seatreg.Refused) as cm:
+                self.reg(S2, env)
+            self.assertIn("none of them", str(cm.exception))
+        self.assertIsNone(self.holder())
+        self.reg(S2, {"SUPERSET_TERMINAL_ID": "T1"})  # control: the row's own terminal
+        self.assertEqual(self.holder(), S2)
+
+    def test_a_row_naming_a_worktree_or_branch_binds_a_session_there(self):
+        tree = os.path.join(self.tmp, "tree")
+        os.makedirs(os.path.join(tree, ".git"))
+        with open(os.path.join(tree, ".git", "HEAD"), "w") as fh:
+            fh.write("ref: refs/heads/feat/x\n")
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(elsewhere)
+        for row in ("worktree=%s" % tree, "branch=feat/x"):
+            self.roster("seat name=slice-a from=seat-a %s\n" % row)
+            with self.assertRaises(seatreg.Refused):
+                self.reg(S2, cwd=elsewhere)
+            self.reg(S2, cwd=tree)
+            self.assertEqual(self.holder(), S2, row)
+
+    def test_the_first_registration_of_a_row_naming_nothing_works(self):
+        self.roster("seat name=slice-a from=seat-a\n")
+        self.reg(S1)
+        self.assertEqual(self.holder(), S1)
+        self.assertEqual(self.snaps, 0)  # no holder: nothing to probe
+
+    def test_a_live_holder_is_not_displaced_by_a_session_the_row_does_not_place(self):
+        """Own-id takeover: a second session names the seat while its holder runs."""
+        self.roster("seat name=slice-a from=seat-a\n")
+        self.seed(S1)
+        self.reg(S1)
+        self.seed(S2, pid=5151, start="Tue Jan  2 00:00:00 2024")
+        with self.assertRaises(seatreg.Refused) as cm:
+            self.reg(S2)
+        self.assertIn("still running", str(cm.exception))
+        self.assertEqual(self.holder(), S1)
+
+    def test_a_branch_match_never_displaces_a_live_holder(self):
+        tree = os.path.join(self.tmp, "tree")
+        os.makedirs(os.path.join(tree, ".git"))
+        with open(os.path.join(tree, ".git", "HEAD"), "w") as fh:
+            fh.write("ref: refs/heads/feat/x\n")
+        self.roster("seat name=slice-a from=seat-a branch=feat/x\n")
+        self.seed(S1)
+        self.reg(S1, cwd=tree)
+        self.seed(S2, pid=5151, start="Tue Jan  2 00:00:00 2024")
+        with self.assertRaises(seatreg.Refused):
+            self.reg(S2, cwd=tree)
+        self.assertEqual(self.holder(), S1)
+
+    def test_a_worktree_match_never_displaces_a_live_holder(self):
+        # the worktree match comes from the caller's directory, which a `cd` sets
+        tree = os.path.join(self.tmp, "tree")
+        os.makedirs(os.path.join(tree, ".git"))
+        self.roster("seat name=slice-a from=seat-a worktree=%s\n" % tree)
+        self.seed(S1)
+        self.reg(S1, cwd=tree)
+        self.seed(S2, pid=5151, start="Tue Jan  2 00:00:00 2024")
+        with self.assertRaises(seatreg.Refused) as cm:
+            self.reg(S2, cwd=tree)
+        self.assertIn("still running", str(cm.exception))
+        self.assertEqual(self.holder(), S1)
+
+    def test_a_row_naming_a_worktree_no_session_can_match_does_not_lock_every_session_out(self):
+        plain = os.path.join(self.tmp, "plain")  # no `.git`: `binds` never places a session there
+        os.makedirs(plain)
+        self.roster("seat name=slice-a from=seat-a worktree=%s\n" % plain)
+        self.reg(S2, cwd=plain)
+        self.assertEqual(self.holder(), S2)
+
+    def test_a_reseat_successor_in_the_rows_workspace_or_terminal_displaces_the_live_holder(self):
+        for key, env in (("workspace=W1", {"SUPERSET_WORKSPACE_ID": "W1"}),
+                         ("successor=T2", {"SUPERSET_TERMINAL_ID": "T2"})):
+            self.roster("seat name=slice-a from=seat-a terminal=T1 %s\n" % key)
+            seatwait.remove(self.rec, "seat-a")
+            self.seed(S1)
+            self.reg(S1, {"SUPERSET_TERMINAL_ID": "T1"})
+            self.seed(S2, pid=5151, start="Tue Jan  2 00:00:00 2024")
+            self.reg(S2, env)
+            self.assertEqual(self.holder(), S2, key)
+
+    def test_a_holder_that_ended_or_whose_process_is_gone_is_replaced(self):
+        self.roster("seat name=slice-a from=seat-a\n")
+        gone = procs.Snapshot([{"pid": 5151, "start": "Tue Jan  2 00:00:00 2024", "cwd": None, "argv": "claude"}],
+                              True, True)
+        for kwargs, snap in (({"event": "end"}, ALIVE), ({}, gone)):
+            seatwait.remove(self.rec, "seat-a")
+            self.seed(S1, **kwargs)
+            self.reg(S1, snap=snap)
+            self.seed(S2, pid=5151, start="Tue Jan  2 00:00:00 2024")
+            self.reg(S2, snap=snap)
+            self.assertEqual(self.holder(), S2, kwargs)
+
+    def test_a_clear_successor_in_the_holders_own_process_replaces_it(self):
+        """After a `/clear` the old and the new session are one `claude` process: the holder's recorded process is
+        the caller's own, so it is superseded, not live."""
+        self.roster("seat name=slice-a from=seat-a\n")
+        self.seed(S1)
+        self.reg(S1)
+        self.seed(S2)  # the same pid and start
+        self.reg(S2)
+        self.assertEqual(self.holder(), S2)
+
+    def test_a_holder_with_no_recorded_process_or_no_usable_ps_is_not_live(self):
+        self.roster("seat name=slice-a from=seat-a\n")
+        blind = procs.Snapshot([], False, False)
+        for seed_pid, snap in ((None, ALIVE), (4242, blind)):
+            seatwait.remove(self.rec, "seat-a")
+            self.seed(S1, pid=seed_pid)
+            self.reg(S1, snap=snap)
+            self.seed(S2, pid=5151, start="Tue Jan  2 00:00:00 2024")
+            self.reg(S2, snap=snap)
+            self.assertEqual(self.holder(), S2, seed_pid)
+
+    def test_the_process_probe_runs_outside_the_records_lock(self):
+        self.roster("seat name=slice-a from=seat-a\n")
+        self.seed(S1)
+        self.reg(S1)
+        self.seed(S2, pid=5151, start="Tue Jan  2 00:00:00 2024")
+        held = []
+        real = seatreg.address.locked
+
+        @contextlib.contextmanager
+        def locked(records, *a, **k):
+            with real(records, *a, **k):
+                held.append(True)
+                try:
+                    yield
+                finally:
+                    held.pop()
+
+        def probe():
+            self.assertEqual(held, [], "the probe ran under the records lock")
+            return ALIVE
+        with mock.patch.object(seatreg.address, "locked", locked):
+            with self.assertRaises(seatreg.Refused):
+                seatreg.register(self.rec, "seat-a", S2, "ask", self.data, self.env, snapshot=probe)
+
+    def test_a_holder_that_changes_while_the_probe_runs_refuses(self):
+        # The probe reads the first holder as gone, so only the re-read under the lock sees the session that
+        # registered meanwhile: without it this session would take that one's seat.
+        self.roster("seat name=slice-a from=seat-a\n")
+        self.seed(S1)
+        self.reg(S1)
+        gone = procs.Snapshot([{"pid": 5151, "start": "Tue Jan  2 00:00:00 2024", "cwd": None, "argv": "claude"}],
+                              True, True)
+
+        def probe():
+            seatwait.register(self.rec, "seat-a", ORCH, "ask")  # registered meanwhile
+            return gone
+        self.seed(S2, pid=5151, start="Tue Jan  2 00:00:00 2024")
+        with self.assertRaises(seatreg.Refused) as cm:
+            seatreg.register(self.rec, "seat-a", S2, "ask", self.data, self.env, snapshot=probe)
+        self.assertIn("while this one checked", str(cm.exception))
+        self.assertEqual(self.holder(), ORCH)
 
 
 class PruneTests(Case):

@@ -687,8 +687,8 @@ class AllowRulesNoticeTests(DispatcherCase):
 
     def test_a_launch_window_watch_alone_does_not_hide_the_notice(self):
         """A row with only `dispatched=` opens a C4 watch for a backend session; that is no proof of a seat."""
-        self.effort("a", rows=[("s", {"dispatched": fresh()})])
-        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.effort("a", rows=[("s", {"dispatched": fresh(), "workspace": "W9"})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9", SUPERSET_WORKSPACE_ID="W9"))
         self.assertTrue(activation.is_watched(self.data, SID))
         self.assertEqual(len(self.messages()), 1)
 
@@ -853,8 +853,8 @@ class CandidacyTests(DispatcherCase):
         self.assertEqual(activation.watched(self.data, SID)[0].criterion, "c3")
 
     def test_c4_fresh_dispatched_and_backend(self):
-        self.effort("a", rows=[("s", {"dispatched": fresh()})])
-        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.effort("a", rows=[("s", {"dispatched": fresh(), "workspace": "W9"})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9", SUPERSET_WORKSPACE_ID="W9"))
         origin = activation.watched(self.data, SID)[0]
         self.assertEqual(origin.criterion, "c4")
         self.assertIsNotNone(origin.dispatched)
@@ -866,12 +866,12 @@ class CandidacyTests(DispatcherCase):
         self.assertEqual(self.files(), [])
 
     def test_c4_needs_backend_terminal(self):
-        self.effort("a", rows=[("s", {"dispatched": fresh()})])
+        self.effort("a", rows=[("s", {"dispatched": fresh(), "workspace": "W9"})])
         self.start()
         self.assertEqual(self.watched_paths(), [])
 
     def test_c4_excludes_headless(self):
-        self.effort("a", rows=[("s", {"dispatched": fresh()})])
+        self.effort("a", rows=[("s", {"dispatched": fresh(), "workspace": "W9"})])
         self.start(env=self.env(SUPERSET_TERMINAL_ID="T9", CLAUDE_CODE_ENTRYPOINT="sdk-cli"))
         self.assertEqual(self.watched_paths(), [])
 
@@ -885,8 +885,8 @@ class CandidacyTests(DispatcherCase):
         self.assertEqual(os.path.exists(os.path.join(self.data, "watch")), False)
 
     def test_c4_expired_window(self):
-        self.effort("a", rows=[("s", {"dispatched": OLD})])
-        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.effort("a", rows=[("s", {"dispatched": OLD, "workspace": "W9"})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9", SUPERSET_WORKSPACE_ID="W9"))
         self.assertEqual(self.watched_paths(), [])
 
     def test_retired_row_never_matches(self):
@@ -897,65 +897,105 @@ class CandidacyTests(DispatcherCase):
     def test_c4_claims_a_row_for_the_first_session_only(self):
         """A launch-window match identifies nothing: a second session in a backend terminal is not watched for a row
         the first one claimed, and the first still is on its own resume."""
-        self.effort("a", rows=[("s", {"dispatched": fresh()})])
+        self.effort("a", rows=[("s", {"dispatched": fresh(), "workspace": "W9"})])
         other = "22222222-2222-3333-4444-555555555555"
-        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
-        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8"))
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9", SUPERSET_WORKSPACE_ID="W9"))
+        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8", SUPERSET_WORKSPACE_ID="W9"))
         self.assertEqual(self.watched_paths(), ["a"])
         self.assertEqual(self.watched_paths(other), [])
         self.assertFalse(activation.is_watched(self.data, other))
-        self.start("resume", env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.start("resume", env=self.env(SUPERSET_TERMINAL_ID="T9", SUPERSET_WORKSPACE_ID="W9"))
         self.assertEqual(self.watched_paths(), ["a"])
 
     def test_a_second_seat_dispatched_in_the_same_effort_is_still_watched(self):
         """Two rows dispatched a minute apart: the first session claims row `s`; the next must reach row `t`."""
-        self.effort("a", roster_text="seat name=s from=s dispatched=%s\nseat name=t from=t dispatched=%s\n" % (fresh(), fresh(50)))
+        self.effort("a", roster_text="seat name=s from=s workspace=W9 dispatched=%s\nseat name=t from=t workspace=W8 "
+                                     "dispatched=%s\n" % (fresh(), fresh(50)))
         other = "22222222-2222-3333-4444-555555555555"
-        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
-        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8"))
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9", SUPERSET_WORKSPACE_ID="W9"))
+        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8", SUPERSET_WORKSPACE_ID="W8"))
+        self.assertEqual([o.row for o in activation.watched(self.data, SID)], ["s"])
         self.assertEqual([o.row for o in activation.watched(self.data, other)], ["t"])
 
     def test_a_terminal_row_wins_over_a_launch_window_row(self):
         self.effort("a", roster_text="seat name=s from=s dispatched=%s\nseat name=t from=t terminal=T8\n" % fresh())
-        self.start(env=self.env(SUPERSET_TERMINAL_ID="T8"))
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T8", SUPERSET_WORKSPACE_ID="W9"))
         self.assertEqual([(o.row, o.criterion) for o in activation.watched(self.data, SID)], [("t", "c1")])
 
     def test_releasing_the_claimants_watch_hands_the_claim_back(self):
-        self.effort("a", rows=[("s", {"dispatched": fresh()})])
+        self.effort("a", rows=[("s", {"dispatched": fresh(), "workspace": "W9"})])
         other = "22222222-2222-3333-4444-555555555555"
-        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9", SUPERSET_WORKSPACE_ID="W9"))
         origin = activation.watched(self.data, SID)[0]
         self.assertTrue(os.listdir(os.path.join(self.data, "claim")))
         activation.unclaim(self.data, other, origin)  # not the claimant: nothing changes
         self.assertTrue(os.listdir(os.path.join(self.data, "claim")))
         self.assertTrue(activation.release(self.data, SID, origin.path))  # check-in's release of the watch entry
         self.assertEqual(os.listdir(os.path.join(self.data, "claim")), [])
-        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8"))
+        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8", SUPERSET_WORKSPACE_ID="W9"))
         self.assertEqual(self.watched_paths(other), ["a"])
 
     def test_an_empty_claim_left_by_a_killed_hook_does_not_lock_the_row(self):
-        self.effort("a", rows=[("s", {"dispatched": fresh()})])
-        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
+        self.effort("a", rows=[("s", {"dispatched": fresh(), "workspace": "W9"})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9", SUPERSET_WORKSPACE_ID="W9"))
         origin = activation.watched(self.data, SID)[0]
         open(activation._claim_path(self.data, origin), "w").close()
         other = "22222222-2222-3333-4444-555555555555"
-        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8"))
+        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8", SUPERSET_WORKSPACE_ID="W9"))
         self.assertEqual(self.watched_paths(other), ["a"])
 
     def test_a_new_dispatch_of_the_row_is_a_new_claim(self):
         """A re-seat or a reused workspace rewrites `dispatched=`; the next session after it may claim the row."""
         other = "22222222-2222-3333-4444-555555555555"
-        self.effort("a", rows=[("s", {"dispatched": fresh()})])
-        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
-        self.effort("a", rows=[("s", {"dispatched": fresh(30)})])
-        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8"))
+        self.effort("a", rows=[("s", {"dispatched": fresh(), "workspace": "W9"})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9", SUPERSET_WORKSPACE_ID="W9"))
+        self.effort("a", rows=[("s", {"dispatched": fresh(30), "workspace": "W9"})])
+        self.start(sid=other, env=self.env(SUPERSET_TERMINAL_ID="T8", SUPERSET_WORKSPACE_ID="W9"))
         self.assertEqual(self.watched_paths(other), ["a"])
 
-    def test_c4_origin_is_not_the_launching_effort(self):
-        self.effort("a", rows=[("s", {"dispatched": fresh()})])
-        self.effort("b", rows=[("t", {"dispatched": fresh()})])
+    def test_c4_claims_only_the_launching_efforts_row(self):
+        """Two efforts dispatch at once: a session started in one's workspace claims that effort's row, not the
+        other's."""
+        self.effort("a", rows=[("s", {"dispatched": fresh(), "workspace": "W9"})])
+        self.effort("b", rows=[("t", {"dispatched": fresh(), "workspace": "W7"})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9", SUPERSET_WORKSPACE_ID="W9"))
+        self.assertEqual(self.watched_paths(), ["a"])
+
+    def test_c4_needs_the_rows_workspace_or_branch(self):
+        """A backend session in the window, in a workspace the row does not name (another effort's, an untagged one
+        of the person's) or with no workspace at all, claims nothing; a row naming neither a workspace nor a branch
+        opens no launch-window watch."""
+        self.effort("a", rows=[("s", {"dispatched": fresh(), "workspace": "W9"})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9", SUPERSET_WORKSPACE_ID="W2"))
         self.start(env=self.env(SUPERSET_TERMINAL_ID="T9"))
-        self.assertEqual(sorted(os.path.basename(o.path) for o in activation.watched(self.data, SID)), ["a", "b"])
+        self.assertEqual(self.watched_paths(), [])
+        self.assertFalse(os.path.isdir(os.path.join(self.data, "claim")) and os.listdir(os.path.join(self.data, "claim")))
+        self.effort("a", rows=[("s", {"dispatched": fresh()})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9", SUPERSET_WORKSPACE_ID="W9"))
+        self.assertEqual(self.watched_paths(), [])
+        self.effort("a", rows=[("s", {"dispatched": fresh(), "workspace": "W9"})])  # control: the row's workspace
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T9", SUPERSET_WORKSPACE_ID="W9"))
+        self.assertEqual(self.watched_paths(), ["a"])
+
+    def test_c4_by_branch_before_the_row_names_a_workspace(self):
+        """The create flow adds the row with `branch=` before the workspace exists: a session whose checkout has that
+        branch claims it; one on another branch does not."""
+        repo = os.path.join(self.tmp, "repo")
+        os.makedirs(os.path.join(repo, ".git"))
+        with open(os.path.join(repo, ".git", "HEAD"), "w") as fh:
+            fh.write("ref: refs/heads/other\n")
+        self.effort("a", rows=[("s", {"dispatched": fresh(), "branch": "fix/x"})])
+        self.start(cwd=repo, env=self.env(SUPERSET_TERMINAL_ID="T9", SUPERSET_WORKSPACE_ID="W2"))
+        self.assertEqual(self.watched_paths(), [])
+        with open(os.path.join(repo, ".git", "HEAD"), "w") as fh:
+            fh.write("ref: refs/heads/fix/x\n")
+        self.start(cwd=repo, env=self.env(SUPERSET_TERMINAL_ID="T9", SUPERSET_WORKSPACE_ID="W2"))
+        self.assertEqual([o.criterion for o in activation.watched(self.data, SID)], ["c4"])
+
+    def test_c4_matches_a_reseat_successor_named_on_the_row(self):
+        self.effort("a", rows=[("s", {"dispatched": fresh(), "terminal": "T1", "successor": "T2"})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T2"))
+        self.assertEqual([o.criterion for o in activation.watched(self.data, SID)], ["c4"])
 
     def test_reseating_effort_counts(self):
         self.effort("a", state="reseating", rows=[("s", {"terminal": "T1"})])

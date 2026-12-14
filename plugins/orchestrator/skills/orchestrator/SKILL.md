@@ -330,7 +330,11 @@ Several orchestrators can share one machine, and every seat shows up in one agen
   it gives one), at every boot after the own-workspace step. With no roster file, run `orch-roster me --name <name>`, then `add` per
   seat. If you can't tell which terminal is yours, leave `--terminal` off: a guessed id gets a seat's terminal closed (on a re-seat your backend may print your own terminal; if the stored terminal is the address's `prev_terminal`, an omitted `--terminal` drops it).
 - **A seat joins the roster when your partner assigns it or you start it, and leaves when you hand it off, close it or
-  archive it:** `orch-roster add` / `retire`, at those moments, or the roster drifts.
+  archive it:** `orch-roster add` / `retire`, at those moments, or the roster drifts. Give the row where the seat
+  runs (its terminal, workspace, worktree or branch) as soon as you know it: a seat's session is recognised at its
+  start, and registers with `orch-mark --dir --from`, only where its row places it (a row naming none takes any
+  session), and takes a seat whose session still runs only from the row's terminal or workspace (a re-seat's
+  successor): a worktree or branch match comes from the current directory, so it never displaces a running one.
 - **`retire` keeps a retired seat's `workspace` and `terminal`** in the file's `retired` row: the only terminals a
   workspace reconcile may close (the boot step below, "after a restart").
 - **Off the roster means hands off, even when idle:** don't dispatch to it, re-seat it, close it or message it. Need
@@ -800,7 +804,7 @@ nothing, token or not (`orchestrator-reseat`).
   the ref without its brackets; with no `ListAgents`, leave `--ref` off and seats then send to the bare name; `<n>` is
   the file's `seat` rows). In one process it mints a token, goes online and reads the inbox and the questions,
   printing what to do beside each result. It also marks this session, which turns the plugin's hooks on here. Seats
-  are recognised when they start and marked by `orch-check-in`; `orch-mark` is the seat's own backup. Keep its
+  are recognised when they start where their row places them and marked by `orch-check-in`; `orch-mark` is the seat's own backup. Keep its
   `token:` line in your context, never in a file a successor reads. A new session always mints a new token, even
   after a clear: the epoch it increments is what makes your predecessor's unfinished claims come back for
   reconciliation. `orch-boot` asks even where `orc-settings` listed the plugin's commands (unless permissions are

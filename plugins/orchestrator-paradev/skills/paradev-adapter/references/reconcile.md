@@ -31,7 +31,8 @@ For each `seat` row of the roster file, re-run it until a pass changes nothing:
    unrecorded terminal in that workspace. If one shows the live seat's own session (it resumed in a new terminal),
    confirm it is the seat's and not the owner's `claude --resume` of that session (Paradev records no creator): its
    session name, from the first line of its own `ListAgents`, matches the `seat` row's `session` key, or your partner says so. Only
-   then adopt it (`orch-roster set <name> terminal=<id> session=<name>`) instead of creating a second session; if you can't tell, hold and ask your partner
+   then adopt it (`orch-roster set <name> terminal=<id> session=<name>`, keeping the row's `workspace=`, by which the
+   adopted session registers) instead of creating a second session; if you can't tell, hold and ask your partner
    before any create or send. When none shows the seat's session, create a fresh
    session in the same workspace from the seat's continuation or dispatch (`references/reseat.md` § *Re-seat a seat* steps 2-3), then close
    the dead pane. Read the seat's work back from the worktree, not from the dead session.

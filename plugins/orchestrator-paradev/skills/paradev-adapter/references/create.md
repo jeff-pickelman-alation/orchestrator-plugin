@@ -24,7 +24,8 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    that is already there is the one to use: don't make a second. Then check the unfiltered list's `branch` fields: a
    workspace under any tag that holds your branch is one a create reuses (observed; whether anything else also
    triggers reuse isn't probed, so step 5's check stays the authority).
-4. **Add the seat's row first** (so its first turn's state file is not older than `dispatched`): `orch-roster add --dir <records> <name> from=<the exact --from the dispatch names> dispatched=now`. Then `superset workspaces create --local --project <project id> --name <domain>-<slice> --branch <branch>
+4. **Add the seat's row first** (so its first turn's state file is not older than `dispatched`): `orch-roster add --dir <records> <name> from=<the exact --from the dispatch names> branch=<branch> dispatched=now`
+   (the branch is how the new session is recognised at its start, before the row names its workspace). Then `superset workspaces create --local --project <project id> --name <domain>-<slice> --branch <branch>
    --skip-branch-prefix --tag <domain> --agent <preset> --model <a model name the launcher accepts> --prompt "Read <dispatch path> and
    follow it." --json`. A new branch starts from `--base-branch` (default: the project's default branch). A review seat for a PR whose head is not your partner's alone: leave `--base-branch` at the default (the repo's default branch as the forge reads it), never the PR's head branch and never the PR's base when that base is another unmerged branch (a stacked PR): a checkout of either loads its `CLAUDE.md`, settings and hooks into the seat and runs its workspace setup. The model is
    the one the core's seat-model rule chose for the next stretch. `--skip-branch-prefix` makes `--branch` be used

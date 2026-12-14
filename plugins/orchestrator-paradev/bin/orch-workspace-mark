@@ -6,18 +6,24 @@
 In order, stopping at the first failure (nothing is renamed on any failure):
   1. The gate: `orch-inbox address get --dir <records> --token <t>` says `holder: yes` at `state: online` (a reseating session leaves its row to its successor). Only the orchestrator of
      those records may mark a row, so a seat, or an orchestrator standing in a seat's worktree, cannot.
-  2. Counts the open questions: `orch-questions list --dir <records> --count` (the footer's own scan).
-  3. Finds the row: --workspace, else $SUPERSET_WORKSPACE_ID (either must be an entry of `superset workspaces list
-     --local --json`); only when neither is set, the one entry whose `worktreePath` is the current directory.
-  4. Open and the name does not start with `? `: renames it to `? <name>`. None open and it does: strips exactly
+  2. Resolves this session's own row, before anything is counted or listed: $SUPERSET_WORKSPACE_ID; only when that
+     is unset, the `workspace=` of the roster's `orchestrator` row in <records>, and only when `orch-inbox address
+     find --session $CLAUDE_CODE_SESSION_ID` shows <records> held online by this session. Never the current
+     directory. --workspace, when given, must name that same row. Any other id, or a check that cannot run, is
+     refused (exit 3), and no retrier starts.
+  3. Counts the open questions: `orch-questions list --dir <records> --count` (the footer's own scan).
+  4. Finds that row in `superset workspaces list --local --json` (it must be an entry there).
+  5. Open and the name does not start with `? `: renames it to `? <name>`. None open and it does: strips exactly
      that leading `? `. Otherwise leaves it. The tag set is never passed, so it is never replaced.
-  5. Reads the update's JSON back and fails unless the returned `name` is the one it set.
+  6. Reads the update's JSON back and fails unless the returned `name` is the one it set.
 
 Prints `marked: <name>`, `unmarked: <name>` or `unchanged: <name>`. On exit 1, one `->` line on stderr after the
-reason: a transient failure (the `superset` call failed, timed out or was not confirmed) starts one detached retrier
-per records folder, session and row (a `--workspace` row has its own), gated on this session's id and marking the
-same row, that tries every 60 s up to 240 times; any other failure needs a fix
-first. The preset's hooks run the same mark at the question tool, after `orch-questions` calls and at every turn end.
+reason: a transient failure after step 2 (the count timed out, or a `superset` call failed, timed out or was not
+confirmed) starts one detached retrier per records folder, session and row (a row step 2 took from the roster has its
+own), gated on this session's id and marking the same row, that tries every 60 s up to 240 times; a transient failure
+before step 2 (the gate timed out) starts none, since no row was checked, and says to run it again; any other failure
+needs a fix first. The preset's hooks run the same mark at the question tool, after `orch-questions` calls and at
+every turn end.
 Exit codes: 0 done; 1 failed (nothing renamed, or the rename was not confirmed); 2 bad input; 3 the gate refused.
 """
 import os
@@ -33,14 +39,18 @@ from paradevws import EXIT_BAD, EXIT_FAILED, EXIT_REFUSED, Stop
 HOOK = os.path.join(ROOT, "hooks", "question_mark.py")
 
 
-def mark(args):
+def mark(args, resolved):
     records = os.path.abspath(args.dir)
     if not args.token:
         raise Stop(EXIT_BAD, "--token must be non-empty")
     if not workspacemark.holds(records, args.token):
         raise Stop(EXIT_REFUSED, "--token does not hold the address in %s; only that orchestrator marks its row"
                    % records)
-    status, name = workspacemark.mark(workspacemark.count_by_hand(records), args.workspace)
+    workspace = workspacemark.target(records, args.workspace, os.environ)
+    # The retrier inherits $SUPERSET_WORKSPACE_ID, so it is handed a row only when that is unset: the env row keeps
+    # the hooks' retry lock, one retrier for the row whoever started it.
+    resolved.append(None if workspace == os.environ.get("SUPERSET_WORKSPACE_ID") else workspace)
+    status, name = workspacemark.mark(workspacemark.count_by_hand(records), workspace)
     print("%s: %s" % (status, name))
     return 0
 
@@ -49,15 +59,19 @@ def main(argv):
     p = paradev_cliargs.Parser(prog="orch-workspace-mark", description=(__doc__ or "").split("\n")[0])
     p.add_argument("--dir", required=True, help="the records dir")
     p.add_argument("--token", required=True, help="your token (it must hold the address)")
-    p.add_argument("--workspace", help="this orchestrator's workspace id (default: $SUPERSET_WORKSPACE_ID)")
+    p.add_argument("--workspace", help="this session's own workspace id (default: $SUPERSET_WORKSPACE_ID, else the "
+                                       "roster's orchestrator row)")
     args = p.parse_args(argv)
+    resolved = []
     try:
-        return mark(args)
+        return mark(args, resolved)
     except Stop as stop:
         sys.stderr.write("orch-workspace-mark: %s\n" % stop)
-        if stop.code == EXIT_FAILED:
+        if stop.code == EXIT_FAILED and not resolved:  # no resolved row: nothing was checked, so no retrier
+            sys.stderr.write((workspacemark.NOT_CHECKED if stop.transient else workspacemark.NEEDS_FIX) + "\n")
+        elif stop.code == EXIT_FAILED:
             sys.stderr.write(workspacemark.after_failure(stop, HOOK, ROOT, os.path.abspath(args.dir), os.environ,
-                                                      args.workspace) + "\n")
+                                                      resolved[0]) + "\n")
         return stop.code
 
 

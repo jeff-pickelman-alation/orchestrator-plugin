@@ -1800,8 +1800,11 @@ class MarkingTests(World):
                for n in ("one", "two")]
         row = {"name": "a", "worktree": folder}
         self.assertEqual(checkin.candidates(sts, row), [])
-        os.makedirs(os.path.join(folder, ".git"))  # control: the same folder as a checkout root claims both
-        self.assertEqual(len(checkin.candidates(sts, row)), 2)
+        os.makedirs(os.path.join(folder, ".git"))  # a checkout root still claims no checkout nested inside it
+        self.assertEqual(checkin.candidates(sts, row), [])
+        own = {"session": "own", "cwd": os.path.join(folder, "lib"), "at": iso(self.now - 100), "turn": "closed"}
+        os.makedirs(own["cwd"])
+        self.assertEqual([c["session"] for c in checkin.candidates(sts + [own], row)], ["own"])  # control
 
     def test_none_row_prints_marker_no(self):
         self.seat("a")

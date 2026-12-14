@@ -123,6 +123,60 @@ def matchable_worktree(path, env=None):
             and os.path.lexists(os.path.join(path, ".git")))
 
 
+GIT_WALK = 64  # folders `checkout_root` climbs looking for a `.git`
+
+
+def checkout_root(path):
+    """The nearest folder at or above `path` (resolved) that holds a `.git` entry, a directory or a linked worktree's
+    or submodule's file, or None within `GIT_WALK` folders. Read from the file system, never by starting git: the
+    SessionStart hook calls it."""
+    try:
+        here = os.path.realpath(path)
+    except (TypeError, ValueError):
+        return None
+    for _ in range(GIT_WALK):
+        if os.path.lexists(os.path.join(here, ".git")):
+            return here
+        parent = os.path.dirname(here)
+        if parent == here:
+            return None
+        here = parent
+    return None
+
+
+def claims(worktree, cwd):
+    """Whether a matchable row `worktree` claims a session in `cwd`: it is `cwd`'s own checkout root (compared by
+    identity, else resolved path), climbing past a submodule to the checkout that holds it. Not a prefix test: a main
+    checkout often holds other worktrees (`<repo>/.claude/worktrees/<x>`), and a row naming it would otherwise claim
+    every session in them; a linked worktree or a clone of its own stops the climb. The caller checks
+    `matchable_worktree` once per row."""
+    root = checkout_root(cwd) if isinstance(cwd, str) and cwd else None
+    theirs = _identity(worktree)
+    while root is not None:
+        mine = _identity(root)
+        if (mine == theirs) if mine is not None and theirs is not None else root == os.path.realpath(worktree):
+            return True
+        parent = os.path.dirname(root)
+        if parent == root or not _is_submodule(root):
+            return False
+        root = checkout_root(parent)
+    return False
+
+
+def _is_submodule(root):
+    """Whether the checkout at `root` is a submodule: its `.git` is a file naming a git dir under a `modules` folder
+    (`gitdir: ../.git/modules/<name>`), where a linked worktree's names one under `worktrees`."""
+    try:
+        with open(os.path.join(root, ".git"), encoding="utf-8") as fh:
+            first = fh.read(4096).partition("\n")[0].strip()
+    except (OSError, ValueError):
+        return False
+    if not first.startswith("gitdir:"):
+        return False
+    parts = os.path.normpath(first[len("gitdir:"):].strip()).replace(os.sep, "/").split("/")
+    return "modules" in parts and "worktrees" not in parts
+
+
 def inside(path, folder):
     """Whether `path` is `folder` or a folder below it: as given, resolved, or by identity (`too_broad` says why)."""
     if not folder:

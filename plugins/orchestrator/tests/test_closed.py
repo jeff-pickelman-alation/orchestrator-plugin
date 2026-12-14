@@ -674,6 +674,30 @@ class RenameTests(ClosedCase):
         self.assertIn("closed", self.refused(self.rename("t1", "--name", "orch-x")).stderr)
         self.assertEqual(self.text(), before)
 
+    def test_rename_inside_a_session_refuses_another_sessions_id(self):
+        """A pre-allowed rename must not point the address, and with it another session's question hooks, at a
+        session it does not run in: inside a session `--session` must be that session's own id."""
+        self.online("t1", 0, "orch-01", "--session", "s1")
+        self.env["CLAUDE_CODE_SESSION_ID"] = "s1"
+        before = self.text()
+        proc = self.refused(self.rename("t1", "--name", "orch-x", "--session", "s2"), code=2)
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertIn("not this session", proc.stderr)
+        self.assertEqual(self.text(), before)
+        self.ok(self.rename("t1", "--name", "orch-01b", "--session", "s1"))  # control: its own id still renames
+        self.assertEqual(address.read(self.records)["session"], "s1")
+
+    def test_rename_inside_a_session_without_session_keeps_the_one_on_file(self):
+        self.online("t1", 0, "orch-01", "--session", "s1")
+        self.env["CLAUDE_CODE_SESSION_ID"] = "s9"
+        self.ok(self.rename("t1", "--name", "orch-01b"))
+        self.assertEqual(address.read(self.records)["session"], "s1")
+
+    def test_rename_outside_a_session_takes_the_flag(self):
+        self.online("t1", 0, "orch-01", "--session", "s1")
+        self.ok(self.rename("t1", "--name", "orch-01b", "--session", "s2"))
+        self.assertEqual(address.read(self.records)["session"], "s2")
+
     def test_rename_with_no_address_is_refused(self):
         self.refused(self.rename("t1", "--name", "orch-x"))
         self.assertFalse(os.path.exists(self.address))

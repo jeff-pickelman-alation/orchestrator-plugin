@@ -20,7 +20,7 @@ import shutil
 import time
 
 from orchlib import banner, config, migrations, pointer, prwatchstate, questioncount, roster, sessionstate
-from orchlib import private, procs
+from orchlib import private
 
 ACTIVE = "active"
 WATCH = "watch"
@@ -32,6 +32,7 @@ ENTRY_DEADLINE = 8  # a SessionStart stage that would begin later than this many
 PS_BUDGET = 10  # `ps` plus the lock stay inside the hook's own 15 s timeout
 EMPTY_WATCH_AGE = 60
 _ENTRY_NAME_LEN = 16
+HEAD_REF = "ref: refs/heads/"
 MANIFEST = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                         ".claude-plugin", "plugin.json")
 
@@ -470,8 +471,8 @@ def efforts(env):
 
 def identity(env, payload, prior_state):
     """What a session says about itself: terminal ids (its own, and a prior state's, for a seat resumed across an
-    update or restarted in a new terminal), working directories, whether it runs in a backend terminal and whether
-    it is headless (`sdk-*` entrypoint)."""
+    update or restarted in a new terminal), its backend workspace id, working directories, whether it runs in a
+    backend terminal and whether it is headless (`sdk-*` entrypoint)."""
     own = env.get("SUPERSET_TERMINAL_ID") or env.get("PARADEV_TERMINAL_ID") or ""
     terminals = {own} if own else set()
     cwds = [payload.get("cwd")] if isinstance(payload.get("cwd"), str) else []
@@ -485,21 +486,83 @@ def identity(env, payload, prior_state):
             cwds.append(prior_state["cwd"])
     entry = env.get("CLAUDE_CODE_ENTRYPOINT") or ""
     return {"terminals": terminals, "cwds": cwds, "backend": bool(own),
+            "workspace": env.get("SUPERSET_WORKSPACE_ID") or env.get("PARADEV_WORKSPACE_ID") or None,
             "headless": sessionstate.is_headless_entrypoint(entry)}
 
 
+def branch_of(path):
+    """The branch checked out in the checkout holding `path`, or None (no checkout, a detached HEAD, anything that
+    cannot be read). Read from files, never by starting git: it runs inside the SessionStart hook. A worktree's or a
+    submodule's `.git` file names its git dir (`gitdir: <path>`, a relative one resolved against that folder)."""
+    here = config.checkout_root(path) if isinstance(path, str) and path else None
+    if here is None or config.too_broad_worktree(here):  # a repo at home or `/` holds every folder below it
+        return None
+    try:
+        dot = os.path.join(here, ".git")
+        if os.path.isdir(dot):
+            gitdir = dot
+        else:
+            with open(dot, encoding="utf-8") as fh:
+                first = fh.read(4096).partition("\n")[0].strip()
+            if not first.startswith("gitdir:"):
+                return None
+            gitdir = os.path.join(here, first[len("gitdir:"):].strip())
+        with open(os.path.join(gitdir, "HEAD"), encoding="utf-8") as fh:
+            head = fh.read(4096).strip()
+    except (OSError, ValueError, TypeError):
+        return None
+    branch = head[len(HEAD_REF):] if head.startswith(HEAD_REF) else ""
+    return branch or None
+
+
+def bound(row):
+    """Whether a seat row names where its session runs: a terminal (or a re-seat's successor terminal), a workspace,
+    a matchable worktree (`binds` can never place a session in any other, so such a row must not lock every session
+    out) or a branch."""
+    if row.get("worktree") not in (None, "", "-") and config.matchable_worktree(row["worktree"]):
+        return True
+    return any(row.get(key) not in (None, "", "-") for key in ("terminal", "successor", "workspace", "branch"))
+
+
+def binds(ident, row):
+    """How `row` names this session, or None: `terminal` (the row's `terminal=` or `successor=` is one of the
+    session's terminals), `workspace` (its `workspace=` is the session's backend workspace), `worktree` (the row's
+    matchable worktree is a working directory's own checkout root) or `branch` (a working directory's checkout has
+    the row's `branch=` checked out). The first that holds, in that order."""
+    names = {row.get("terminal"), row.get("successor")} - {None, "", "-"}
+    if names & ident["terminals"]:
+        return "terminal"
+    if row.get("workspace") and row["workspace"] == ident.get("workspace"):
+        return "workspace"
+    if _in_worktree(ident, row):
+        return "worktree"
+    if row.get("branch") and any(branch_of(cwd) == row["branch"] for cwd in ident["cwds"]):
+        return "branch"
+    return None
+
+
+def _in_worktree(ident, row):
+    """Whether the row's matchable `worktree=` is a working directory's own checkout root (`config.claims`)."""
+    return bool(row.get("worktree") and config.matchable_worktree(row["worktree"])
+                and any(config.claims(row["worktree"], cwd) for cwd in ident["cwds"]))
+
+
 def _match(ident, row, now):
-    """The criterion by which `row` could be this session's seat, or None. C1: a terminal equals the row's. C3: a
-    cwd is inside the row's worktree. C4: the row was dispatched within the launch window and the session runs in
-    a backend terminal (C4 identifies nothing; it only opens a watch)."""
+    """The criterion by which `row` could be this session's seat, or None. C1: a terminal equals the row's. C3: the
+    row's worktree is a cwd's own checkout root. C4: the row was dispatched within the launch window, the session runs in a
+    backend terminal, and it is where the launching effort put it: the row's `successor=` terminal or `workspace=`
+    (a re-seat), or, while the row names no terminal and no workspace yet (a create, whose row is written before the
+    workspace exists), its `branch=` checked out in a cwd. C4 identifies nothing; it only opens a watch."""
     if row.get("terminal") and row["terminal"] in ident["terminals"]:
         return "c1", None
-    if (row.get("worktree") and config.matchable_worktree(row["worktree"])
-            and any(procs.in_tree(cwd, row["worktree"]) for cwd in ident["cwds"])):
+    if _in_worktree(ident, row):
         return "c3", None
     dispatched = prwatchstate.epoch_or_none(row["dispatched"]) if row.get("dispatched") else None
     if dispatched is not None and ident["backend"] and now - dispatched <= LAUNCH_WINDOW:
-        return "c4", dispatched
+        how = binds(ident, row)
+        if how in ("terminal", "workspace") or (how == "branch" and not row.get("terminal")
+                                               and not row.get("workspace")):
+            return "c4", dispatched
     return None
 
 

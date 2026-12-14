@@ -171,15 +171,20 @@ orchestrator's nor a seat's. The hooks therefore start their Python only where t
 - **The marker** is `active/<session id>`. The orchestrator's own session is marked by `orch-boot`. A seat's session
   is marked when it is recognised at its start (an `online` address names it, or the resume pointer it consumed was
   set by a marked session), when `orch-check-in` matches it to a roster row, or by `orch-mark`, the seat's own backup.
-  A seat's `orch-mark --dir --from` also registers it, so the session-state and question-form hooks keep its
+  A seat's `orch-mark --dir --from` also registers it, only where its row places it (the row's terminal, workspace,
+  worktree or branch; any session for a row naming none) and past a holder that still runs only from the row's
+  terminal or workspace (a re-seat's successor; a worktree or branch match comes from the current directory), so the session-state and question-form hooks keep its
   waiting-on-the-partner entry in the orchestrator's records folder: a seat's hooks rename that one file, and the
   orchestrator's footer only lists its folder.
 - **The watch** covers the gap before a seat can be marked. A seat's session starts before its roster row carries
   its terminal, so the one SessionStart dispatcher (`hooks/session_start.py`, ungated and synchronous: Claude Code
   waits for it before the first prompt's hooks) tests each `online` or `reseating` effort's roster for a row that
-  could be this session's: terminal equal, working directory inside a row's worktree (a checkout root, not a folder
-  of worktrees, `/` or `$HOME`), or dispatched in the last 15 minutes from a backend terminal (that match identifies
-  nothing, so one dispatch opens a watch for the first session only, and it alone does not make a session a seat). A hit writes `watch/<session id>/<origin>`, which opens the `state` gate so the
+  could be this session's: terminal equal, a working directory's own checkout root equal to the row's worktree (not
+  a folder of worktrees, `/` or `$HOME`, and not a checkout holding the session's nested worktree), or dispatched
+  in the last 15 minutes to a backend terminal where the launching effort put it: the row's workspace or successor
+  terminal, or, while the row names neither a terminal nor a workspace (a create), its branch checked out there.
+  That match identifies nothing, so one dispatch opens a watch for the first such session only, and it alone does
+  not make a session a seat. A hit writes `watch/<session id>/<origin>`, which opens the `state` gate so the
   session's state is recorded; `orch-check-in` then marks it or releases the entry. Headless sessions are never
   watched.
 - **Dispatcher limits.** The dispatcher prints before it does anything slow, skips a stage that would start more than

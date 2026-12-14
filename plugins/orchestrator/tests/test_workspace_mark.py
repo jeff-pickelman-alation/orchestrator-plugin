@@ -262,11 +262,89 @@ class FindTests(MarkCase):
         self.assertRan(self.mark(cwd=seat), 0, "marked: ? dom-orchestrator")
         self.assertEqual([u[2] for u in self.updates()], ["ws1"])
 
-    def test_workspace_flag_beats_the_environment(self):
+    def roster(self, text):
+        with open(os.path.join(self.records, "roster"), "w") as fh:
+            fh.write(text)
+
+    def bind_session(self, session=SESSION):
+        """The policy's records root holds these records, and their address names `session` as the holder's."""
+        cfg = os.path.join(self.tmp, "cfg")
+        os.makedirs(cfg, exist_ok=True)
+        with open(os.path.join(cfg, "orchestrator-policy.md"), "w") as fh:
+            fh.write("- records-root: %s\n" % self.root)
+        addr = address.read(self.records)
+        address.set_state(self.records, "tok", addr["epoch"], "online", session=session)
+
+    def test_with_the_environment_set_a_flag_naming_the_rosters_orchestrator_row_is_refused(self):
+        """$SUPERSET_WORKSPACE_ID is the session's own row: with it set, no other id is marked, the roster's
+        `orchestrator` row included (a roster row is text a session can write)."""
+        self.roster("orchestrator name=o workspace=ws2\nseat name=s from=s workspace=ws1\n")
+        self.set_workspaces([{"id": "ws1", "name": "a", "worktreePath": self.wt}, self.other("ws2", "b")])
+        self.bind_session()
+        self.ask()
+        self.assertRan(self.mark("--workspace", "ws2", CLAUDE_CODE_SESSION_ID=SESSION), 3)
+        self.assertEqual(self.calls(), [])
+
+    def test_with_the_environment_unset_the_rosters_orchestrator_row_is_marked_when_the_address_names_this_session(
+            self):
+        self.roster("orchestrator name=o workspace=ws2\nseat name=s from=s workspace=ws1\n")
+        self.set_workspaces([{"id": "ws1", "name": "a", "worktreePath": self.wt}, self.other("ws2", "b")])
+        self.bind_session()
+        self.ask()
+        self.assertRan(self.mark(ws=None, CLAUDE_CODE_SESSION_ID=SESSION), 0, "marked: ? b")
+        self.assertRan(self.mark("--workspace", "ws2", ws=None, CLAUDE_CODE_SESSION_ID=SESSION), 0, "unchanged: ? b")
+        self.assertEqual([u[2] for u in self.updates()], ["ws2"])
+
+    def test_with_the_environment_unset_a_records_folder_this_session_does_not_hold_is_refused(self):
+        """The `orchestrator` row is read only from a records folder under the policy's root whose address names
+        this session: a folder the session wrote itself, or another session's, names no row it may mark."""
+        self.roster("orchestrator name=o workspace=ws2\n")
+        self.set_workspaces([{"id": "ws1", "name": "a", "worktreePath": self.wt}, self.other("ws2", "b")])
+        self.bind_session("someone-else")
+        self.ask()
+        for env in ({"CLAUDE_CODE_SESSION_ID": SESSION}, {}):
+            proc = self.mark(ws=None, **env)
+            self.assertRan(proc, 3)
+            self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertRan(self.mark(ws=None, CLAUDE_CODE_SESSION_ID="someone-else"), 0)  # control: the bound session
+
+    def test_with_the_environment_unset_the_cwd_is_never_the_row(self):
+        """Standing in a seat's worktree names no row: the bin never falls back to the current directory."""
+        seat = os.path.join(self.tmp, "seatwt")
+        os.makedirs(seat)
+        self.set_workspaces([{"id": "ws1", "name": "a", "worktreePath": self.wt}, self.other()])
+        self.bind_session()
+        self.ask()
+        proc = self.mark(ws=None, cwd=seat, CLAUDE_CODE_SESSION_ID=SESSION)
+        self.assertRan(proc, 3)
+        self.assertIn("orchestrator row", proc.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_workspace_flag_naming_the_own_workspace_marks_it(self):
+        self.ask()
+        self.assertRan(self.mark("--workspace", "ws1"), 0, "marked: ? dom-orchestrator")
+        self.assertEqual([u[2] for u in self.updates()], ["ws1"])
+
+    def test_workspace_flag_naming_any_other_row_is_refused_before_any_call(self):
+        """The token holder marks only its own row: a seat's row, another effort's or an unlisted one is refused
+        (exit 3, one line), nothing is listed or renamed, and no retrier starts."""
+        self.roster("orchestrator name=o workspace=ws1\nseat name=s from=s workspace=ws2\n")
+        self.set_workspaces([{"id": "ws1", "name": "a", "worktreePath": self.wt}, self.other("ws2", "b"),
+                             self.other("ws3", "c")])
+        self.ask()
+        for ws in ("ws2", "ws3"):
+            proc = self.mark("--workspace", ws)
+            self.assertRan(proc, 3)
+            self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+            self.assertIn("not this session's own", proc.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_workspace_flag_with_no_roster_and_no_env_is_refused(self):
         self.set_workspaces([{"id": "ws1", "name": "a", "worktreePath": self.wt}, self.other("ws2", "b")])
         self.ask()
-        self.assertRan(self.mark("--workspace", "ws2"), 0, "marked: ? b")
-        self.assertEqual([u[2] for u in self.updates()], ["ws2"])
+        self.assertRan(self.mark("--workspace", "ws2", ws=None), 3)
+        self.assertEqual(self.calls(), [])
 
     def test_env_workspace_missing_from_the_list_exits_1(self):
         self.ask()
@@ -310,38 +388,66 @@ class FindTests(MarkCase):
     def test_token_is_required(self):
         self.assertRan(self.mark(token=None), 2)
 
-    def test_entry_without_worktreePath_is_skipped(self):
-        self.set_workspaces([{"id": "wsx", "name": "no path"}, {"id": "ws1", "name": "dom-orchestrator",
-                                                                  "worktreePath": self.wt}])
-        self.ask()
-        self.assertRan(self.mark(ws=None), 0, "marked: ? dom-orchestrator")
-        self.assertEqual([u[2] for u in self.updates()], ["ws1"])
 
-    def test_cwd_match_when_no_id_is_given(self):
-        self.ask()
-        self.assertRan(self.mark(ws=None), 0, "marked: ? dom-orchestrator")
+class CwdFindTests(unittest.TestCase):
+    """`paradevws.find`'s current-directory fallback, which the holder's hook still uses when the environment names
+    no workspace (the bin never does)."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.wt = os.path.join(self.tmp, "wt")
+        os.makedirs(self.wt)
+        self.addCleanup(os.chdir, os.getcwd())
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("SUPERSET_WORKSPACE_ID", None)
+
+    def find(self, listing, cwd=None):
+        os.chdir(cwd or self.wt)
+        return workspacemark.find(listing, None)
+
+    def test_entry_without_worktreePath_is_skipped(self):
+        got = self.find([{"id": "wsx", "name": "no path"}, {"id": "ws1", "worktreePath": self.wt}])
+        self.assertEqual(got["id"], "ws1")
 
     def test_symlinked_cwd_matches(self):
         link = os.path.join(self.tmp, "link")
         os.symlink(self.wt, link)
         # getcwd() resolves symlinks, so the entry holds the link and the process stands in the real directory
-        self.set_workspaces([{"id": "ws1", "name": "dom-orchestrator", "worktreePath": link}])
-        self.ask()
-        self.assertRan(self.mark(ws=None, cwd=self.wt), 0, "marked: ? dom-orchestrator")
+        self.assertEqual(self.find([{"id": "ws1", "worktreePath": link}])["id"], "ws1")
 
-    def test_no_matching_workspace_exits_1(self):
+    def test_no_matching_workspace_fails(self):
         elsewhere = os.path.join(self.tmp, "elsewhere")
         os.makedirs(elsewhere)
-        self.ask()
-        self.assertRan(self.mark(ws=None, cwd=elsewhere), 1)
-        self.assertEqual(self.updates(), [])
+        with self.assertRaises(workspacemark.Stop) as caught:
+            self.find([{"id": "ws1", "worktreePath": self.wt}], cwd=elsewhere)
+        self.assertEqual(caught.exception.code, 1)
 
-    def test_two_matching_workspaces_exits_1(self):
-        self.set_workspaces([{"id": "ws1", "name": "a", "worktreePath": self.wt},
-                             {"id": "ws2", "name": "b", "worktreePath": self.wt}])
-        self.ask()
-        self.assertRan(self.mark(ws=None), 1)
-        self.assertEqual(self.updates(), [])
+    def test_two_matching_workspaces_fail(self):
+        with self.assertRaises(workspacemark.Stop) as caught:
+            self.find([{"id": "ws1", "worktreePath": self.wt}, {"id": "ws2", "worktreePath": self.wt}])
+        self.assertEqual(caught.exception.code, 1)
+
+
+class TargetTests(unittest.TestCase):
+    """`workspacemark.target`, the bin's own-row check: any failure inside it refuses (exit 3), so no retrier starts
+    for a row nothing checked."""
+
+    def test_a_check_that_times_out_refuses(self):
+        def call(cmd, timeout=60):
+            raise workspacemark.Stop(1, "%s timed out" % cmd[0], transient=True)
+        with self.assertRaises(workspacemark.Stop) as caught:
+            workspacemark.target("/r", None, {"CLAUDE_CODE_SESSION_ID": SESSION}, call=call)
+        self.assertEqual(caught.exception.code, 3)
+        self.assertFalse(caught.exception.transient)
+
+    def test_the_environment_row_needs_no_call(self):
+        def call(*_a, **_k):
+            raise AssertionError("no call when $SUPERSET_WORKSPACE_ID names the row")
+        self.assertEqual(workspacemark.target("/r", None, {"SUPERSET_WORKSPACE_ID": "ws1"}, call=call), "ws1")
+        self.assertEqual(workspacemark.target("/r", "ws1", {"SUPERSET_WORKSPACE_ID": "ws1"}, call=call), "ws1")
 
 
 class FailureTests(MarkCase):
@@ -806,7 +912,8 @@ class WorkspaceOverrideTests(HookCase):
         self.assertNotEqual(workspacemark.retry_lock_path(HOOK, env, self.records, SESSION, "ws2"),
                             workspacemark.retry_lock_path(HOOK, env, self.records, SESSION))
 
-    def test_the_bin_hands_its_override_through(self):
+    def bin_failure(self, resolved, env, holds=lambda *_a, **_k: True, stderr=None):
+        """What the bin hands `after_failure` when `target` resolved `resolved` and the mark failed transiently."""
         seen = []
 
         def after_failure(stop, hook_script, plugin_root, records, env, *extra):
@@ -814,16 +921,39 @@ class WorkspaceOverrideTests(HookCase):
             return "-> x"
         def failing_mark(*_a, **_k):
             raise workspacemark.Stop(1, "x", transient=True)
-        self.patched(holds=lambda *_a, **_k: True, count_by_hand=lambda *_a, **_k: 1, mark=failing_mark,
-                     after_failure=after_failure)
+        self.patched(holds=holds, count_by_hand=lambda *_a, **_k: 1, mark=failing_mark,
+                     after_failure=after_failure, target=lambda *_a, **_k: resolved)
         loader = importlib.machinery.SourceFileLoader("orch_workspace_mark_under_test", MARK)
         module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
         loader.exec_module(module)
-        bin_main = module.main
-        with contextlib.redirect_stderr(io.StringIO()):
-            code = bin_main(["--dir", self.records, "--token", "tok", "--workspace", "ws2"])
+        with mock.patch.dict(os.environ, clear=False):
+            os.environ.pop("SUPERSET_WORKSPACE_ID", None)
+            os.environ.update(env)
+            with contextlib.redirect_stderr(stderr or io.StringIO()):
+                code = module.main(["--dir", self.records, "--token", "tok"])
         self.assertEqual(code, 1)
-        self.assertEqual(seen, [("ws2",)])
+        return seen
+
+    def test_the_bin_hands_a_row_the_environment_does_not_name_to_the_retrier(self):
+        self.assertEqual(self.bin_failure("ws2", {}), [("ws2",)])
+
+    def test_the_environment_row_keeps_the_hooks_retrier(self):  # control: the retrier inherits the env row
+        self.assertEqual(self.bin_failure("ws1", {"SUPERSET_WORKSPACE_ID": "ws1"}), [(None,)])
+
+    def test_a_gate_that_fails_before_the_row_is_resolved_starts_no_retrier(self):
+        # a transient failure of the holder check comes before `target`: no row has been checked, so none is retried
+        def timed_out(*_a, **_k):
+            raise workspacemark.Stop(1, "timed out", transient=True)
+        self.assertEqual(self.bin_failure("ws2", {}, holds=timed_out), [])
+
+    def test_an_exit_1_before_the_row_is_resolved_still_prints_one_arrow_line(self):
+        def timed_out(*_a, **_k):
+            raise workspacemark.Stop(1, "timed out", transient=True)
+        err = io.StringIO()
+        self.bin_failure("ws2", {}, holds=timed_out, stderr=err)
+        lines = err.getvalue().splitlines()
+        self.assertEqual(len(lines), 2, lines)
+        self.assertEqual(lines[1], workspacemark.NOT_CHECKED)
 
 
 class RetryLoopTests(unittest.TestCase):

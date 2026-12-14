@@ -20,7 +20,8 @@ names. Not guarded: a session between its start or `/clear`
 and its first `orch-boot`; an address written with no `session:`; a predecessor whose successor has since booted with a new token;
 the session that closed an effort once it is reopened; a records folder outside the policy's `records-root`; a session that
 boots onto a `closed` address and finishes the archives off it; **a predecessor session unmarked at `reseating`**, which the
-hook-scope gate (`hooks/gate.sh`) no longer runs the hook for (it is being closed, and the hook only logs by default).
+hook-scope gate (`hooks/gate.sh`) no longer runs the hook for (it is being closed, and the hook only logs by default);
+a session that ran `orch-unmark` (it asks before it runs, so the person saw the hook go off).
 Docs: docs/platform-notes.md § Close guard hook.
 
 Every failure of the hook's own (a missing core, a finder that cannot answer, a detector exception, an unwritable log) is

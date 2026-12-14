@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""orch-mark [--remove | --status] [--session <id>] [--data-dir <dir>] [--transcript <path>]
+"""orch-mark [--status] [--session <id>] [--data-dir <dir>] [--transcript <path>]
           [--dir <records> --from <seat> [--every-turn]]
 
 Mark this session as an orchestrator's or a seat's, so the plugin's hooks act in it (the context-seam notice, the
@@ -10,16 +10,25 @@ is set, a `--session` naming another session is bad input, `--status` included: 
 
 A seat also passes `--dir <records> --from <seat>`: after the mark, that registers the session as the seat whose roster
 row carries that `from`, so the session's hooks keep its waiting-on-the-partner entry and the orchestrator's footer
-counts it (`seats waiting on you: N`). A session holds one seat: registering drops its entries elsewhere.
+counts it (`seats waiting on you: N`). A session holds one seat: registering drops its entries elsewhere. It registers
+only where the row places it: a row naming a terminal, workspace, worktree or branch takes only a session there; a
+row naming none takes any. A seat whose holder still runs passes only to a session in the row's terminal or workspace
+(a re-seat's successor); ask the orchestrator rather than retry with another `--from`. A registration uses the hooks'
+own data dir: `--data-dir` naming another is bad input. When that dir cannot be found (a plugin loaded in place),
+`--data-dir` is taken as given and any other holder of the seat counts as running.
 `--every-turn` (a brainstorm seat) counts every finished turn as a wait; without it only an open question form does.
 Run it again after every `/clear`: the new session has a new id.
 
-  marked: <id>  [seeded: sessions/<id>.json]     removed: <id> | not marked: <id>     status: marked|watched|unmarked <id>
+  marked: <id>  [seeded: sessions/<id>.json]     status: marked|watched|unmarked <id>
   registered: <seat> (ask|every-turn) in <records>
+
+`orch-unmark` removes the mark; `--remove` here is bad input naming it, so a pre-allowed `orch-mark` never switches
+the hooks off.
 
 Exit 0; 2 for bad input (one line on stderr), including a data dir that cannot be found; 3 when the registration is
 refused or its entry cannot be written (one line on stderr; the mark stands): the session is the address's own, no
-live seat row has that `from`, the folder is not under the records root, or the write failed.
+live seat row has that `from`, the row places its session elsewhere, a running session holds the seat, the folder is
+not under the records root, or the write failed.
 """
 import os
 import sys
@@ -28,13 +37,13 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import activation, cliargs, config, pointer, seatreg, seatwait, sessionstate
+from orchlib import activation, cliargs, pointer, seatreg, seatwait, sessionstate
 
 
 def main(argv):
     p = cliargs.Parser(prog="orch-mark", description=(__doc__ or "").split("\n\n")[0])
     what = p.add_mutually_exclusive_group()
-    what.add_argument("--remove", action="store_true", help="remove the mark")
+    what.add_argument("--remove", action="store_true", help="moved: run orch-unmark (bad input here)")
     what.add_argument("--status", action="store_true", help="say whether the session is marked or watched")
     p.add_argument("--session", help="the session id (default $CLAUDE_CODE_SESSION_ID; inside a session, only that "
                                      "one)")
@@ -44,34 +53,37 @@ def main(argv):
     p.add_argument("--from", dest="seat", help="the seat's roster `from` (with --dir)")
     p.add_argument("--every-turn", action="store_true", help="count every finished turn as waiting on the partner")
     args = p.parse_args(argv)
+    if args.remove:
+        # Unmarking switches the close guard and the question hooks off, so it is its own command, one that asks:
+        # this one is pre-allowed whole, and no rule text can fence one of its flags past the shell's quoting.
+        sys.stderr.write("orch-mark: --remove is now its own command, which asks first: run orch-unmark\n")
+        return 2
     if bool(args.dir) != bool(args.seat) or (args.every_turn and not args.dir):
         sys.stderr.write("orch-mark: --dir and --from go together, and --every-turn needs both\n")
         return 2
-    if args.dir and (args.remove or args.status):
-        sys.stderr.write("orch-mark: --dir/--from register a seat; they do not combine with --remove or --status\n")
+    if args.dir and args.status:
+        sys.stderr.write("orch-mark: --dir/--from register a seat; they do not combine with --status\n")
         return 2
     if args.seat and not seatwait.valid(args.seat):
         sys.stderr.write("orch-mark: not a seat name: %r\n" % args.seat)
         return 2
     try:
-        session = config.own_session(args.session, os.environ)
+        session, data_dir = cliargs.own_session_and_data(args.session, args.data_dir, os.environ,
+                                                         os.path.realpath(__file__))
     except ValueError as exc:
-        sys.stderr.write("orch-mark: %s; a session marks, unmarks, registers and reads only itself\n" % exc)
+        sys.stderr.write("orch-mark: %s\n" % exc)
         return 2
-    if not sessionstate.is_session_id(session):
-        sys.stderr.write("orch-mark: no usable session id: pass --session <id> or run it inside a session\n")
-        return 2
-    data_dir = pointer.data_dir_for(args.data_dir, os.environ, os.path.realpath(__file__))
-    if not data_dir:
-        sys.stderr.write("orch-mark: cannot find the plugin data dir; pass --data-dir <dir>\n")
+    hooks_dir = pointer.data_dir_for(None, os.environ, os.path.realpath(__file__))
+    if args.dir and hooks_dir and os.path.realpath(data_dir) != os.path.realpath(hooks_dir):
+        # A registration reads the mark and the seat holder's session state where the hooks keep them: a folder of the
+        # caller's choosing would hold no state for the holder, and the holder would read as ended.
+        sys.stderr.write("orch-mark: --dir/--from register in the hooks' own data dir; --data-dir %s is not it\n"
+                         % data_dir)
         return 2
     if args.status:
         state = "marked" if activation.is_marked(data_dir, session) else (
             "watched" if activation.is_watched(data_dir, session) else "unmarked")
         print("status: %s %s" % (state, session))
-        return 0
-    if args.remove:
-        print(("removed: %s" if activation.unmark(data_dir, session) else "not marked: %s") % session)
         return 0
     prior = sessionstate.load(data_dir, session)
     reason = activation.mark(data_dir, session)
@@ -89,7 +101,10 @@ def main(argv):
     if args.dir:
         mode = "every-turn" if args.every_turn else "ask"
         try:
-            seatreg.register(args.dir, args.seat, session, mode, data_dir, os.environ)
+            # A plugin loaded in place has no derivable data dir, so `--data-dir` is taken as given and the holder's
+            # state in it is not trusted: any other holder then counts as running.
+            seatreg.register(args.dir, args.seat, session, mode, data_dir, os.environ, cwd=os.getcwd(),
+                             trusted=bool(hooks_dir))
         except (seatreg.Refused, OSError, ValueError) as exc:
             sys.stderr.write("orch-mark: not registered: %s\n" % exc)
             return 3

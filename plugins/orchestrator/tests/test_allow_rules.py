@@ -550,6 +550,7 @@ def whole_safe_bins():
 WHOLE_SAFE_SURFACE = {
     "check-in": ["--data-dir", "--dir", "--full", "--idle-minutes", "--long-minutes", "--quiet-minutes"],
     "continuation-lint": ["--archive", "--by", "--kind", "--limit", "--print-template", "--section"],
+    # `--remove` is bad input naming `orch-unmark`, which asks (PLUGIN_RISKY `unmark`)
     "mark": ["--data-dir", "--dir", "--every-turn", "--from", "--remove", "--session", "--status", "--transcript"],
     "own-workspace": ["--continuation", "--dir", "--domain", "--read-gap", "--session", "--terminal", "--wait",
                       "--wait-interval", "--workspace"],

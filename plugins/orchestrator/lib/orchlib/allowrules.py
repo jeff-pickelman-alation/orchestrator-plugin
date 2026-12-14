@@ -49,8 +49,11 @@ PLUGIN_SAFE = (
 )
 PLUGIN_RISKY = ("boot", "close", "reseat", "seat-reseat", "lane run", "nx-lane run", "settings-merge apply",
                 "inbox token", "inbox address set", "inbox waiting hook-sync", "questions withdraw", "questions mode",
-                "questions hook-sync", "notify send", "resume-pointer", "migrate keep", "migrate unkeep",
+                "questions hook-sync", "notify send", "resume-pointer", "migrate keep", "migrate unkeep", "unmark",
                 *ROSTER_WRITES)
+# `unmark` switches a session's hooks off (the context-seam notice, the question hooks, the Paradev close guard), so it
+# asks. It is its own command, not a flag of the allowed `mark`: a rule cannot fence one flag, since the shell hands
+# `"--remove"` or `\--remove` to the parser as `--remove` while the rule text sees neither.
 # `migrate keep` and `unkeep` write a record that ends or brings back a session-start notice. `resume-pointer set` tells the next session started by a /clear in that project, or below it when it is a repo's root, to read a file and
 # continue from it: an instruction to another session, so it asks.
 # `boot` mints a token and goes online over any holder's address (and `--reopen` lifts a closed effort): it is what

@@ -15,6 +15,8 @@ sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
 from orchlib import activation, banner, seatwait, sessionstate
 
+import gitfix
+
 SID = "11111111-2222-3333-4444-555555555555"
 OTHER = "aaaaaaaa-2222-3333-4444-555555555555"
 NOW = time.time()
@@ -184,6 +186,97 @@ class BroadWorktreeTests(ActivationCase):
         os.makedirs(os.path.join(self.tmp, ".git"), exist_ok=True)
         row = {"name": "s", "worktree": self.tmp}
         self.assertEqual(activation._match(self.ident(os.path.join(self.tmp, "sub")), row, NOW), ("c3", None))
+
+    def test_a_checkout_nested_inside_the_rows_checkout_is_not_claimed(self):
+        """A main checkout often holds other worktrees (`<repo>/.claude/worktrees/x`): a row naming the main checkout
+        claims a session whose own checkout root it is, never one standing in a checkout nested inside it."""
+        main = os.path.join(self.tmp, "main")
+        os.makedirs(os.path.join(main, ".git"))
+        nested = os.path.join(main, ".claude", "worktrees", "x")
+        os.makedirs(os.path.join(nested, "src"))
+        with open(os.path.join(nested, ".git"), "w") as fh:
+            fh.write("gitdir: %s\n" % os.path.join(main, ".git", "worktrees", "x"))
+        row = {"name": "s", "worktree": main}
+        for cwd in (nested, os.path.join(nested, "src")):
+            self.assertIsNone(activation._match(self.ident(cwd), row, NOW), cwd)
+            self.assertIsNone(activation.binds(self.ident(cwd), row), cwd)
+        os.makedirs(os.path.join(main, "lib"))
+        self.assertEqual(activation._match(self.ident(os.path.join(main, "lib")), row, NOW), ("c3", None))  # control
+        self.assertEqual(activation._match(self.ident(nested), {"name": "s", "worktree": nested}, NOW), ("c3", None))
+
+    def test_a_submodule_inside_the_rows_checkout_is_still_claimed(self):
+        """A submodule is part of its superproject's work: the climb passes its checkout, never a linked worktree's."""
+        main = os.path.join(self.tmp, "main")
+        os.makedirs(os.path.join(main, ".git", "modules", "sub"))
+        sub = os.path.join(main, "vendor", "sub")
+        os.makedirs(os.path.join(sub, "src"))
+        with open(os.path.join(sub, ".git"), "w") as fh:
+            fh.write("gitdir: ../../.git/modules/sub\n")
+        row = {"name": "s", "worktree": main}
+        for cwd in (sub, os.path.join(sub, "src")):
+            self.assertEqual(activation._match(self.ident(cwd), row, NOW), ("c3", None), cwd)
+            self.assertEqual(activation.binds(self.ident(cwd), row), "worktree", cwd)
+
+
+class BranchAndBindingTests(gitfix.GitCase):
+    """`branch_of` reads the checked-out branch from files (no git process in a hook); `binds` says how a row names a
+    session, the one identity test shared by the launch-window claim and a seat's registration."""
+
+    def test_branch_of_a_main_checkout_a_linked_worktree_and_a_subfolder(self):
+        main = self.repo()
+        gitfix.git(main, "worktree", "add", "-q", "-b", "feat/x", os.path.join(self.tmp, "wt"))
+        os.makedirs(os.path.join(self.tmp, "wt", "sub"))
+        self.assertEqual(activation.branch_of(main), "main")
+        self.assertEqual(activation.branch_of(os.path.join(self.tmp, "wt")), "feat/x")
+        self.assertEqual(activation.branch_of(os.path.join(self.tmp, "wt", "sub")), "feat/x")
+
+    def test_branch_of_a_relative_gitdir(self):
+        main = self.repo()
+        gitfix.git(main, "worktree", "add", "-q", "-b", "rel", os.path.join(self.tmp, "wt"))
+        dot = os.path.join(self.tmp, "wt", ".git")
+        with open(dot) as fh:
+            absolute = fh.read().split(":", 1)[1].strip()
+        with open(dot, "w") as fh:
+            fh.write("gitdir: %s\n" % os.path.relpath(absolute, os.path.join(self.tmp, "wt")))
+        self.assertEqual(activation.branch_of(os.path.join(self.tmp, "wt")), "rel")
+
+    def test_no_branch_for_a_detached_head_no_checkout_or_junk(self):
+        main = self.repo()
+        gitfix.git(main, "checkout", "-q", "--detach")
+        self.assertIsNone(activation.branch_of(main))
+        plain = os.path.join(self.tmp, "plain")
+        os.makedirs(plain)
+        self.assertIsNone(activation.branch_of(plain))
+        junk = os.path.join(self.tmp, "junk")
+        os.makedirs(junk)
+        with open(os.path.join(junk, ".git"), "w") as fh:
+            fh.write("not a gitdir line\n")
+        self.assertIsNone(activation.branch_of(junk))
+        self.assertIsNone(activation.branch_of(os.path.join(self.tmp, "missing")))
+        self.assertIsNone(activation.branch_of(None))
+
+    def ident(self, cwd=None, terminal=None, workspace=None):
+        env = {}
+        if terminal:
+            env["SUPERSET_TERMINAL_ID"] = terminal
+        if workspace:
+            env["SUPERSET_WORKSPACE_ID"] = workspace
+        return activation.identity(env, {"cwd": cwd} if cwd else {}, None)
+
+    def test_binds_by_terminal_successor_workspace_worktree_and_branch(self):
+        main = self.repo()
+        row = {"name": "s", "terminal": "T1", "successor": "T2", "workspace": "W1", "branch": "main"}
+        self.assertEqual(activation.binds(self.ident(terminal="T1"), row), "terminal")
+        self.assertEqual(activation.binds(self.ident(terminal="T2"), row), "terminal")
+        self.assertEqual(activation.binds(self.ident(terminal="T3", workspace="W1"), row), "workspace")
+        self.assertEqual(activation.binds(self.ident(cwd=main), row), "branch")
+        self.assertEqual(activation.binds(self.ident(cwd=main), {"name": "s", "worktree": main}), "worktree")
+        self.assertIsNone(activation.binds(self.ident(terminal="T3", workspace="W2"), row))
+
+    def test_a_successor_dash_names_no_terminal(self):
+        self.assertIsNone(activation.binds(self.ident(terminal="-"), {"name": "s", "successor": "-"}))
+        self.assertFalse(activation.bound({"name": "s", "from": "s", "successor": "-", "dispatched": "x"}))
+        self.assertTrue(activation.bound({"name": "s", "branch": "b"}))
 
 
 class WatchTests(ActivationCase):
@@ -391,6 +484,8 @@ class OrchMarkTests(ActivationCase):
     def run_mark(self, *args, env=None, expect=0):
         full = {"PATH": self.shim + os.pathsep + os.environ["PATH"], "HOME": self.tmp,
                 "CLAUDE_CONFIG_DIR": os.path.join(self.tmp, "cfg")}
+        if "--dir" in args:  # a registration runs in the hooks' own data dir, which a checkout implies only by this
+            full["CLAUDE_PLUGIN_DATA"] = self.data
         full.update(env or {})
         proc = subprocess.run([sys.executable, self.BIN] + list(args), capture_output=True, text=True, env=full,
                               timeout=30, cwd=self.tmp)
@@ -472,6 +567,43 @@ class OrchMarkTests(ActivationCase):
         self.assertTrue(activation.is_marked(self.data, SID))
         self.assertIsNone(seatwait.read(rec, "seat-a"))
 
+    def test_orch_mark_registration_in_another_data_dir_is_bad_input(self):
+        """A registration reads the holder's state where the hooks keep it: a `--data-dir` of the caller's choosing
+        would hold none, and a running holder would read as ended."""
+        rec = self.records()
+        other = os.path.join(self.tmp, "other-data")
+        os.makedirs(other)
+        proc = self.run_mark("--data-dir", other, "--session", SID, "--dir", rec, "--from", "seat-a", expect=2)
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertIn("hooks' own data dir", proc.stderr)
+        self.assertIsNone(seatwait.read(rec, "seat-a"))
+        self.assertFalse(activation.is_marked(other, SID))
+        self.run_mark("--data-dir", self.data, "--session", SID, "--dir", rec, "--from", "seat-a")  # control
+
+    def test_orch_mark_registration_with_no_derivable_data_dir_takes_the_flag_and_trusts_no_holder(self):
+        """A plugin loaded in place has no cached-install layout and the Bash tool no $CLAUDE_PLUGIN_DATA: the
+        registration takes `--data-dir` as given, and since a holder's state there cannot be trusted, a seat another
+        session holds counts as running."""
+        unset = {"CLAUDE_PLUGIN_DATA": ""}
+        rec = self.records(roster="seat name=slice-a from=seat-a\nseat name=slice-b from=seat-b\n")
+        self.run_mark("--data-dir", self.data, "--session", SID, "--dir", rec, "--from", "seat-a", env=unset)
+        self.assertEqual(seatwait.read(rec, "seat-a")[1]["session"], SID)
+        seatwait.register(rec, "seat-b", OTHER, "ask")  # no state for OTHER here: in the hooks' own dir, not live
+        proc = self.run_mark("--data-dir", self.data, "--session", SID, "--dir", rec, "--from", "seat-b", env=unset,
+                             expect=3)
+        self.assertIn("still running", proc.stderr)
+        self.assertEqual(seatwait.read(rec, "seat-b")[1]["session"], OTHER)
+        self.run_mark("--data-dir", self.data, "--session", SID, "--dir", rec, "--from", "seat-b")  # control: trusted
+
+    def test_orch_mark_registration_for_a_row_placed_elsewhere_is_exit_3(self):
+        rec = self.records(roster="seat name=slice-a from=seat-a terminal=T1\n")
+        proc = self.run_mark("--session", SID, "--dir", rec, "--from", "seat-a", expect=3,
+                             env={"SUPERSET_TERMINAL_ID": "T9"})
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertIn("none of them", proc.stderr)
+        self.assertIsNone(seatwait.read(rec, "seat-a"))
+        self.run_mark("--session", SID, "--dir", rec, "--from", "seat-a", env={"SUPERSET_TERMINAL_ID": "T1"})
+
     def test_orch_mark_registration_flags_go_together(self):
         rec = self.records()
         for args in (("--dir", rec), ("--from", "seat-a"), ("--every-turn",), ("--remove", "--dir", rec, "--from",
@@ -480,12 +612,40 @@ class OrchMarkTests(ActivationCase):
             self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
         self.assertEqual(seatwait.entries(rec), [])
 
-    def test_orch_mark_remove(self):
+    UNMARK = os.path.join(PLUGIN, "bin", "orch-unmark")
+
+    def run_unmark(self, *args, env=None, expect=0):
+        full = {"PATH": os.environ["PATH"], "HOME": self.tmp, "CLAUDE_CONFIG_DIR": os.path.join(self.tmp, "cfg")}
+        full.update(env or {})
+        proc = subprocess.run([sys.executable, self.UNMARK] + list(args), capture_output=True, text=True, env=full,
+                              timeout=30, cwd=self.tmp)
+        self.assertEqual(proc.returncode, expect, proc.stdout + proc.stderr)
+        return proc
+
+    def test_orch_unmark_removes_the_mark(self):
         activation.mark(self.data, SID)
-        self.assertEqual(self.run_mark("--remove", "--data-dir", self.data, "--session", SID).stdout.strip(),
-                         "removed: " + SID)
-        self.assertEqual(self.run_mark("--remove", "--data-dir", self.data, "--session", SID).stdout.strip(),
+        self.assertEqual(self.run_unmark("--data-dir", self.data, "--session", SID).stdout.strip(), "removed: " + SID)
+        self.assertFalse(activation.is_marked(self.data, SID))
+        self.assertEqual(self.run_unmark("--data-dir", self.data, "--session", SID).stdout.strip(),
                          "not marked: " + SID)
+
+    def test_orch_mark_remove_is_bad_input_naming_orch_unmark(self):
+        """The pre-allowed `orch-mark` never switches the hooks off, however the flag is spelled to the shell."""
+        activation.mark(self.data, SID)
+        proc = self.run_mark("--remove", "--data-dir", self.data, "--session", SID, expect=2)
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertIn("orch-unmark", proc.stderr)
+        self.assertEqual(proc.stdout, "")
+        self.assertTrue(activation.is_marked(self.data, SID))
+
+    def test_orch_unmark_refuses_another_sessions_id(self):
+        activation.mark(self.data, SID)
+        proc = self.run_unmark("--data-dir", self.data, "--session", SID, env={"CLAUDE_CODE_SESSION_ID": "this-sess"},
+                               expect=2)
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertIn("not this session", proc.stderr)
+        self.assertTrue(activation.is_marked(self.data, SID))
+        self.run_unmark("--data-dir", self.data, expect=2)  # no session at all
 
     def test_orch_mark_status(self):
         out = lambda: self.run_mark("--status", "--data-dir", self.data, "--session", SID).stdout.strip()
@@ -509,7 +669,7 @@ class OrchMarkTests(ActivationCase):
         rec = self.records()
         env = {"CLAUDE_CODE_SESSION_ID": "this-sess"}
         activation.mark(self.data, SID)
-        for args in ((), ("--remove",), ("--dir", rec, "--from", "seat-a"), ("--status",)):
+        for args in ((), ("--dir", rec, "--from", "seat-a"), ("--status",)):
             proc = self.run_mark("--data-dir", self.data, "--session", SID, *args, env=env, expect=2)
             self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
             self.assertIn("not this session", proc.stderr)
