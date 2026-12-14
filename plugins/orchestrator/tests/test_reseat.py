@@ -128,8 +128,8 @@ SUCCESSOR = textwrap.dedent(r'''
 class SuccessorPromptTests(unittest.TestCase):
     def test_prompt_reads_the_continuation_and_names_the_boot(self):
         prompt = selfreseat.successor_prompt("/x/continuation.md")
-        self.assertTrue(prompt.startswith("Read /x/continuation.md and follow it."), prompt)
-        for needle in ("orchestrator-reseat", "every step", "orch-boot"):
+        self.assertTrue(prompt.startswith("Read /x/continuation.md."), prompt)
+        for needle in ("orchestrator-reseat", "successor", "every step", "orch-boot"):
             self.assertIn(needle, prompt)
         self.assertTrue(prompt.isascii() and "'" not in prompt and '"' not in prompt, prompt)
 
@@ -246,7 +246,7 @@ class GateTests(ReseatCase):
                        "--state reseating", "--prev-terminal term-old", "superset agents create",
                        "--model claude-test-model-1", "superset terminals wait", "Claude Code v[0-9]"):
             self.assertIn(needle, out)
-        self.assertIn("Read %s and follow it." % self.continuation, out)
+        self.assertIn("Read %s." % self.continuation, out)
         self.assertIn("orchestrator-reseat", out)
         self.assertIn("orch-boot", out)
 
@@ -371,7 +371,7 @@ class HandOverTests(ReseatCase):
         for flag, value in (("--workspace", "ws-1"), ("--agent", "claude"), ("--model", "claude-test-model-1")):
             self.assertEqual(create[create.index(flag) + 1], value)
         launched = create[create.index("--prompt") + 1]
-        for needle in ("Read %s and follow it." % self.continuation, "orchestrator-reseat", "every step", "orch-boot"):
+        for needle in ("Read %s." % self.continuation, "successor", "orchestrator-reseat", "every step", "orch-boot"):
             self.assertIn(needle, launched)
         self.assertIn("--local", create)
         wait = calls[1]

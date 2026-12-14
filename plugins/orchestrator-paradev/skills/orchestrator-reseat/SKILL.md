@@ -1,6 +1,6 @@
 ---
 name: orchestrator-reseat
-description: Use when you are an orchestrator session thinking about replacing yourself with a fresh session without a human /clear - at a context-seam notice, when your context is filling, when a hand-over read-back failed or is slow, when a seat needs you mid-hand-over, or after orch-reseat exited and you still have headroom.
+description: Use when you are an orchestrator session thinking about replacing yourself with a fresh session without a human /clear - at a context-seam notice, when your context is filling, when a hand-over read-back failed or is slow, when a seat needs you mid-hand-over, or after orch-reseat exited and you still have headroom, or when orch-reseat launched you as the successor.
 ---
 
 # Orchestrator self-re-seat
@@ -118,8 +118,10 @@ and the seat escalates to your partner itself.
 
 ## The successor's boot
 
-The successor is a fresh session reading your continuation; `orch-reseat`'s launch prompt tells it to run this boot
-before the continuation's Next step. It boots in this order (online before the close), and
+If `orch-reseat` launched you, this section is yours: run its steps in order before the continuation's Next step.
+
+The successor is a fresh session reading the predecessor's continuation; `orch-reseat`'s launch prompt tells it to run
+this boot before the continuation's Next step. It boots in this order (online before the close), and
 needs no `paradev-adapter` text for it:
 
 1. `orch-boot --dir <records> --name <name> --ref <ref> --live-seats <n>`, the name and ref from the first line of
