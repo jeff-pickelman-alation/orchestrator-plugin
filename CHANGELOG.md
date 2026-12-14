@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.10.4 (2026-12-14)
+
+### Fixes
+
+- stop teaching shell forms that prompt, and write no ask rules ([cd02eaf](https://github.com/ryan-mcginty/orchestrator-plugin/commit/cd02eaf1ed7d8b87f973c709c2513a7f356ff077))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.10.3...v3.10.4
+
 ## 3.10.3 (2026-12-14)
 
 ### Fixes
