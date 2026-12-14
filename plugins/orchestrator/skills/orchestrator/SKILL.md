@@ -736,7 +736,7 @@ the rushed continuation that omits the dead ends; deciding early makes a clean b
 | Finished slice (merged, or nothing left to hand over). **A ready PR that hasn't merged isn't finished:** its seat holds the post-readiness watch (`carrying-a-pr`), so don't retire it | The seat retires for good. Close out its workspace (§ One workspace per slice) and start the next slice in a new one from the fresh default branch, from a dispatch. Reusing it carries stale context and a stale base into new work |
 | Mid-slice | Replace the session and keep the worktree. The successor starts from the seat's validated continuation, with a short override dispatch on top only when needed (a model change, a new ruling, a narrower stop). The branch, ignored state files and uncommitted work live in that worktree |
 | Mid-slice, no workspace backend | Your partner clears the seat and gives it the one-line pointer (`references/default-adapter.md` § Default adapter) |
-| A brainstorm seat whose decisions file is adjudicated | "Nothing left to hand over": steps 1-5 below do not apply. A later stretch is a new seat (`references/brainstorm-seat.md` § Closing it out) |
+| A brainstorm seat whose decisions file is adjudicated or whose brainstorm is cancelled | "Nothing left to hand over": steps 1-5 below do not apply. A later stretch is a new seat (`references/brainstorm-seat.md` § Closing it out) |
 
 - **Never create a new workspace to continue a half-done slice;** it starts without the branch state, plan files and
   uncommitted work. **Never brief a finished slice's seat with the next slice.**

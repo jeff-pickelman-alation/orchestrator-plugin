@@ -61,7 +61,8 @@ What to do on each flag:
   included. It stays in `still` until a report arrives. Ask the seat for the report. A seat whose name carries
   `brainstorm` (else `orch-roster show`: `role=brainstorm`): `idle-no-report` is expected while its brainstorm is open
   and re-flags after every prompt of your partner's, and `quiet` on an open turn is your partner reading. Read its
-  screen if anything; never send it a message (`references/brainstorm-seat.md` § While it is live).
+  screen if anything; never send it a message. A brainstorm seat that is gone or has waited a day with no report is
+  caught by the quiet-seat fallback (`references/brainstorm-seat.md` § While it is live).
 - **`long-tool`, `long-detached`:** a tool call or a detached process outlived `--long-minutes` (default 60).
 - **`local-detached`:** the seat's worktree is on a detached HEAD.
 - **PR rows:** `trigger`, `bang` and `pr-fail` mean the PR watch saw something to act on; `ready-unwatched` means a

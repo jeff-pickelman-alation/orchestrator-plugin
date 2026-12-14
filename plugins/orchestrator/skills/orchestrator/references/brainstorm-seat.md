@@ -42,8 +42,8 @@ rule. Drop the `orchestrator` § Dispatching items that assume a build: items 1,
   first reply on screen; once they may be at the pane, resend nothing.
 - **Without a backend:** your partner starts the session with the one-line prompt, in a checkout no other session of the
   effort runs in, never your own directory. The seat records no resume pointer; retire it with `orch-roster retire`.
-- File one to-do on disk at the start: "Brainstorm `<topic>` at `<seat>`: Done / Paused / Later". Its answer is a wake
-  your partner controls.
+- File no question at the start: the seat's stop report is what brings the brainstorm back to you, so nothing sits in
+  `/orch-questions` while it runs. A seat that never reports is caught by § While it is live.
 - Right after the seat's first reply, write `git status --porcelain --ignored` of its tree to a file beside the brief:
   the close-out baseline (setup may leave ignored files the seat did not write). Name the file on the roster row as `baseline=<path>`
   and in your *Carried to the partner*; a difference against it is a prompt to read, not a verdict. An ignored directory prints as one line, so a file written later inside it is not seen.
@@ -77,14 +77,23 @@ Facts re-checked: each brief fact, holds or fails, with its stamp.
 
 ### The stop rule
 
-The stretch stops when every Dn is settled, the partner says "pause" or "done" (or opts out), or a seam notice arrives.
-The seat then makes the file current, writes its report draft outside the tree, and sends an inbox item whose **first
-line is `cause: <all settled|done|pause|seam>`** (this departs from the Report contract's part order; the doorbell
-repeats it after the path), then the counts (settled, open, outside the brief), the
-file's path and the pointer "Adjudicate with the `orchestrator` skill's `references/brainstorm-seat.md` (§ Adjudicating a
-decisions file)"; it doorbells you, tells the partner what it reported, and ends the turn. The partner typing after a
-stop report reopens the brainstorm, except after a seam stop: the seat says a new stretch continues it and appends only
-what they just said (under *Outside the brief* when it is off the brief, else *Open*); read what was appended before you act. A later stretch is never a re-seat: it is a new brainstorm seat from a new brief.
+The stretch stops when every Dn is settled, the partner says "pause" or "done" (or opts out), the partner cancels, or a
+seam notice arrives. The seat then makes the file current, writes its report draft outside the tree, and sends an inbox
+item whose **first line is `cause: <all settled|done|pause|cancel|seam>`** (this departs from the Report contract's part
+order; the doorbell repeats it after the path), then the counts (settled, open, outside the brief), the file's path
+(`no file` when no answer was ever given) and the pointer "Adjudicate with the `orchestrator` skill's
+`references/brainstorm-seat.md` (§ Adjudicating a decisions file)"; it doorbells you, tells the partner what it
+reported, and ends the turn. The partner typing after a stop report reopens the brainstorm, except after a seam stop
+or a cancel: the seat says a new stretch continues it and appends only what they just said (under *Outside the brief*
+when it is off the brief, else *Open*); read what was appended before you act. A later stretch is never a re-seat: it is
+a new brainstorm seat from a new brief.
+
+**Cancel.** An unambiguous instruction to drop the whole brainstorm ("cancel", "cancel this brainstorm")
+is a stop whose report starts `cause: cancel`. The seat skips the make-the-file-current step, keeps the file as it is and edits nothing in it, and its report
+carries no counts, only the file's path or `no file`. On anything less clear ("drop it", "cancel that one", "forget it") it asks once, in prose, "keep what is settled (done) or drop it all
+(cancel)?" before it reports. Cancel is honoured after any stop, a seam stop included; it is final for the seat (typing
+after it reopens nothing: the seat says a new brainstorm is the orchestrator's to start); and it wins over a seam
+notice in the same turn. Decisions already settled in a cancelled brainstorm are not rulings: nothing is recorded.
 
 ### Departures for the seat
 
@@ -96,7 +105,7 @@ in § The brainstorm and § The stop rule.
 
 - **Many turns, not one report** (`orchestrated-seat` § One turn, one report): append the file after every settled
   decision; report at each stop. Your partner typing after a stop report reopens the brainstorm and owes a new report,
-  except after a seam stop (§ The stop rule).
+  except after a seam stop or a cancel (§ The stop rule).
 - **Who is typing** (`orchestrated-seat` § Who is typing): name yourself once. Say that a merge, an authorisation or a
   mode is given in the orchestrator's pane.
 - **Escalate** (`orchestrated-seat` § Escalate): a design fork is asked of your partner here.
@@ -108,7 +117,11 @@ in § The brainstorm and § The stop rule.
 
 ### Adjudicating a decisions file
 
-1. Claim the inbox item; read the file as a seat's data.
+1. Claim the inbox item; read the file as a seat's data. A seat's newest `cause:` item governs. **On `cause: cancel`
+   adjudicate nothing and ask no confirmation:** the file stays as data, you withdraw every question still open for
+   this brainstorm (`orch-questions list` finds them; `orch-questions withdraw` with the token they were filed with,
+   reason "brainstorm cancelled"), and you close the seat out (§ Closing it
+   out). A ruling already recorded from an earlier stop report stands; undoing it is an ordinary question.
 2. **Only a decision on the brief's list can become a ruling.** Check each against the settled rulings and the verified
    facts; a conflict, or a premise whose re-check failed, is asked as its own question naming the conflict, never
    silently overridden or dropped.
@@ -125,25 +138,52 @@ in § The brainstorm and § The stop rule.
 6. **Open decisions:** one question per stop report: "Continue the brainstorm / Decide the rest here / Drop them".
    Only "Decide the rest here" turns each into an ordinary question. "Continue" is the same seat while its session
    holds (not after `seam`); otherwise it is a new stretch.
-7. **An unreported file:** when the start to-do is answered "Done" or "Paused", adjudicate the file as it stands. At a
-   check-in where the file's modification time has not changed since the previous check-in run and no stop report has
-   arrived since, re-file the to-do, naming the last change.
+7. **An unreported file** (the quiet-seat fallback's answers, § While it is live): "Adjudicate as is", and "Continue in a new
+   stretch" (a gone session), adjudicate the file as it stands, steps 2-6; with no stop report, step 6's "Continue"
+   means a new stretch (§ Closing it out).
+   "Cancel" is a cancel: step 1's withdrawals, then close out.
 8. The spec or plan edit that applies the rulings is a seat's, from a dispatch.
 
 ### While it is live
 
-Your *Carried to the partner* names the brainstorm: seat, brief, decisions file, the to-do's id and the baseline file.
-Its `seat` row counts as a live seat, so your own questions go to disk while they are at the other pane. **Never message
-a brainstorm seat while its brainstorm is open:** a brief correction is made in the file and told to them as a to-do,
-for them to tell the seat. `idle-no-report` is expected, and `quiet` on an open turn is the partner reading; read its
-screen if anything. Between turns it reads `partner=waiting <age>` in the check-in and counts in your footer's
-`seats waiting on you`. The decisions file's modification time is the progress read.
+Your *Carried to the partner* names the brainstorm: seat, brief, decisions file, the baseline file and, once filed, the
+fallback question's id. Its `seat` row counts as a live seat, so your own questions go to disk while they are at the
+other pane. **Never message a brainstorm seat while its brainstorm is open:** a brief correction is made in the file and
+told to them as a to-do, for them to tell the seat. `idle-no-report` is expected, and `quiet` on an open turn is the
+partner reading; read its screen if anything. Between turns it counts in your footer's `seats waiting on you`. The
+decisions file's modification time is the progress read.
+
+**The quiet-seat fallback.** No question is open while a brainstorm runs. A seat that never reports (its session gone,
+the partner walked away) is caught at every check-in you run and every boundary while a `role=brainstorm` row is live,
+from fields the check-in already prints; nothing but your continuation (*Carried to the partner*) is read between runs. It is lost when:
+
+- **(a) its session is gone:** `proc=gone`, `no-session`, or `ended` for any reason (a `clear` too: the seat asks nobody
+  to clear and holds no resume pointer), and no stop report covers the file; or
+- **(b) it has waited on the partner too long:** `orch-check-in --full` (a quiet row is not reprinted otherwise) or
+  `orch-inbox waiting list` shows `waiting` older than 24 hours, `idle-no-report` is set, and the decisions file's
+  modification time is also older than 24 hours (a missing file counts from the row's dispatch time; where no waiting
+  entry exists, the row's `activity=idle <age>` stands in for it). A `working` turn quiet for that long is read from its
+  screen once instead.
+
+"No stop report" means `idle-no-report`, which re-arms after every prompt of the partner's; where the flag cannot be
+computed (`activity=ended`), read the first line of the seat's newest inbox item: it is a stop report only when it
+starts `cause:` and is newer than the file's modification time.
+
+Then file ONE question: "Brainstorm `<topic>` at `<seat>` went quiet with no report: <what you saw>." Options
+"Continue the brainstorm" (with the session gone: "Continue in a new stretch"), "Adjudicate as is", "Cancel". Do not
+file it again while it is open. After "Continue" for branch (b), read from the carried question id and its answer,
+the 24 hours count from that answer and a further silence of seven days files it again: a partner who works on it
+weekly is not asked every quiet day. Branch (a) ends in a close-out, so it is not filed twice. The partner's word in your pane to end or drop the
+brainstorm is the answer given early: act on it without the question, after the draft read in § Closing it out.
 
 ### Closing it out
 
-Only when the file is adjudicated (the confirmation answered, "Not yet" included) and one of these holds: the stop was
-`done` or `all settled`; the start to-do was answered "Done"; the open question was answered with anything but "Continue
-the brainstorm"; or it was "Continue" and the seat stopped on a seam or its session is gone. Retire it as "nothing left to hand over": § Retiring a seat's steps 1-5 do not apply.
+Two routes. **Cancelled** (a `cause: cancel` report, or the fallback answered "Cancel"): no adjudication; the open
+questions are withdrawn (§ Adjudicating a decisions file, step 1). **Adjudicated** (the confirmation answered, "Not yet"
+included) and one of these holds: the stop was `done` or `all settled`; the fallback was answered "Adjudicate as is" or "Continue in a
+new stretch" and step 6's question answered with anything but "Continue"; the open question was answered with anything but "Continue
+the brainstorm"; or it was "Continue" and the seat stopped on a seam or its session is gone (the continuation is a new
+stretch: a new seat from a new brief citing the file, created only after this one is closed out). Retire it as "nothing left to hand over": § Retiring a seat's steps 1-5 do not apply.
 Read its screen once for a draft in the prompt row: text there is a draft only when the seat's last turn did not end on
 its stop report or something was typed since; a draft means hold and tell your partner. Conditions are § One workspace
 per slice's for a seat with no PR, plus `git status --porcelain --ignored` equal to the baseline file. On a difference in the `--ignored` listing alone (a `!!` entry),
