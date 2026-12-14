@@ -443,18 +443,55 @@ class MergeCase(unittest.TestCase):
             self.run_cli("apply", "allow-rules", "plugin", expect=3)
             self.assertEqual(self.read(self.user), before)
 
-    def test_allow_rules_general_writes_the_ask_entries_and_keeps_the_rest(self):
-        self.write(self.user, {"permissions": {"ask": ["Bash(npm publish *)"], "deny": ["Bash(rm *)"]}})
+    def test_allow_rules_removes_the_ask_entries_and_gh_reads_earlier_versions_wrote_and_keeps_the_rest(self):
+        old_ask = allowrules._of(allowrules.HISTORY["general"][1], "ask") + allowrules._of(allowrules.HISTORY["plugin"][3], "ask")
+        old_allow = allowrules._of(allowrules.HISTORY["general"][1], "allow")
+        self.assertEqual(len(old_ask), 40 + 22)
+        self.write(self.user, {"permissions": {"allow": ["Bash(ls)"] + old_allow,
+                                               "ask": ["Bash(npm publish *)"] + old_ask, "deny": ["Bash(rm *)"]}})
+        plan = self.run_cli("plan", "allow-rules", "general").stdout
+        self.assertIn('-      "Bash(gh pr view */*/*)",', plan)
+        self.assertIn('-      "Bash(gh pr view *)",', plan)
         self.run_cli("apply", "allow-rules", "general")
         perms = json.loads(self.read(self.user))["permissions"]
-        self.assertEqual(perms["ask"], ["Bash(npm publish *)"] + allowrules.rules("general", key="ask"))
-        self.assertEqual(len(allowrules.rules("general", key="ask")), 40)
+        self.assertEqual(perms["allow"], ["Bash(ls)"] + allowrules.rules("general"))
+        self.assertFalse([r for r in perms["allow"] if r.startswith("Bash(gh ")])
         self.assertEqual(perms["deny"], ["Bash(rm *)"])
-        self.assertEqual(perms["allow"], allowrules.rules("general"))
         self.assertIn("no change", self.run_cli("apply", "allow-rules", "general").stdout)
-        self.run_cli("apply", "allow-rules", "plugin")  # the plugin group's ask entries (the roster's writes) join, none go
-        self.assertEqual(json.loads(self.read(self.user))["permissions"]["ask"],
-                         perms["ask"] + allowrules.rules("plugin", key="ask"))
+        self.run_cli("apply", "allow-rules", "plugin")  # the roster's ask entries go too; another entry stays
+        self.assertEqual(json.loads(self.read(self.user))["permissions"]["ask"], ["Bash(npm publish *)"])
+        self.assertEqual(allowrules.rules("general", key="ask") + allowrules.rules("plugin", key="ask"), [])
+
+    def test_allow_rules_a_run_that_removes_old_ask_entries_adds_nothing(self):
+        # the session-start notice counts only removals while old ask entries remain, so the run it points to adds
+        # none of the group's rules, whether the person removed them all, pruned the group, or declined it
+        ask = ["Bash(orch-roster me *)", "Bash(npm publish *)"]
+        for perms in ({"allow": ["Bash(ls)"], "ask": ask}, {"ask": ask},
+                      {"allow": ["Bash(orch-inbox list *)"], "ask": ask},
+                      {"allow": ["Bash(orch-inbox list *)", "Bash(orch-roster *)"], "ask": ask}):
+            self.write(self.user, {"permissions": perms})
+            self.run_cli("apply", "allow-rules", "plugin")
+            # the dropped whole-command roster rule goes in the same run: a removal too
+            want = dict(perms, ask=["Bash(npm publish *)"])
+            if "allow" in perms:
+                want["allow"] = [r for r in perms["allow"] if r != "Bash(orch-roster *)"]
+            self.assertEqual(json.loads(self.read(self.user))["permissions"], want)
+            # a second run, with no old ask entry left, offers the group's rules
+            self.run_cli("apply", "allow-rules", "plugin")
+            self.assertEqual(self.allow_list(), want.get("allow", []) + [
+                r for r in allowrules.rules("plugin") if r not in want.get("allow", [])])
+
+    def test_allow_rules_a_kept_broader_rule_that_an_ask_entry_held_back_is_noted(self):
+        self.write(self.user, {"permissions": {"allow": ["Bash(gh:*)", "Bash(orch-*)", "Bash(ls)"]}})
+        general = self.run_cli("plan", "allow-rules", "general").stdout
+        self.assertIn("note: Bash(gh:*) in permissions.allow of %s allows a gh read that names another host" % self.user,
+                      general)
+        self.assertNotIn("note: Bash(ls)", general)  # control: an entry that matches none stays quiet
+        plugin = self.run_cli("plan", "allow-rules", "plugin").stdout
+        self.assertIn("note: Bash(orch-*) in permissions.allow of %s allows a roster write" % self.user, plugin)
+        # the note claims nothing it did not read: an ask entry of the person's own may still stop the command
+        self.assertIn("(this note did not read the file's ask or deny entries, nor a project's or local settings)",
+                      plugin)
 
     def test_allow_rules_an_ask_that_is_not_a_list_is_refused_and_left_alone(self):
         self.write(self.user, {"permissions": {"ask": "Bash(ls)"}})
@@ -474,7 +511,7 @@ class MergeCase(unittest.TestCase):
         self.assertFalse(set(old) & set(allow))
 
     def test_allow_rules_a_rule_also_under_ask_or_deny_is_noted(self):
-        self.write(self.user, {"permissions": {"ask": ["Bash(orch-mark:*)"], "deny": ["Bash(gh pr view *)"]}})
+        self.write(self.user, {"permissions": {"ask": ["Bash(orch-mark:*)"], "deny": ["Bash(paradev snapshot *)"]}})
         plan = self.run_cli("plan", "allow-rules", "plugin").stdout
         self.assertIn("note: Bash(orch-mark *) is also in permissions.ask of %s" % self.user, plan)
         self.run_cli("apply", "allow-rules", "plugin")
@@ -482,7 +519,7 @@ class MergeCase(unittest.TestCase):
         self.assertIn("no change", again)
         self.assertIn("note: Bash(orch-mark *) is also in permissions.ask", again)
         general = self.run_cli("plan", "allow-rules", "general").stdout
-        self.assertIn("note: Bash(gh pr view *) is also in permissions.deny", general)
+        self.assertIn("note: Bash(paradev snapshot *) is also in permissions.deny", general)
 
     def test_bad_usage(self):
         self.run_cli("plan", "set-autocompact", "maybe", expect=2)

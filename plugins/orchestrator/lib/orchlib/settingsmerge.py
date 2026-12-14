@@ -320,14 +320,23 @@ def _user_permissions(env):
 def plan_allow_rules(env, group):
     """Merge the group's rules into permissions.allow and permissions.ask of the user settings.json, in one edit
     (allowrules.merge for each key: missing rules appended, this group's stale ones removed, every other entry and key
-    kept). A key the file lacks is created only when it gets a rule. Nothing to do is a no-change plan."""
+    kept). No group lists an ask rule now, so under `ask` this only removes the entries earlier versions wrote; a list
+    it empties stays as `[]`. While the file holds the group's old ask entries the run only removes (allowrules.status
+    `removes_only`): a person who pruned, removed or declined the group is not given its rules back by the run the
+    session-start notice points to, which counts only removals then, and a second run offers them. A key the file
+    lacks is created only when it gets a rule. Nothing to do is a no-change plan."""
     path, old, data, perms = _user_permissions(env)
+    lists = {}
+    for key in allowrules.KEYS:
+        lists[key] = perms.get(key, [])
+        if not isinstance(lists[key], list):
+            raise Refused("%s: permissions.%s is not a list; not touching it" % (path, key))
+    st = allowrules.status(lists["allow"], group, ask=lists["ask"])
     changed = {}
     for key in allowrules.KEYS:
-        entries = perms.get(key, [])
-        if not isinstance(entries, list):
-            raise Refused("%s: permissions.%s is not a list; not touching it" % (path, key))
-        merged, added, removed = allowrules.merge(entries, group, key=key)
+        merged, added, removed = allowrules.merge(lists[key], group, key=key)
+        if st["removes_only"]:
+            merged, added = merged[:len(merged) - len(added)], []  # merge appends what it adds
         if added or removed:
             changed[key] = merged
     if not changed:
@@ -336,19 +345,30 @@ def plan_allow_rules(env, group):
     return [(path, old, render(data, old))]
 
 
+def _read_permissions(env):
+    """The user settings.json's `permissions` object, read only; {} when the file cannot be parsed or it is no object."""
+    data = config.load_json_object(user_settings_path(env)) or {}
+    perms = data.get("permissions")
+    return perms if isinstance(perms, dict) else {}
+
+
 def allow_conflicts(env, group):
     """[(rule, key)] for each of the group's rules that the user settings.json also lists under permissions.ask or
     permissions.deny (in either spelling), which outrank allow. Reads only; a file it cannot parse gives none."""
-    data = config.load_json_object(user_settings_path(env)) or {}
-    perms = data.get("permissions")
-    if not isinstance(perms, dict):
-        return []
+    perms = _read_permissions(env)
     out = []
     for key in ("ask", "deny"):
         listed = perms.get(key)
         if isinstance(listed, list):
             out.extend((rule, key) for rule in allowrules.rules(group) if allowrules.listed(rule, listed))
     return out
+
+
+def unguarded_allows(env, group):
+    """The user settings.json's permissions.allow entries that a merge of `group` keeps and that allow what the group's
+    earlier ask entries stopped (allowrules.unguarded). Reads only; a file it cannot parse gives none."""
+    allow = _read_permissions(env).get("allow")
+    return allowrules.unguarded(allow, group) if isinstance(allow, list) else []
 
 
 def plan_autocompact(env, value):

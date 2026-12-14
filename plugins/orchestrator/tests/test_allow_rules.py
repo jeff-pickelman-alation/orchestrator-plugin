@@ -104,9 +104,11 @@ class MergeTests(unittest.TestCase):
         dropped = ("resume-pointer", "migrate", "boot", "questions hook-sync", "inbox waiting")
         dropped += ("roster",)  # v4 allows `roster show`, `check` and `find` and no longer the whole command
         self.assertEqual(ar.stale_rules("plugin"), {"Bash(%s%s *)" % (n, e) for e in dropped for n in ("orch-", "orc-")})
-        self.assertEqual(ar.stale_rules("plugin", key="ask"), set())
-        self.assertEqual(ar.stale_rules("general"), set())
-        self.assertEqual(ar.stale_rules("general", key="ask"), set())
+        # no group writes an ask rule any more: every one an earlier list wrote is stale, and so is every gh read,
+        # which no allow rule can admit without also admitting the forms that name another host
+        self.assertEqual(ar.stale_rules("plugin", key="ask"), {ar._norm(r) for r in V4_ASK})
+        self.assertEqual(ar.stale_rules("general"), {"Bash(gh %s *)" % c for c in ar.GH_READS})
+        self.assertEqual(ar.stale_rules("general", key="ask"), set(V2_GENERAL_ASK))
 
     def test_a_re_run_removes_an_applied_resume_pointer_rule(self):
         allow, _, removed = ar.merge(["Bash(orch-resume-pointer *)", "Bash(orc-resume-pointer:*)"], "plugin")
@@ -130,6 +132,11 @@ class MergeTests(unittest.TestCase):
                                                               "Bash(orch-migrate u", "Bash(orc-migrate u",
                                                               "Bash(orch-migrate *", "Bash(orc-migrate *"))])
 
+
+# The ask lists plugin v4 and general v2 wrote, spelled out: a re-run removes exactly these.
+V4_ASK = (["Bash(%s%s *)" % (n, e) for e in ar.ROSTER_WRITES for n in ("orch-", "orc-")]
+          + ["Bash(orch-roster --dir*)", "Bash(orc-roster --dir*)", "Bash(orch-roster pr --dir*)", "Bash(orc-roster pr --dir*)"])
+V2_GENERAL_ASK = ["Bash(gh %s %s)" % (c, s) for c in ar.GH_READS for s in ("*/*/*", "*@*:*/*", "*$*", "*`*")]
 
 ASK_HISTORY = {"general": [(1, ["Bash(gh pr view *)"]),
                            (2, ["Bash(gh pr view *)"], ["Bash(gh pr view */*/*)", "Bash(gh pr view *old*)"]),
@@ -158,23 +165,37 @@ class AskRuleTests(unittest.TestCase):
         self.assertEqual(st["ask_missing"], ["Bash(gh pr view */*/*)", "Bash(gh pr view *git@*)"])
         self.assertEqual(st["ask_stale"], ["Bash(gh pr view *old*)"])
 
-    def test_every_gh_read_has_each_host_shape_and_nothing_else_asks(self):
-        ask = ar.rules("general", key="ask")
-        self.assertEqual(sorted(ask), sorted("Bash(gh %s %s)" % (c, s) for c in ar.GH_READS for s in ar.GH_HOST_SHAPES))
-        # the plugin group asks only for the roster's writing verbs (no other plugin rule has an ask entry)
-        self.assertEqual(ar.rules("plugin", key="ask"),
-                         ["Bash(%s%s *)" % (n, e) for e in ar.ROSTER_WRITES for n in ("orch-", "orc-")]
-                         + ["Bash(orch-roster --dir*)", "Bash(orc-roster --dir*)",
-                            "Bash(orch-roster pr --dir*)", "Bash(orc-roster pr --dir*)"])
+    def test_no_group_writes_an_ask_rule(self):
+        # an ask rule prompts a session that bypasses permissions too, so a carve-out is an allow rule left out instead
+        for group in ar.GROUPS:
+            self.assertEqual(ar.rules(group, key="ask"), [], group)
+
+    def test_the_ask_lists_earlier_versions_wrote_are_a_fixed_record(self):
+        """A re-run removes exactly what these lists wrote, so they must not drift."""
+        self.assertEqual(ar._of(ar.HISTORY["plugin"][3], "ask"), V4_ASK)
+        self.assertEqual(ar._of(ar.HISTORY["general"][1], "ask"), V2_GENERAL_ASK)
+        self.assertEqual(len(V2_GENERAL_ASK), 40)
+
+    def test_an_install_at_the_last_ask_lists_loses_them_and_the_gh_reads_in_one_merge(self):
+        old = {"plugin": (ar._of(ar.HISTORY["plugin"][3], "allow"), V4_ASK),
+               "general": (ar._of(ar.HISTORY["general"][1], "allow"), V2_GENERAL_ASK)}
+        for group, (allow, ask) in old.items():
+            with self.subTest(group=group):
+                st = ar.status(allow, group, ask=ask + ["Bash(npm publish *)"])
+                self.assertEqual(st["ask_stale"], ask)  # the session-start notice counts these
+                new_ask, added, removed = ar.merge(ask + ["Bash(npm publish *)"], group, key="ask")
+                self.assertEqual((new_ask, added, removed), (["Bash(npm publish *)"], [], ask))
+                new_allow, _, gone = ar.merge(allow, group)
+                self.assertEqual(new_allow, ar.rules(group))
+                self.assertEqual(gone, [] if group == "plugin" else ["Bash(gh %s *)" % c for c in ar.GH_READS])
+                self.assertEqual(ar.merge(new_allow, group)[1:], ([], []))
+                self.assertEqual(ar.merge(new_ask, group, key="ask")[1:], ([], []))
 
 
-def matches(rule, command):
-    """A model of Claude Code's Bash rule match, as its permissions page states it: "A `*` in a Bash rule matches any
-    text, including spaces", over the whole command text. It is not Claude Code: the evidence that the shipped shapes
-    ask is the probe in docs/platform-notes.md § gh reads and other hosts. This model pins the shapes against the forms
-    gh was seen to send elsewhere, and the forms that must stay allowed."""
-    pattern = rule[len("Bash("):-1]
-    return re.fullmatch(".*".join(re.escape(part) for part in pattern.split("*")), command, re.S) is not None
+# The lib's model of Claude Code's Bash rule match (`allowrules.matches`), pinned by literal cases in
+# `UnguardedTests.test_the_matcher_on_literal_cases`. It is not Claude Code: the evidence that a shape asks or runs is
+# the probes in docs/platform-notes.md (§ Bash allow rules, § gh reads and other hosts).
+matches = ar.matches
 
 
 # The host and a PR URL are built apart from `git@` and `pull/`, so no line of this file reads as an address or a PR
@@ -200,48 +221,143 @@ DEFAULT = ["gh pr view 1 --repo o/r", "gh pr view 1 -R h.invalid/o", "gh pr list
            "gh repo view o/r", "gh pr checks 12 --repo o/r --json name"]
 
 
+CURRENT_ALLOW = ar.rules("plugin") + ar.rules("general")
+
+
+def _roster_write_forms():
+    """Each roster write verb in each spelling v4's ask entries stopped: verb first, and `--dir` before the verb (before
+    the `pr` verb, and between `pr` and its verb)."""
+    forms = []
+    for name in ("orch-", "orc-"):
+        for verb in ar.ROSTER_WRITES:
+            tail = verb[len("roster "):]
+            forms.append("%sroster %s --dir /r s k=v" % (name, tail))
+            forms.append("%sroster --dir /r %s s k=v" % (name, tail))
+            if tail.startswith("pr "):
+                forms.append("%sroster pr --dir /r %s 1 k=v" % (name, tail[len("pr "):]))
+    return forms
+
+
+ROSTER_WRITE_FORMS = _roster_write_forms()
+
+
 class RosterSpellingTests(unittest.TestCase):
-    def test_every_spelling_of_a_roster_write_asks(self):
-        """The whole-command rule a settings file may still hold allows every spelling; each write must also hit an ask
-        rule, `pr --dir <x> <verb>` and the flag-first form included."""
-        ask = ar.rules("plugin", key="ask")
+    def test_no_spelling_of_a_roster_write_is_allowed(self):
+        """With no allow rule a write asks by default, `pr --dir <x> <verb>` and the flag-first form included."""
         for name in ("orch-roster", "orc-roster"):
             for command in ("%s set --dir /r a k=v" % name, "%s --dir /r set a k=v" % name,
+                            "%s --dir=/r set a k=v" % name, "%s me --dir /r" % name,
                             "%s pr add --dir /r 9 repo=o/r" % name, "%s pr --dir /r add 9 repo=o/r" % name,
                             "%s pr --dir /r remove 9" % name, "%s --dir /r pr set 9 ready=yes" % name):
-                self.assertTrue([r for r in ask if matches(r, command)], command)
+                self.assertEqual([r for r in CURRENT_ALLOW if matches(r, command)], [], command)
+            # control: a read in the verb-first order is allowed
+            self.assertTrue([r for r in CURRENT_ALLOW if matches(r, "%s show --dir /r" % name)])
+
+
+class UnguardedTests(unittest.TestCase):
+    """A kept allow entry broader than the group's own that allows what a dropped ask entry stopped is reported."""
+
+    def test_a_broader_rule_is_reported_and_the_groups_own_rules_are_not(self):
+        self.assertEqual(ar.unguarded(["Bash(gh *)", "Bash(gh pr:*)", "Bash", "Bash(ls)", 3] + ar.rules("general"),
+                                      "general"), ["Bash(gh *)", "Bash(gh pr:*)", "Bash"])
+        self.assertEqual(ar.unguarded(["Bash(orch-ros*)", "Bash(orc-roster --dir:*)", "Bash(orch-*)"] + ar.rules("plugin"),
+                                      "plugin"), ["Bash(orch-ros*)", "Bash(orc-roster --dir:*)", "Bash(orch-*)"])
+        # a hand-written rule as narrow as one verb or one host flag, which an old ask entry outranked
+        narrow = ["Bash(orch-roster retire *)", "Bash(orc-roster pr add:*)", "Bash(orch-roster launched *)",
+                  "Bash(orch-roster pr --dir*)"]
+        self.assertEqual(ar.unguarded(narrow + ar.rules("plugin"), "plugin"), narrow)
+        narrow = ["Bash(gh pr view --repo *)", "Bash(gh issue view https*)", "Bash(gh run list -R *)",
+                  "Bash(gh pr checks --repo=*)"]
+        self.assertEqual(ar.unguarded(narrow + ar.rules("general"), "general"), narrow)
+
+    def test_a_rule_the_merge_removes_is_not_reported(self):
+        # v1's gh reads and v3's whole-command roster rule are stale: the same diff removes them
+        self.assertEqual(ar.unguarded(["Bash(gh pr view *)", "Bash(gh pr list:*)"], "general"), [])
+        self.assertEqual(ar.unguarded(["Bash(orch-roster *)", "Bash(orc-roster:*)"], "plugin"), [])
+
+    def test_an_entry_sharing_any_command_with_an_old_ask_entry_is_reported(self):
+        """The overlap is with the old ask entries themselves, so an entry whose words no sample command starts with
+        is still reported."""
+        planted = ["Bash(orch-roster me --name *)", "Bash(orch-roster --dir=*)", "Bash(orc-roster pr set 9 *)",
+                   "Bash(orch-roster me)"]
+        self.assertEqual(ar.unguarded(planted + ar.rules("plugin"), "plugin"), planted)
+        planted = ["Bash(gh pr view --json *)", "Bash(gh pr list --search *)", "Bash(gh repo view *@*)"]
+        self.assertEqual(ar.unguarded(planted + ar.rules("general"), "general"), planted)
+        # control: an entry no old ask entry shares a command with
+        clear = ["Bash(gh pr view 12)", "Bash(gh api *)", "Bash(orch-roster showx *)", "Bash(orch-rosterx *)",
+                 "Bash(git status)", "Read(*)"]
+        for group in ar.GROUPS:
+            self.assertEqual(ar.unguarded(clear, group), [], group)
+
+    def test_every_entry_that_allows_a_stopped_command_is_reported(self):
+        stopped = {"plugin": [c for c in ROSTER_WRITE_FORMS if [r for r in V4_ASK if matches(r, c)]],
+                   "general": [c for c in FOREIGN if [r for r in V2_GENERAL_ASK if matches(r, c)]]}
+        entries = ["Bash(orch-roster retire *)", "Bash(orch-roster --dir*)", "Bash(orc-roster pr *)", "Bash(orch-*)",
+                   "Bash(gh pr view --repo *)", "Bash(gh * -R *)", "Bash(gh issue *)", "Bash(*)", "Bash",
+                   "Bash(gh pr view 1 -R h.invalid/o/r)", "Bash(orch-roster set --dir /r s k=v)"]
+        for group, commands in stopped.items():
+            self.assertGreater(len(commands), 20, group)
+            for command in commands:
+                self.assertEqual([r for r in CURRENT_ALLOW if matches(r, command)], [], command)
+            for entry in entries:
+                if [c for c in commands if matches(entry, c)]:
+                    self.assertEqual(ar.unguarded([entry], group), [entry], (group, entry))
+
+    def test_overlap_on_literal_cases(self):
+        cases = [
+            ("Bash(gh pr view --json *)", "Bash(gh pr view */*/*)", True),
+            ("Bash(gh pr view 12)", "Bash(gh pr view */*/*)", False),
+            # the trailing ` *` and `:*` spellings take the bare command too
+            ("Bash(orch-roster me)", "Bash(orch-roster me *)", True),
+            ("Bash(orch-roster me *)", "Bash(orch-roster me)", True),
+            ("Bash(x:*)", "Bash(x)", True),
+            ("Bash(orch-roster show *)", "Bash(orch-roster --dir*)", False),
+            ("Bash(a*b)", "Bash(*b)", True), ("Bash(a*b)", "Bash(*c)", False), ("Bash(*a*)", "Bash(*b*)", True),
+            ("Bash", "Bash(x)", True), ("Bash(*)", "Bash(x y)", True),
+            ("Read(*)", "Bash(*)", False), (3, "Bash", False),
+            ("Bash(a.b *)", "Bash(axb *)", False),
+        ]
+        for one, other, want in cases:
+            self.assertIs(ar.overlaps(one, other), want, (one, other))
+            self.assertIs(ar.overlaps(other, one), want, (other, one))
+
+    def test_the_matcher_on_literal_cases(self):
+        cases = [
+            # a `*` matches any text, spaces and slashes included, over the whole command
+            ("Bash(gh *)", "gh pr view 1 -R h.invalid/o/r", True),
+            ("Bash(gh pr view */*/*)", "gh pr view 1 -R h.invalid/o/r", True),
+            ("Bash(gh pr view */*/*)", "gh pr view 1 --repo o/r", False),
+            ("Bash(orch-roster --dir*)", "orch-roster --dir /r set s k=v", True),
+            ("Bash(orch-roster --dir*)", "orch-roster set --dir /r s k=v", False),
+            # the trailing ` *` and `:*` spellings take the bare command too, and no other command
+            ("Bash(orch-roster show *)", "orch-roster show", True),
+            ("Bash(orch-roster show:*)", "orch-roster show", True),
+            ("Bash(orch-roster show *)", "orch-roster show --dir /r", True),
+            ("Bash(orch-roster show:*)", "orch-roster show --dir /r", True),
+            ("Bash(orch-roster show *)", "orch-roster showx", False),
+            # an exact rule matches its text alone; `Bash` and `Bash(*)` match everything; a non-Bash rule nothing
+            ("Bash(ls)", "ls", True), ("Bash(ls)", "ls -la", False),
+            ("Bash", "anything at all", True), ("Bash(*)", "anything at all", True),
+            ("Read(*)", "ls", False), (3, "ls", False),
+            # a regex character in a rule is literal
+            ("Bash(a.b *)", "axb c", False), ("Bash(a.b *)", "a.b c", True),
+            # a newline inside the command is text like any other
+            ("Bash(gh *)", "gh pr view 1 -R\nh.invalid/o/r", True),
+        ]
+        for rule, command, want in cases:
+            self.assertIs(ar.matches(rule, command), want, (rule, command))
 
 
 class HostShapeTests(unittest.TestCase):
-    def ask_hit(self, command, ask):
-        return [r for r in ask if matches(r, command)]
-
-    def test_every_form_that_reaches_another_host_asks(self):
-        allow, ask = ar.rules("general"), ar.rules("general", key="ask")
-        for command in FOREIGN:
-            self.assertTrue([r for r in allow if matches(r, command)], command)  # the allow rule alone would let it run
-            self.assertTrue(self.ask_hit(command, ask), command)
-
-    def test_the_default_host_forms_stay_allowed(self):
-        allow, ask = ar.rules("general"), ar.rules("general", key="ask")
-        for command in DEFAULT:
-            self.assertTrue([r for r in allow if matches(r, command)], command)
-            self.assertEqual(self.ask_hit(command, ask), [], command)
-
-    def test_a_dropped_shape_leaves_a_form_unasked(self):
-        ask = [r for r in ar.rules("general", key="ask") if not r.endswith(" *@*:*/*)")]
-        self.assertEqual(self.ask_hit("gh pr view 1 -R 'git'@h.invalid:o/r", ask), [])
-
-    def test_no_ask_rule_ends_in_the_prefix_form(self):
-        # Claude Code reads a trailing `:*` as the prefix form: `Bash(gh pr view *@*:*)` asked for no quoted scp form
-        self.assertEqual(prefix_form_rules(ar.rules("general", key="ask")), [])
-        self.assertEqual(prefix_form_rules(["Bash(gh pr view *@*:*)", "Bash(gh pr view */*/*)"]),
-                         ["Bash(gh pr view *@*:*)"])
-
-
-def prefix_form_rules(rules):
-    """The rules among `rules` that end in `:*)`, which Claude Code matches as a prefix, not as a pattern."""
-    return [r for r in rules if r.endswith(":*)")]
+    def test_no_gh_read_is_allowed(self):
+        """A `*` matches any text, so no rule that takes arguments admits `--repo o/r` and refuses `-R <host>/o/r`:
+        gh reads are left to ask (docs/platform-notes.md § gh reads and other hosts)."""
+        for command in FOREIGN + DEFAULT:
+            self.assertEqual([r for r in CURRENT_ALLOW if matches(r, command)], [], command)
+        # control: the v2 allow list admitted every one of them
+        v2 = ar._of(ar.HISTORY["general"][1], "allow")
+        for command in FOREIGN + DEFAULT:
+            self.assertTrue([r for r in v2 if matches(r, command)], command)
 
 
 class RosterVerbTests(unittest.TestCase):
@@ -262,29 +378,25 @@ class RosterVerbTests(unittest.TestCase):
         v3 = [r for r in ar.rules("plugin") if "roster " not in r] + ["Bash(orch-roster *)", "Bash(orc-roster *)"]
         st = ar.status(v3, "plugin")
         self.assertEqual(st["stale"], ["Bash(orch-roster *)", "Bash(orc-roster *)"])
-        self.assertEqual(len(st["ask_missing"]), 2 * len(ar.ROSTER_WRITES) + 4)
+        self.assertEqual(st["ask_missing"], [])
         allow, added, removed = ar.merge(v3, "plugin")
         self.assertEqual(removed, ["Bash(orch-roster *)", "Bash(orc-roster *)"])
         self.assertFalse([r for r in allow if r.endswith("roster *)")])
-        ask, ask_added, _ = ar.merge([], "plugin", key="ask")
-        self.assertEqual(ask, ask_added)
-        self.assertIn("Bash(orch-roster set *)", ask)
+        self.assertEqual(ar.merge([], "plugin", key="ask"), ([], [], []))
 
-    def test_a_read_rule_does_not_match_the_old_flag_first_form_and_an_ask_rule_does(self):
+    def test_a_read_rule_does_not_match_the_old_flag_first_form_and_no_allow_rule_matches_a_write(self):
         rule = "Bash(orch-roster show *)"
         self.assertTrue(matches(rule, "orch-roster show --dir /r"))
         self.assertFalse(matches(rule, "orch-roster --dir /r show"))
-        asks = ar.rules("plugin", key="ask")
+        allow = ar.rules("plugin")
         for name in ("orch-", "orc-"):
             for verb in ar.ROSTER_WRITES:
                 tail = verb[len("roster "):]
-                verb_first = "%sroster %s --dir /r x" % (name, tail)
-                flag_first = "%sroster --dir /r %s x" % (name, tail)
-                flag_eq = "%sroster --dir=/r %s x" % (name, tail)
-                for text in (verb_first, flag_first, flag_eq):
-                    self.assertTrue(any(matches(a, text) for a in asks), text)
-            # control: a read in the verb-first order is not asked
-            self.assertFalse(any(matches(a, "%sroster show --dir /r" % name) for a in asks))
+                for text in ("%sroster %s --dir /r x" % (name, tail), "%sroster --dir /r %s x" % (name, tail),
+                             "%sroster --dir=/r %s x" % (name, tail)):
+                    self.assertFalse(any(matches(a, text) for a in allow), text)
+            # control: a read in the verb-first order is allowed
+            self.assertTrue(any(matches(a, "%sroster show --dir /r" % name) for a in allow))
 
     def test_the_v3_list_is_a_fixed_record(self):
         v3 = [r for r in ar.HISTORY["plugin"][2][1]]
@@ -322,8 +434,9 @@ class StatusTests(unittest.TestCase):
         self.assertEqual((st["accepted"], st["seen"], st["new"], st["missing"]), (True, 2, [], []))
 
     def test_the_shipped_full_lists_have_nothing_to_offer(self):
-        # A version that adds no allow rule (plugin v2 only drops one, general v2 only adds ask rules) leaves `seen`
-        # below `latest` for good, so only the five lists below say whether a re-run changes anything.
+        # A version that adds no allow rule (plugin v2 only drops one, general v2 only adds ask rules, plugin v5 and
+        # general v3 only drop rules) leaves `seen` below `latest` for good, so only the five lists below say whether
+        # a re-run changes anything.
         for group in ar.GROUPS:
             with self.subTest(group=group):
                 allow = ar.merge([], group)[0]
@@ -333,9 +446,9 @@ class StatusTests(unittest.TestCase):
                 for key in ("new", "missing", "stale", "ask_missing", "ask_stale"):
                     self.assertEqual(st[key], [], key)
                 # plugin v3 introduces the `inbox waiting` verbs and v4 the roster's read verbs; general v2 introduces no allow rule
-                self.assertEqual((st["seen"], st["latest"]), (4, 4) if group == "plugin" else (1, 2))
-        # control: the general allow list alone still has its ask rules to offer
-        self.assertEqual(len(ar.status(ar.merge([], "general")[0], "general")["ask_missing"]), 40)
+                self.assertEqual((st["seen"], st["latest"]), (4, 5) if group == "plugin" else (1, 3))
+        # control: the general list with the ask entries v2 wrote still has them to remove
+        self.assertEqual(len(ar.status(ar.merge([], "general")[0], "general", ask=V2_GENERAL_ASK)["ask_stale"]), 40)
 
 
 SKILL = os.path.join(PLUGIN, "skills", "orc-settings", "SKILL.md")
@@ -375,9 +488,9 @@ class SkillListsTests(unittest.TestCase):
         self.assertEqual(sorted(names(asking)), sorted(ar.PLUGIN_RISKY))
 
     def test_the_general_step_names_every_read_and_nothing_else(self):
-        names = first_paragraph_names(skill_section(self.text, "3. The read-only gh and Paradev list"))
-        allowed = names[:names.index("gh api")]  # the names before the "Not listed" ones
-        want = ["gh %s" % c for c in ar.GH_READS] + list(ar.PARADEV_NAMES) + list(ar.PARADEV_READS)
+        names = first_paragraph_names(skill_section(self.text, "3. The read-only Paradev list"))
+        allowed = names[:names.index("gh")]  # the names before the "Not listed" ones
+        want = list(ar.PARADEV_NAMES) + list(ar.PARADEV_READS)
         self.assertEqual(sorted(allowed), sorted(want))
 
     def test_a_drifted_list_fails(self):

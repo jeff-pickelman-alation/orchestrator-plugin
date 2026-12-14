@@ -9,8 +9,11 @@ notice, and removing the record brings it back. The value is read, never written
 
 The other two idents, `allow-rules-plugin` and `allow-rules-general`, are the `orc-settings` groups. A group is
 pending while the person accepted it (any of its rules is in the user settings) and the installed list has rules the
-file lacks or an outdated rule it still holds. A decline is a keep record bound to the settings file it was made for
-(the name carries a hash of that path): two config dirs can share one plugin data dir, and each answers for itself.
+file lacks or an outdated rule it still holds, and also while the file holds the group's old ask entries though none
+of its allow rules (they still prompt a session that bypasses permissions). While old ask entries remain, the re-run
+only removes, so the notice counts no additions then. A decline is a keep record bound to the settings file it was
+made for (the name carries a hash of that path): two config dirs can share one plugin data dir, and each answers for
+itself.
 A decline silences the group for later additions; the record carries the list version it covered, and the notice comes
 back when a later list drops a rule the person still holds (`stale`), until the person answers again. `unkeep` brings
 it back at once.
@@ -28,7 +31,7 @@ from orchlib import allowrules, config, sessionstate
 
 ALLOW_IDENTS = {"allow-rules-plugin": "plugin", "allow-rules-general": "general"}
 IDENTS = ("autocompact-global",) + tuple(ALLOW_IDENTS)
-ALLOW_LABELS = {"plugin": "the plugin's commands", "general": "the read-only gh and Paradev list"}
+ALLOW_LABELS = {"plugin": "the plugin's commands", "general": "the read-only Paradev list"}
 SETTINGS_COMMAND = "/orc-settings"
 KEEP_DIR = "migrations"
 SETUP_COMMAND = "/orchestrator:orchestrator-setup"
@@ -83,13 +86,16 @@ def kept(data_dir, ident, settings_path=None):
 
 
 def _allow_list(env):
-    """`(settings path, the permissions.allow list, the permissions.ask list)`; allow is None when the file or the key
-    is not usable, and ask is [] when it is absent or odd (an ask list that is not a list adds no protection)."""
+    """`(settings path, the permissions.allow list, the permissions.ask list)`; allow is None when the file or its
+    `permissions` object is not usable or `allow` is not a list, and [] when `permissions` has no `allow` key (an ask
+    list can outlive the allow list a person deleted). ask is [] when it is absent or odd (an ask list that is not a
+    list adds no protection)."""
     path = config.user_settings_path(env)
     data = config.load_json_object(path)
     perms = data.get("permissions") if data else None
-    perms = perms if isinstance(perms, dict) else {}
-    allow, ask = perms.get("allow"), perms.get("ask")
+    if not isinstance(perms, dict):
+        return path, None, []
+    allow, ask = perms.get("allow", []), perms.get("ask")
     return path, allow if isinstance(allow, list) else None, ask if isinstance(ask, list) else []
 
 
@@ -120,8 +126,10 @@ def _dropped_after(group, key, entries, version):
 def allow_groups(env, data_dir):
     """`(settings path, {ident: (missing, stale)})`: the allow groups the person accepted whose installed list has
     rules the file lacks (`missing`, the ones a re-run would add) or an outdated rule it holds (`stale`, ones it would
-    remove). Both counts include the ask list: a missing ask rule is a protection the person lacks, so it counts as
-    missing, and an ask entry a newer list dropped counts as stale. A group declined for this settings file shows
+    remove). Both counts include the ask list: an ask entry a newer list dropped counts as stale (no current list has
+    one, so every ask entry an earlier version wrote is). While the file holds old ask entries the re-run only removes
+    (allowrules.status `removes_only`), so the group is told as `(0, stale)`, also when none of its allow rules is
+    left: such an entry still prompts a session that bypasses permissions. A group declined for this settings file shows
     again only for a rule dropped by a list newer than the one the decline covered, and then as `(0, stale)`. A
     missing, unreadable or odd file has none. A rule also listed under `permissions.allow`'s deny twin
     `permissions.deny` still counts as missing: the re-run adds it and says so."""
@@ -133,7 +141,9 @@ def allow_groups(env, data_dir):
         st = allowrules.status(allow, group, ask=ask)
         missing = len(st["missing"]) + len(st["ask_missing"])
         stale = len(st["stale"]) + len(st["ask_stale"])
-        if not (st["accepted"] and (missing or stale)):
+        if st["removes_only"]:
+            missing = 0  # the re-run only removes while old ask entries remain (allowrules.status)
+        elif not st["accepted"] or not (missing or stale):
             continue
         if not kept(data_dir, ident, path):
             out[ident] = (missing, stale)
@@ -204,10 +214,21 @@ def _autocompact_notice(env, data_dir, managed_path, lead):
             % (lead, path, SETUP_COMMAND))
 
 
+def _label(group, allow):
+    """The group's name in the notice. The general group's also names the gh reads while the file holds one that
+    the re-run removes: the list no longer offers any, and a hand-written gh rule would otherwise go under a Paradev
+    name."""
+    stale = allowrules.status(allow or [], group)["stale"] if group == "general" else []
+    if any(e.startswith("Bash(gh ") for e in stale):
+        return ALLOW_LABELS[group] + " and its dropped gh reads"
+    return ALLOW_LABELS[group]
+
+
 def _allow_notice(env, data_dir, lead, show_allow=None):
     path, groups = allow_groups(env, data_dir)
     if not groups or (show_allow is not None and not show_allow()):
         return None
+    allow = _allow_list(env)[1]
     parts = []
     for ident, (missing, stale) in groups.items():
         what = []
@@ -215,7 +236,7 @@ def _allow_notice(env, data_dir, lead, show_allow=None):
             what.append("%d to add" % missing)
         if stale:
             what.append("%d to remove" % stale)
-        parts.append("%s (%s)" % (ALLOW_LABELS[ALLOW_IDENTS[ident]], ", ".join(what)))
+        parts.append("%s (%s)" % (_label(ALLOW_IDENTS[ident], allow), ", ".join(what)))
     return ("%sthe permission rules you allowed in %s are behind this plugin version's lists: %s. Run %s to review "
             "each diff; answering no to a group there stops this notice for it."
             % (lead, path, "; ".join(parts), SETTINGS_COMMAND))

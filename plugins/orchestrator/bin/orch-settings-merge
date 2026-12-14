@@ -13,12 +13,14 @@
                                   variant), and on macOS under /System/Volumes/Data
   allow-rules plugin|general      add the group's permission allow rules to permissions.allow in the user settings.json
                                   (`plugin`: the plugin's own commands that act on nothing outside it, under both the
-                                  orch- and orc- names; `general`: read-only gh and Paradev CLI commands, plus
-                                  permissions.ask entries so a gh read whose argument can name another host still asks),
-                                  and remove the group's rules an earlier plugin version listed and this one does not,
-                                  under either key. Every other entry and key stays; a rule written `Bash(x:*)` counts as
-                                  `Bash(x *)`. An allow rule the user file also lists under permissions.ask or
-                                  permissions.deny prints a `note:` line
+                                  orch- and orc- names; `general`: read-only Paradev CLI commands), and remove the
+                                  group's rules an earlier plugin version listed and this one does not, under either
+                                  key: no group writes a permissions.ask entry now, so this removes every one an
+                                  earlier version wrote, and the gh reads the general group dropped. Every other
+                                  entry and key stays; a rule written `Bash(x:*)` counts as `Bash(x *)`. An allow rule
+                                  the user file also lists under permissions.ask or permissions.deny prints a `note:`
+                                  line, as does a kept allow entry (such as `Bash(gh *)`) that allows what an ask
+                                  entry of an earlier version stopped (read from the allow list alone)
   write-policy <file>             merge the policy lines in <file> into $CLAUDE_CONFIG_DIR/orchestrator-policy.md
   write-profile <draft>           merge the keyed items in <draft> into the repo's shared profile,
                                   <repo top>/.claude/skills/orchestrator-profile/SKILL.md (a new file gets a skeleton);
@@ -160,6 +162,11 @@ def main(argv):
         notes = ["note: %s is also in permissions.%s of %s, which outranks allow, so it keeps %s" % (
             rule, key, sm.user_settings_path(env), "asking" if key == "ask" else "being refused")
             for rule, key in sm.allow_conflicts(env, args.value)]
+        notes += ["note: %s in permissions.allow of %s allows %s, which this group does not allow and an earlier "
+                  "version stopped with an ask entry this one does not write (this note did not read the file's ask "
+                  "or deny entries, nor a project's or local settings); remove it by hand if that is not meant" % (
+                      entry, sm.user_settings_path(env), allowrules.UNGUARDED_WHAT[args.value])
+                  for entry in sm.unguarded_allows(env, args.value)]
     if override:
         note = ("note: %s sets autoCompactEnabled to %s and takes precedence over the user settings, so the effective "
                 "value stays %s after this change" % (override[0], str(override[1]).lower(), str(override[1]).lower()))

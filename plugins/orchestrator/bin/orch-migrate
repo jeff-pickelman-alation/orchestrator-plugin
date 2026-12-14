@@ -7,8 +7,10 @@ Answer the plugin's session-start notices. Three idents:
                        longer does (it holds auto-compaction off only in orchestrator and seat sessions). `keep`
                        records that the person wants it that way; the setup skill's step Auto-compact changes it.
   allow-rules-plugin   the `/orc-settings` group of the plugin's commands, and
-  allow-rules-general  the group of read-only gh and Paradev commands: pending while the person accepted the group and
-                       the installed list adds or drops rules. `keep` records a decline, for this config dir's user
+  allow-rules-general  the group of read-only Paradev commands (gh reads, until a list dropped them): pending while the person accepted the group and
+                       the installed list adds or drops rules, or while the file holds the group's old ask entries
+                       and none of its allow rules. While old ask entries remain the re-run only removes, so the
+                       notice counts no additions then. `keep` records a decline, for this config dir's user
                        settings.json only; `/orc-settings` runs it when the person says no to the group. A decline
                        covers the list version then current: a later list that only adds rules stays quiet, one that
                        drops a rule the person holds brings the notice back.

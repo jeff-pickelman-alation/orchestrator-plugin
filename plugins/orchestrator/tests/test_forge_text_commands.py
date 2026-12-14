@@ -14,10 +14,11 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 sys.dont_write_bytecode = True
+sys.path.insert(0, HERE)
+import mdshell
 
 FORGE = ("<title>", "<body>", "<summary>", "<reply>", "<comment>", "<review body>", "<message>", "<description>")
 COMMAND = re.compile(r"\b(?:gh|git)\b")
-SPAN = re.compile(r"`([^`]+)`")
 MERGE_BLOCK = os.path.join("plugins", "orchestrator", "skills", "carrying-a-pr", "SKILL.md")
 EXAMPLE_PROFILE = os.path.join("plugins", "orchestrator", "examples", "orchestrator-profile", "SKILL.md")
 # (path, text the line must hold, reason): a row per hit the tree needs, never widened silently.
@@ -35,19 +36,10 @@ def markdown_paths(root):
 
 
 def forge_text_problems(text, path):
-    """`path:line: <line>` for each fenced line or inline code span holding a forge placeholder and a command word."""
-    problems, in_fence, pending = [], False, None  # pending: (first line number, text so far) of a continued command
-    for number, line in enumerate(text.splitlines(), 1):
-        if line.lstrip().startswith("```"):
-            in_fence, pending = not in_fence, None
-            continue
-        if in_fence:
-            start, joined = pending if pending else (number, "")
-            joined = (joined + " " + line.strip()).strip()
-            pending = (start, joined) if line.rstrip().endswith(("\\", "&&")) else None
-            spans, number, shown = ([joined] if pending is None else []), start, joined
-        else:
-            spans, shown = SPAN.findall(line), line.strip()
+    """`path:line: <line>` for each fenced command or inline code span holding a forge placeholder and a command
+    word."""
+    problems = []
+    for number, shown, spans in mdshell.shell_candidates(text):
         for span in spans:
             if COMMAND.search(span) and any(p in span for p in FORGE) \
                     and not any(path == a and marker in shown for a, marker, _why in ALLOWED):

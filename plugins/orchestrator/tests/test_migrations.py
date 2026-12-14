@@ -304,20 +304,50 @@ class ShippedPluginListTests(MigrationCase):
         st = self.allowrules.status(self.v2, "plugin")
         self.assertEqual(sorted(st["missing"]), sorted(self.added))
         self.assertEqual(sorted(st["stale"]), sorted(self.dropped))
-        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (12 + 22, 8)})
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (12, 8)})
         text = migrations.notice(self.env, self.data, managed_path=self.managed)
-        self.assertIn("the plugin's commands (34 to add, 8 to remove)", text)
+        self.assertIn("the plugin's commands (12 to add, 8 to remove)", text)
         self.assertIn("/orc-settings", text)
         merged, _added, removed = self.allowrules.merge(list(self.v2), "plugin")
         for rule in self.dropped:
             self.assertIn(rule, removed)
             self.assertNotIn(rule, merged)
-        # control: the re-run's result silences the notice, only once its ask entries are written too
+        # control: the re-run's result silences the notice, and an ask entry v4 wrote brings it back until removed
         self.write("settings.json", {"permissions": {"allow": merged}})
-        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (22, 0)})
-        asks = self.allowrules.merge([], "plugin", key="ask")[0]
-        self.write("settings.json", {"permissions": {"allow": merged, "ask": asks}})
         self.assertNotIn("allow-rules-plugin", migrations.allow_groups(self.env, self.data)[1])
+        self.write("settings.json", {"permissions": {"allow": merged, "ask": ["Bash(orch-roster me *)"]}})
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (0, 1)})
+
+    def test_the_general_label_names_the_gh_reads_while_it_removes_them(self):
+        self.write("settings.json", {"permissions": {"allow": ["Bash(gh pr view:*)"]}})
+        text = migrations.notice(self.env, self.data, managed_path=self.managed)
+        self.assertIn("the read-only Paradev list and its dropped gh reads (10 to add, 1 to remove)", text)
+        # control: with no gh rule left the label is the list's own
+        self.write("settings.json", {"permissions": {"allow": ["Bash(paradev snapshot *)"]}})
+        text = migrations.notice(self.env, self.data, managed_path=self.managed)
+        self.assertIn("the read-only Paradev list (9 to add)", text)
+
+    def test_ask_entries_left_with_no_allow_rule_of_their_group_are_told(self):
+        # the person removed the group's allow rules by hand; the ask entries still prompt a bypassed session
+        self.write("settings.json", {"permissions": {"allow": ["Bash(ls)"], "ask": ["Bash(orch-roster me *)",
+                                                                                   "Bash(gh pr view */*/*)"]}})
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1],
+                         {"allow-rules-plugin": (0, 1), "allow-rules-general": (0, 1)})
+        # control: with no ask entry, a group none of whose allow rules is held stays quiet
+        self.write("settings.json", {"permissions": {"allow": ["Bash(ls)"], "ask": ["Bash(npm publish *)"]}})
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {})
+        # the person deleted the whole allow list: the ask entries are told all the same
+        self.write("settings.json", {"permissions": {"ask": ["Bash(orch-roster me *)"]}})
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (0, 1)})
+        # a pruned group holding old ask entries counts only the removals, which is all its re-run makes
+        v4_ask = self.allowrules._of(self.allowrules.HISTORY["plugin"][3], "ask")
+        self.write("settings.json", {"permissions": {"allow": ["Bash(orch-inbox list *)"], "ask": v4_ask}})
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (0, 22)})
+        migrations.keep(self.data, "allow-rules-plugin", self.settings(), 0, latest=4)  # declined at v4
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {"allow-rules-plugin": (0, 22)})
+        # control: an allow that is not a list leaves the file unread
+        self.write("settings.json", {"permissions": {"allow": "Bash(ls)", "ask": ["Bash(orch-roster me *)"]}})
+        self.assertEqual(migrations.allow_groups(self.env, self.data)[1], {})
 
     def test_a_decline_recorded_at_v3_still_shows_the_whole_roster_rule_v4_dropped(self):
         v3 = self.allowrules._plugin_rules(self.allowrules._PLUGIN_V3_SAFE)
