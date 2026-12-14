@@ -372,7 +372,7 @@ class HandOverTests(ReseatCase):
         for flag, value in (("--workspace", "ws-1"), ("--agent", "claude"), ("--model", "claude-test-model-1")):
             self.assertEqual(create[create.index(flag) + 1], value)
         launched = create[create.index("--prompt") + 1]
-        for needle in ("Read %s." % self.continuation, "the successor session", "orchestrator-reseat", "every step", "orch-boot"):
+        for needle in ("Read %s." % self.continuation, "the successor session", "orchestrator-reseat", "every step", "orch-boot", "follow the file"):
             self.assertIn(needle, launched)
         self.assertIn("--local", create)
         wait = calls[1]
