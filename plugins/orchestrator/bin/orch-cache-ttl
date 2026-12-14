@@ -7,7 +7,7 @@ every wake; a 1h TTL costs 1.6x per write but is paid back when the gaps run bet
 
   set     merges the keys into `<path>/.claude/settings.local.json`, keeping every other key. `--ttl 1h` sets
           promptCacheTtl (the main conversation), subagentPromptCacheTtl (default: the same as --ttl) and
-          idleCompaction false; `--ttl 5m` removes the keys this command owns (Claude Code's defaults).
+          idleCompaction false; `--ttl 5m` removes the keys this command owns (Claude Code's defaults), a hand-set idleCompaction included.
           `--subagents` sets the subagents' TTL on its own. A session in that folder switches on its next turn, and a
           re-seat in the same worktree needs nothing. When git does not already ignore the file, one line goes into the
           clone's `info/exclude`, so `git status` stays empty; a tracked file is refused. With --dir and --seat it also

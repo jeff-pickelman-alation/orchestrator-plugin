@@ -26,10 +26,10 @@ def _ttl(value, flag):
     return value
 
 
-def _folder(path):
+def _folder(path, env):
     if not path or not os.path.isdir(path):
         raise address.BadInput("--path is not a directory: %s" % path)
-    if config.too_broad_worktree(path, os.environ):
+    if config.too_broad_worktree(path, env):
         raise address.BadInput("--path covers every project (the home folder, the config folder, / or a folder above "
                                "one): %s" % path)
     return os.path.abspath(path)
@@ -78,7 +78,7 @@ def set_ttl(env, path, ttl, subagents=None, records=None, seat=None):
     sub = _ttl(subagents, "--subagents") if subagents is not None else main
     if (records is None) != (seat is None):
         raise address.BadInput("--dir and --seat go together")
-    folder = _folder(path)
+    folder = _folder(path, env)
     if records is not None:
         _require_seat(records, seat)
     (target, old, new), = settingsmerge.plan_cache_ttl(folder, main, sub)
@@ -129,7 +129,7 @@ def _cwd_of(path):
 def newest_transcript(env, folder):
     """The newest top-level session transcript for `folder` (tried as given and as its realpath), or None. A folder
     name past MAX_NAME may be cut and given a suffix by Claude Code (not observed here), so its prefix is matched too,
-    and then only a transcript whose own `cwd` is the folder counts: two deep siblings can share the prefix."""
+    and a transcript whose own `cwd` names another folder never counts: two folders can share a name (`a-b` and `a/b`) or a long prefix."""
     projects = os.path.join(config.config_dir(env), "projects")
     best = None
     spellings = tuple(dict.fromkeys((os.path.abspath(folder), os.path.realpath(folder))))
@@ -138,8 +138,9 @@ def newest_transcript(env, folder):
         cut = len(name) > MAX_NAME
         pattern = glob.escape(name[:MAX_NAME]) + "*" if cut else glob.escape(name)
         for path in glob.glob(os.path.join(glob.escape(projects), pattern, "*.jsonl")):
-            if cut and _cwd_of(path) not in spellings:
-                continue
+            cwd = _cwd_of(path)
+            if (cut or cwd is not None) and cwd not in spellings:
+                continue  # another folder whose name maps to the same dashes (`a-b` and `a/b`)
             if best is None or os.path.getmtime(path) > os.path.getmtime(best):
                 best = path
     return best
@@ -223,7 +224,7 @@ def configured(folder):
 
 def check(env, path, since=None):
     """(lines, found) for `check`: `found` is False when the folder has no session transcript yet."""
-    folder = _folder(path)
+    folder = _folder(path, env)
     floor = _since(since)
     transcript = newest_transcript(env, folder)
     if transcript is None:

@@ -276,6 +276,17 @@ class CheckTests(gitfix.GitCase):
         self.assertIn("unsplit=500", main)
         self.assertNotIn("(no cache writes)", main)
 
+    def test_a_folder_whose_name_maps_to_the_same_dashes_is_not_tallied(self):
+        folder = os.path.join(self.tmp, "a-b")
+        other = os.path.join(self.tmp, "a", "b")
+        os.makedirs(folder)
+        os.makedirs(other)
+        self.assertEqual(cachettl.project_dir_name(folder), cachettl.project_dir_name(other))
+        self.transcript(folder, [json.dumps({"cwd": other}), entry("m", "r", 40, 0)])
+        self.assertFalse(cachettl.check(os.environ, folder)[1])
+        self.transcript(folder, [json.dumps({"cwd": folder}), entry("m", "r", 0, 9)], session="s2")
+        self.assertIn("write_1h=9", "\n".join(cachettl.check(os.environ, folder)[0]))
+
     def test_a_long_folder_name_is_matched_by_its_first_200_characters(self):
         folder = os.path.join(self.tmp, "d" * 220)
         os.makedirs(folder)
