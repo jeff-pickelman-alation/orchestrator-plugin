@@ -61,8 +61,6 @@ PLUGIN_RISKY = ("boot", "cache-ttl", "close", "reseat", "seat-reseat", "lane run
 # `"--remove"` or `\--remove` to the parser as `--remove` while the rule text sees neither.
 # `nx-lane filter` is the judge `orch-lane --filter nx` runs as its own child, never a command a Bash call types, so no
 # rule is offered for it and typing it asks.
-# `cache-ttl set` writes a setting that changes what a session's next turns cost (and turns idle compaction off), and
-# `check` reads session transcripts; the command is listed whole, so both ask.
 # `migrate keep` and `unkeep` write a record that ends or brings back a session-start notice. `resume-pointer set` tells the next session started by a /clear in that project, or below it when it is a repo's root, to read a file and
 # continue from it: an instruction to another session, so it asks.
 # `boot` mints a token and goes online over any holder's address (and `--reopen` lifts a closed effort): it is what
@@ -70,6 +68,12 @@ PLUGIN_RISKY = ("boot", "cache-ttl", "close", "reseat", "seat-reseat", "lane run
 # in the window, so it asks; the prompt shows `--dir`, `--session` and `--reopen`. Each `hook-sync` files, answers or
 # moves a waiting entry on the session id in a payload on stdin, and that id is plain text in the address file, so a
 # forged payload would answer the partner's question: only hooks call them, by full path, and no rule governs a hook.
+
+# `cache-ttl set` writes a setting that changes what a session's next turns cost (and turns idle compaction off), and
+# `check` reads session transcripts; the command is listed whole, so both ask.
+
+# `cache-ttl set` writes a setting that changes what a session's next turns cost (and turns idle compaction off), and
+# `check` reads session transcripts; the command is listed whole, so both ask.
 
 # The plugin list as v2 offered it, kept so a re-run removes what v3 no longer allows.
 _PLUGIN_V2_SAFE = (

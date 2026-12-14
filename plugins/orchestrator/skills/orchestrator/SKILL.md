@@ -551,8 +551,9 @@ The policy file names the model ID for each tier. Without it: top tier `opus`, m
 - **Choose the seat's prompt-cache TTL the same way, by its wake gaps.** The cache lives 5 minutes by default, so a seat
   that sleeps longer than that re-writes its whole context on every wake. Give a seat whose gaps run over 5 minutes
   and under an hour the 1h TTL (cron pollers, seats waiting on the partner or on CI, you between doorbells):
-  `orch-cache-ttl set --path <worktree> --ttl 1h --dir <records> --seat <name>` right after the workspace exists, on
-  your own folder too. Leave the default for a seat in continuous work. It takes effect on the seat's next turn and a
+  `orch-cache-ttl set --path <worktree> --ttl 1h --dir <records> --seat <name>` right after the workspace exists (the
+  first turn is written at the default); your own folder takes the same command without `--dir` and `--seat`, since
+  you hold an `orchestrator` row, not a `seat` row. Leave the default for a seat in continuous work. It takes effect on the seat's next turn and a
   re-seat in the same worktree keeps it. `orch-cache-ttl check --path <worktree>` shows what a session wrote; a 1h seat
   shows `write_5m=0`. A 1h setting also turns idle compaction off.
 

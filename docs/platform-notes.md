@@ -653,6 +653,27 @@ the list started it (marker written). A folder below that trusted project, holdi
 started. The command's own help says the same, and it takes no `--strict-mcp-config`. So the list starts only servers
 already approved for that folder, which a session started there starts too.
 
+## Prompt-cache TTL (probed on 2.1.346)
+
+What `orch-cache-ttl` rests on, from runs on Claude Code 2.1.346 (a haiku session, usage read from the transcript's
+`usage.cache_creation.ephemeral_1h_input_tokens` and `ephemeral_5m_input_tokens`, a streamed message counted once per
+`message.id` and `requestId`):
+
+- `promptCacheTtl` covers the main conversation only and `subagentPromptCacheTtl` covers subagents; each key moves only
+  its own bucket. With only one of them set, the other bucket kept writing 5m. Both settings need 2.1.242 or later.
+- A folder's `.claude/settings.local.json` is read at session start and again mid-session: a session started on `{}`
+  wrote 5m, and after the file was edited to 1h its next turns wrote 1h. The turn right after the edit rewrote the whole
+  prefix at 1h (a cache read of 0), a one-time cost. The same held for this plugin's own command run in a seat's
+  worktree, with the seat's next three requests all 1h.
+- Documented, not tested: `FORCE_PROMPT_CACHING_5M` and managed settings outrank the file, so a seat under either shows
+  5m writes in `orch-cache-ttl check`; the per-bucket environment variables; a subagent's `cacheTtl` frontmatter.
+- `idleCompaction` is documented to fire only for an interactive session on a 1h TTL at 200K or more context after about
+  an hour idle. It was not observed to fire in a run of 71 idle minutes at 100K context, and no run showed a compaction,
+  so nothing here shows whether the plugin's `PreCompact` hold stops it. The command only turns it off for a 1h seat.
+- The transcript layout `check` reads (`projects/<working folder, every non-alphanumeric character a dash>/<session>.jsonl`,
+  with subagents under `<session>/subagents/`) was read from this version's files; a folder name past 200 characters is
+  matched by its first 200, which was not observed.
+
 ## Auto-compact setting location (read from the bundle, not observed)
 
 Read from the Claude Code 2.1.330 bundle and its public settings docs; no session was run to watch compaction. `/config`'s

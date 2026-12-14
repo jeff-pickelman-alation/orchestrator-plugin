@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
@@ -99,7 +100,7 @@ class SetTests(gitfix.GitCase):
         cachettl.set_ttl(os.environ, path, "1h")
         self.assertEqual(read_json(path)["promptCacheTtl"], "1h")
         self.assertEqual(self.status(path), "")
-        self.assertIsNone(sm.ensure_local_settings_ignored(path))
+        self.assertIsNone(sm.plan_local_settings_ignore(path))
 
     def test_set_1h_in_a_repo_that_does_not_ignore_it_adds_one_exclude_line_and_leaves_status_clean(self):
         path = self.worktree()
@@ -119,6 +120,25 @@ class SetTests(gitfix.GitCase):
         path = self.worktree()
         write_json(path, {"promptCacheTtl": "1h"})
         self.assertIn(".claude/", self.status(path))
+
+    def test_a_subfolder_with_glob_characters_is_still_ignored(self):
+        path = self.worktree()
+        sub = os.path.join(path, "pkg[1]")
+        os.makedirs(sub)
+        cachettl.set_ttl(os.environ, sub, "1h")
+        self.assertEqual(self.status(path), "")
+
+    def test_a_failed_write_leaves_the_exclude_file_alone(self):
+        path = self.worktree()
+        write_json(path, {"a": 1})
+        exclude = os.path.join(path, ".git", "info", "exclude")
+        with open(exclude) as fh:
+            before = fh.read()
+        with mock.patch.object(sm, "apply_edit", side_effect=sm.WriteFailed("boom")):
+            with self.assertRaises(sm.WriteFailed):
+                cachettl.set_ttl(os.environ, path, "1h")
+        with open(exclude) as fh:
+            self.assertEqual(fh.read(), before)
 
     def test_a_linked_worktree_is_clean_too(self):
         path = self.worktree()
@@ -199,6 +219,31 @@ class CheckTests(gitfix.GitCase):
         self.transcript(folder, [entry("m1", "r1", 25, 75)])
         text = "\n".join(cachettl.check(os.environ, folder)[0])
         self.assertIn("mixed: 75% of write tokens are 1h", text)
+
+    def test_lines_with_neither_id_are_each_counted(self):
+        folder = self.folder()
+        self.transcript(folder, [entry(None, None, 5, 0), entry(None, None, 7, 0)])
+        self.assertIn("main: requests=2 write_5m=12", "\n".join(cachettl.check(os.environ, folder)[0]))
+
+    def test_a_flat_total_without_the_split_is_shown_as_unsplit(self):
+        folder = self.folder()
+        line = json.dumps({"type": "assistant", "requestId": "r", "timestamp": "2026-12-14T10:00:00Z", "message": {
+            "id": "m", "usage": {"cache_creation_input_tokens": 500}}})
+        self.transcript(folder, [line])
+        text = "\n".join(cachettl.check(os.environ, folder)[0])
+        main = [ln for ln in text.splitlines() if ln.startswith("main:")][0]
+        self.assertIn("unsplit=500", main)
+        self.assertNotIn("(no cache writes)", main)
+
+    def test_a_long_folder_name_is_matched_by_its_first_200_characters(self):
+        folder = os.path.join(self.tmp, "d" * 220)
+        os.makedirs(folder)
+        name = cachettl.project_dir_name(folder)
+        base = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects", name[:cachettl.MAX_NAME] + "-abc123")
+        os.makedirs(base)
+        with open(os.path.join(base, "s1.jsonl"), "w") as fh:
+            fh.write(entry("m", "r", 0, 9) + "\n")
+        self.assertIn("write_1h=9", "\n".join(cachettl.check(os.environ, folder)[0]))
 
     def test_since_drops_earlier_requests(self):
         folder = self.folder()

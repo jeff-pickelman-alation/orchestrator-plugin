@@ -15,8 +15,9 @@ import json
 import os
 import re
 
-from orchlib import address, config, roster, settingsmerge
+from orchlib import address, checkin, config, roster, settingsmerge
 
+MAX_NAME = 200
 _ISO = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z?\Z", re.ASCII)
 
 
@@ -67,9 +68,13 @@ def set_ttl(env, path, ttl, subagents=None, records=None, seat=None):
     (target, old, new), = settingsmerge.plan_cache_ttl(folder, main, sub)
     lines = []
     if old != new:
-        settingsmerge.ensure_local_settings_ignored(folder)
+        ignore = settingsmerge.plan_local_settings_ignore(folder)  # may refuse, so before anything is written
         backups = os.path.join(config.config_dir(env), "orchestrator-backups", "cache-ttl")
         settingsmerge.apply_edit(target, old, new, settingsmerge.verify_json(new), managed=[], backup_dir=backups)
+        # after the write, so a write that fails leaves the clone's exclude file alone; the file is ignored before
+        # anything can run `git status` again
+        if ignore is not None:
+            settingsmerge.add_exclude_line(*ignore)
         lines.append("wrote %s: main=%s subagents=%s (5m is Claude Code's default, so its keys are removed)" % (
             settingsmerge.LOCAL_SETTINGS_REL, main, sub))
     else:
@@ -92,7 +97,10 @@ def newest_transcript(env, folder):
     projects = os.path.join(config.config_dir(env), "projects")
     best = None
     for spelling in dict.fromkeys((os.path.abspath(folder), os.path.realpath(folder))):
-        for path in glob.glob(os.path.join(glob.escape(os.path.join(projects, project_dir_name(spelling))), "*.jsonl")):
+        name = project_dir_name(spelling)
+        # a name past MAX_NAME may be cut and given a suffix by Claude Code (not observed here), so its prefix matches too
+        pattern = glob.escape(name) if len(name) <= MAX_NAME else glob.escape(name[:MAX_NAME]) + "*"
+        for path in glob.glob(os.path.join(glob.escape(projects), pattern, "*.jsonl")):
             if best is None or os.path.getmtime(path) > os.path.getmtime(best):
                 best = path
     return best
@@ -107,9 +115,9 @@ def _since(text):
 
 
 def tally(files, seen, since=None):
-    """{requests, write_5m, write_1h, read} over the assistant lines of `files`; a (message id, request id) already in
+    """{requests, write_5m, write_1h, unsplit, read} over the assistant lines of `files`; a (message id, request id) already in
     `seen` is skipped, and a line stamped before `since` (compared on the UTC second) is not counted."""
-    out = {"requests": 0, "write_5m": 0, "write_1h": 0, "read": 0}
+    out = {"requests": 0, "write_5m": 0, "write_1h": 0, "unsplit": 0, "read": 0}
     for path in files:
         try:
             fh = open(path, encoding="utf-8", errors="replace")
@@ -131,25 +139,24 @@ def tally(files, seen, since=None):
                 if since and not (isinstance(stamp, str) and stamp[:19] >= since):
                     continue
                 key = (message.get("id"), entry.get("requestId"))
-                if key in seen:
-                    continue
-                seen.add(key)
+                if key != (None, None):  # a line with neither id cannot be a repeat of another
+                    if key in seen:
+                        continue
+                    seen.add(key)
                 made = usage.get("cache_creation")
                 made = made if isinstance(made, dict) else {}
                 out["requests"] += 1
-                out["write_5m"] += _count(made.get("ephemeral_5m_input_tokens"))
-                out["write_1h"] += _count(made.get("ephemeral_1h_input_tokens"))
-                out["read"] += _count(usage.get("cache_read_input_tokens"))
+                if not made:  # no per-TTL split (an older build): the flat total is writes of an unknown TTL
+                    out["unsplit"] += checkin.count_or_none(usage.get("cache_creation_input_tokens")) or 0
+                out["write_5m"] += (checkin.count_or_none(made.get("ephemeral_5m_input_tokens")) or 0)
+                out["write_1h"] += (checkin.count_or_none(made.get("ephemeral_1h_input_tokens")) or 0)
+                out["read"] += (checkin.count_or_none(usage.get("cache_read_input_tokens")) or 0)
     return out
-
-
-def _count(value):
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def verdict(bucket):
     if bucket["write_5m"] + bucket["write_1h"] == 0:
-        return "no cache writes"
+        return "writes of unknown TTL: no per-TTL split in the transcript" if bucket["unsplit"] else "no cache writes"
     if bucket["write_5m"] == 0:
         return "1h only"
     if bucket["write_1h"] == 0:
@@ -158,8 +165,9 @@ def verdict(bucket):
 
 
 def _bucket_line(name, bucket):
-    return "%s: requests=%d write_5m=%d write_1h=%d read=%d (%s)" % (
-        name, bucket["requests"], bucket["write_5m"], bucket["write_1h"], bucket["read"], verdict(bucket))
+    unsplit = " unsplit=%d" % bucket["unsplit"] if bucket["unsplit"] else ""
+    return "%s: requests=%d write_5m=%d write_1h=%d%s read=%d (%s)" % (
+        name, bucket["requests"], bucket["write_5m"], bucket["write_1h"], unsplit, bucket["read"], verdict(bucket))
 
 
 def configured(folder):

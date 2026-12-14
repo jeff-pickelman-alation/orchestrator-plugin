@@ -627,13 +627,13 @@ def plan_cache_ttl(folder, main, sub):
     return [(path, old, render(new, old))]
 
 
-def ensure_local_settings_ignored(folder):
-    """Make sure git ignores `<folder>/.claude/settings.local.json`, so writing it leaves `git status --porcelain`
-    empty. When no ignore rule covers it, one anchored line goes into the clone's `info/exclude`: that file is local
-    to the clone (shared by its worktrees, never committed, never pushed), so no tracked file changes and no
-    `.gitignore` edit lands in a pull request. Returns the exclude path written, or None when nothing was needed
-    (not a git work tree, or already ignored). Raises Refused when the file is tracked (an ignore rule cannot hide a
-    change to a tracked file) or git cannot decide."""
+def plan_local_settings_ignore(folder):
+    """What it takes for git to ignore `<folder>/.claude/settings.local.json`, so writing it leaves `git status
+    --porcelain` empty: None when nothing is needed (not a git work tree, or an ignore rule already covers the file),
+    else (exclude file, line). The line is anchored and goes into the clone's `info/exclude`: that file is local to the
+    clone (shared by its worktrees, never committed, never pushed), so no tracked file changes and no `.gitignore` edit
+    lands in a pull request. Reads only. Raises Refused when the file is tracked (an ignore rule cannot hide a change
+    to a tracked file) or git cannot decide."""
     inside = _git(folder, ["rev-parse", "--show-toplevel"])
     top = inside.stdout.strip()
     if inside.returncode != 0 or not top:
@@ -653,7 +653,13 @@ def ensure_local_settings_ignored(folder):
     if not where:
         raise Refused("git does not name this work tree's exclude file; nothing was changed")
     exclude = where if os.path.isabs(where) else os.path.join(folder, where)
-    line = "/" + os.path.relpath(target, top).replace(os.sep, "/")
+    # the glob characters of a git pattern are escaped, so a folder named `pkg[1]` is not read as a character class
+    line = "/" + re.sub(r"([\\\[\]*?])", r"\\\1", os.path.relpath(target, top).replace(os.sep, "/"))
+    return exclude, line
+
+
+def add_exclude_line(exclude, line):
+    """Append `line` to the exclude file. Raises WriteFailed."""
     try:
         private.make_dirs(os.path.dirname(exclude))
         text = read_text(exclude) or ""
@@ -662,7 +668,6 @@ def ensure_local_settings_ignored(folder):
             fh.write(("" if not text or text.endswith("\n") else "\n") + line + "\n")
     except OSError as exc:
         raise WriteFailed("%s: %s" % (exclude, exc))
-    return exclude
 
 
 # ------------------------------------------------------------------------------------------------- profile writes
