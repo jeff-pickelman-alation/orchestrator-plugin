@@ -666,7 +666,7 @@ def add_exclude_line(exclude, line):
         fd = private.open_append(exclude)
         with os.fdopen(fd, "a", encoding="utf-8", newline="") as fh:
             fh.write(("" if not text or text.endswith("\n") else "\n") + line + "\n")
-    except OSError as exc:
+    except (OSError, Refused) as exc:
         raise WriteFailed("%s: %s" % (exclude, exc))
 
 

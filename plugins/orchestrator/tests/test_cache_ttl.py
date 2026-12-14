@@ -148,6 +148,20 @@ class SetTests(gitfix.GitCase):
                          ["note: your user settings.json sets promptCacheTtl=1h, so the main bucket stays on 1h here"])
         self.assertFalse([ln for ln in cachettl.set_ttl(os.environ, path, "1h") if ln.startswith("note:")])
 
+    def test_a_path_that_covers_every_project_is_refused(self):
+        for broad in (os.environ["HOME"], os.path.dirname(os.environ["HOME"]), os.environ["CLAUDE_CONFIG_DIR"]):
+            os.makedirs(broad, exist_ok=True)
+            with self.assertRaises(address.BadInput):
+                cachettl.set_ttl(os.environ, broad, "1h")
+        self.assertFalse(os.path.exists(os.path.join(os.environ["HOME"], REL)))
+
+    def test_a_non_utf8_exclude_file_is_a_write_failure_not_a_traceback(self):
+        path = self.worktree()
+        with open(os.path.join(path, ".git", "info", "exclude"), "wb") as fh:
+            fh.write(b"\xe9\n")
+        with self.assertRaises(sm.WriteFailed):
+            cachettl.set_ttl(os.environ, path, "1h")
+
     def test_a_failed_write_leaves_the_exclude_file_alone(self):
         path = self.worktree()
         write_json(path, {"a": 1})

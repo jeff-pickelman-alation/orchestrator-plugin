@@ -29,6 +29,9 @@ def _ttl(value, flag):
 def _folder(path):
     if not path or not os.path.isdir(path):
         raise address.BadInput("--path is not a directory: %s" % path)
+    if config.too_broad_worktree(path, os.environ):
+        raise address.BadInput("--path covers every project (the home folder, the config folder, / or a folder above "
+                               "one): %s" % path)
     return os.path.abspath(path)
 
 
