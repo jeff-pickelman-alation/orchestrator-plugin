@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.10.3 (2026-12-14)
+
+### Fixes
+
+- act only on the calling session's own seat, workspace and effort ([dce9e31](https://github.com/ryan-mcginty/orchestrator-plugin/commit/dce9e3117f18560334e08afcb83c49db6aab9c2a))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.10.2...v3.10.3
+
 ## 3.10.2 (2026-12-13)
 
 ### Fixes
