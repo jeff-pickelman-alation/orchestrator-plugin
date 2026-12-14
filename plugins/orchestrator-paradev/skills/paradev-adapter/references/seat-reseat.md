@@ -50,7 +50,9 @@ prints the flags) holds every step.
 - **The auto-compact hint and the idle-subscription notice** need no flag: the gate skips the right-aligned
   `<N>% until auto-compact` / `auto-compact next` line (real capture, once, in the slot above the box) and the wrapped
   `∷ ... asked to be told when this session is next idle —` notice with its `it will get one automated status notice`
-  wrap lines (reported, never captured). A hint beside a joined notice row, a weekly-limit line or an effort line is
+  wrap lines (reported, never captured), and the `✘ Auto-update failed · Run claude doctor` notice (real capture, alone or
+  joined to the other notices). The footer rule ignores only the status line's `⎇ <branch>` token: a branch named for a
+  shell is idle, and every other shell, task or monitor word still refuses. A hint beside a joined notice row, a weekly-limit line or an effort line is
   refused until a capture backs it.
 - **Prompt row text.** The read cannot tell the harness's suggested next prompt from a draft your partner is typing
   (both show as `❯ <text>`), so the command passes the row on the turn, never on its text. It prints the text on

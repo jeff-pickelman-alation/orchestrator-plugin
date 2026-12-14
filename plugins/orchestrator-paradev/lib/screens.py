@@ -20,7 +20,8 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
     <rule line>
     ❯<prompt text, possibly empty>
     <rule line>
-    <footer lines, none naming a shell, a task or `to manage`; a line that is exactly `/tasks to see subagents`, with
+    <footer lines, none naming a shell, a task or `to manage` outside its `⎇ <branch>` segment (a branch named
+     `fix/shell-prompts` is not a shell); a line that is exactly `/tasks to see subagents`, with
      no count, is not counted on the hand-over path once the done-line check holds, and keeps the footer busy on
      the strict path and the degraded box (the hint alone is backed by one report, not a capture)>
 
@@ -30,8 +31,9 @@ a non-breaking space after `⎿`; a long path's wrapped lines), at most one `⎿
 lines, then the `∷ Compacted while idle ...` line (backed by a peer's report, not a capture; a bullet other than these two, a block under a narrow pane whose closing
 line wraps, and any other order against the survey or the notice are known gaps that read `other`). A notice line is any ` · `-joined
 sequence of these whole segments, each at most once, in any order, with leading whitespace: `new task? /clear to save
-<n>k tokens`; `Plugins updated: <n> plugin(s) · Run /reload-plugins to apply`; and `[✔ ]Update installed · [/]restart
-to <word>` (the harness's wording varies by version: `/restart to apply`, `Restart to update`). What a capture or report
+<n>k tokens`; `Plugins updated: <n> plugin(s) · Run /reload-plugins to apply`; `[✔ ]Update installed · [/]restart
+to <word>` (the harness's wording varies by version: `/restart to apply`, `Restart to update`); and `✘ Auto-update
+failed · Run claude doctor` (a capture: alone and after the task notice, right-aligned on the line under a recap). What a capture or report
 backs: the update segment alone and with the task notice (captures); `Plugins updated: <n> plugins · Run
 /reload-plugins to apply · ✔ Update installed · Restart to update` and `✔ Update installed · Restart to update`
 (REPORTED lines from a tracker issue, not a byte-for-byte terminal capture: the glyph form of `Restart to update` is
@@ -59,7 +61,7 @@ an hour of `since` (daylight-saving change): `other`.
 A second, independent path closes a predecessor that DECLARED itself (`idle_tail`, `is_running_wide`; the caller,
 `orch-own-workspace`, holds the address conditions): everything above the input box is ignored and only the tail is
 judged: the last rule, a `❯` row right above it, a rule above that, and a short footer (at most FOOTER_MAX lines)
-that names no shell, task, monitor or selection. A screen with no rule line at all but a bare `❯` row between blank lines (a read
+that names no shell, task, monitor or selection (outside the `⎇ <branch>` token). A screen with no rule line at all but a bare `❯` row between blank lines (a read
 that lost the rules) is `degraded_box`, which the hand-over path accepts only with corroboration (`Reader.hand_over`). On that path the bare
 `/tasks to see subagents` footer hint also needs the continuation path and the done line (`Reader.hint_reason`), so it
 needs --continuation. Whether the screen is idle is then proven by reading it twice.
@@ -85,7 +87,10 @@ NOTICE_TASK = r"new task\? /clear to save \d+(?:\.\d+)?k tokens"
 NOTICE_UPDATE = r"(?:✔ )?Update installed · /?[Rr]estart to [a-z]+"
 # The third known segment, from a tracker report of a plugin update: the count, singular or plural, then the reload hint.
 NOTICE_PLUGINS = r"Plugins updated: \d+ plugins? · Run /reload-plugins to apply"
-NOTICE_SEGMENT = re.compile(r"(?:(?P<task>%s)|(?P<plugins>%s)|(?P<update>%s))" % (NOTICE_TASK, NOTICE_PLUGINS, NOTICE_UPDATE))
+# The fourth, from a real capture of an idle seat whose harness could not update itself.
+NOTICE_FAILED = r"✘ Auto-update failed · Run claude doctor"
+NOTICE_SEGMENT = re.compile(r"(?:(?P<task>%s)|(?P<plugins>%s)|(?P<update>%s)|(?P<failed>%s))"
+                            % (NOTICE_TASK, NOTICE_PLUGINS, NOTICE_UPDATE, NOTICE_FAILED))
 NOTICE_SEP = " · "
 
 
@@ -162,6 +167,17 @@ def is_harness_line(line):
 # count, a shell) keeps the footer busy everywhere.
 TASKS_HINT = re.compile(r"^\s*/tasks to see subagents\s*$")
 FOOTER_BUSY = re.compile(r"\bshells?\b|\btasks?\b|\bmonitors?\b|to manage", re.IGNORECASE)
+# The status line's branch segment, `⎇ <branch>`: a branch name holds no space, and its words (`fix/shell-prompts`) are the
+# branch's, not a shell's. It is the only text dropped before FOOTER_BUSY reads a line, so every other word, in any
+# segment or order, still keeps the footer busy; a repo or PR-title segment is not dropped and refuses.
+FOOTER_BRANCH = re.compile(r"⎇[ \u00a0]+\S+")
+
+
+def footer_busy(line):
+    """True when a footer line names a shell, a task, a monitor or `to manage` outside its branch segment."""
+    return bool(FOOTER_BUSY.search(FOOTER_BRANCH.sub("", line)))
+
+
 # A selection or a dialog's footer: not the idle input box's.
 FOOTER_SELECTION = re.compile(r"esc to cancel|enter to select|to navigate", re.IGNORECASE)
 # Real idle captures hold three non-blank lines after the last rule (the model row, a questions row, the permissions
@@ -281,7 +297,7 @@ def footer_reason(lines, hint_ok=False, agents_ok=False):
         return "more than %d lines after the input box" % FOOTER_MAX
     if agents_ok:  # after `esc to interrupt` and the line count, which judged the unstripped lines
         footer = [strip_agents(line)[0] for line in footer]
-    if any(FOOTER_BUSY.search(line) for line in footer):
+    if any(footer_busy(line) for line in footer):
         return "the footer names a shell, task or monitor"
     if any(FOOTER_SELECTION.search(line) for line in footer):
         return "the footer is a selection's, not the input box's"

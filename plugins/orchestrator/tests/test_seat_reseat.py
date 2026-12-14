@@ -298,6 +298,14 @@ class SeatReseatCase(unittest.TestCase):
     def screen(self, name):
         return screen_text(name, self.cont)
 
+    def dry(self, text, *extra):
+        """The gate alone, repeatable inside one test: a full run replaces the row's terminal."""
+        self.world(pred=[text, text])
+        return self.run_cmd("--dry-run", *extra)
+
+    def after_done(self, *extra):
+        return self.screen("finished.txt").replace(DONE, DONE + "\n\n" + "\n".join(extra))
+
     screen_raw = screen  # a fixture with no continuation path in it; the name says the test does not rely on one
 
     def world(self, pred=None, succ=None, sessions=None, panes=None):
@@ -925,9 +933,6 @@ AGENTS_FOOTER = "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 ag
 class HintGateTests(SeatReseatCase):
     """The auto-compact hint, the wrapped idle-subscription notice and the stopped-agents footer at the gate."""
 
-    def after_done(self, *extra):
-        return self.screen("finished.txt").replace(DONE, DONE + "\n\n" + "\n".join(extra))
-
     def footer(self, text, line=AGENTS_FOOTER):
         return text.replace("  ⏵⏵ bypass permissions on (shift+tab to cycle)", line)
 
@@ -937,10 +942,6 @@ class HintGateTests(SeatReseatCase):
 
     def assert_passes(self, proc):
         self.assertEqual(proc.returncode, 0, proc.stderr)
-
-    def dry(self, text, *extra):
-        """The gate alone, repeatable inside one test: a full run replaces the row's terminal."""
-        return self.gate(text, "--dry-run", *extra)
 
     def test_hint_wordings_pass(self):
         for hint in (HINT_PCT, HINT_NEXT, " " * 55 + "100% until auto-compact"):
@@ -961,7 +962,7 @@ class HintGateTests(SeatReseatCase):
 
     def test_hint_with_esc_to_interrupt_refuses(self):
         text = self.footer(self.after_done(HINT_PCT), "  ⏵⏵ bypass permissions on · esc to interrupt")
-        self.assert_refused(self.gate(text), EXIT_REFUSED, "running")
+        self.assert_refused(self.dry(text), EXIT_REFUSED, "running")
 
     def test_hint_twice_a_narrow_margin_and_other_wordings_refuse(self):
         for lines in ((HINT_PCT, HINT_NEXT), ("   6% until auto-compact",), (" " * 55 + "6% until auto-compact soon",),
@@ -970,7 +971,7 @@ class HintGateTests(SeatReseatCase):
 
     def test_hint_above_the_done_line_is_not_the_slot(self):
         text = self.screen("finished.txt").replace(DONE, HINT_PCT + "\n" + DONE)
-        self.assert_refused(self.gate(text), EXIT_REFUSED, "continuation path")
+        self.assert_refused(self.dry(text), EXIT_REFUSED, "continuation path")
 
     def test_wrapped_idle_notice_passes(self):
         self.assert_passes(self.dry(self.after_done(IDLE_DASH, IDLE_WRAP)))
@@ -983,7 +984,7 @@ class HintGateTests(SeatReseatCase):
 
     def test_agents_footer_refuses_without_the_flag_and_passes_with_it(self):
         text = self.footer(self.screen("finished.txt"))
-        self.assert_refused(self.gate(text), EXIT_REFUSED, "shell, task or monitor")
+        self.assert_refused(self.dry(text), EXIT_REFUSED, "shell, task or monitor")
         proc = self.gate(text, "--accept-stopped-agents", "list shows one stopped row")
         self.assert_passes(proc)
         self.assertIn("--accept-stopped-agents: list shows one stopped row; ← 1 agent · ↓ to manage", proc.stdout)
@@ -1018,6 +1019,110 @@ class HintGateTests(SeatReseatCase):
     def test_moving_hint_counter_between_reads_refuses(self):
         self.world(pred=[self.after_done(HINT_PCT), self.after_done(HINT_PCT.replace(" 6%", "  5%"))])
         self.assert_refused(self.run_cmd(), EXIT_REFUSED, "changed between two reads")
+
+
+FAILED_NOTICE = "✘ Auto-update failed · Run claude doctor"
+TASK_NOTICE = "new task? /clear to save 267.3k tokens"
+BRANCH_ROW = "  ⎇ feat/example-branch · 191k/1M (19%) · Model X"
+BUSY_TAILS = ("  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage", "  ⏵⏵ bypass permissions on · 2 shells",
+              "  ⏵⏵ bypass permissions on · PR · 1 shell", "  1 shell still running",
+              "  ⏵⏵ bypass permissions on · 1 monitor", "  ⏵⏵ bypass permissions on · 2 tasks",
+              "  ⏵⏵ bypass permissions on · 1\u00a0shell", "  ⏵⏵ bypass permissions on · 1 Shell",
+              "  ⏵⏵ bypass permissions on · 1 local shell · ↓ to manage",
+              "  ⏵⏵ bypass permissions on · 2 background tasks", "  ⏵⏵ bypass permissions on · 1 running shell",
+              "  ⏵⏵ bypass permissions on\u00a0·\u00a01 shell", "  ⏵⏵ bypass permissions on | 1 shell",
+              "  ctrl+t to show tasks", "  ⏵⏵ bypass permissions on · PR 1 shell")
+
+
+class ScreensFooterTests(unittest.TestCase):
+    """`footer_reason`: a branch token's words are not a shell's, and every other busy word still refuses. The notice
+    line is the byte-for-byte line of a real capture (108 columns of margin at 150 columns; that capture was a busy screen,
+    so the idle rows below put its notice line on the idle `finished.txt` frame)."""
+
+    def test_a_branch_named_for_a_busy_word_is_idle(self):
+        for branch in ("fix/shell-prompts", "fix/task-runner", "feat/monitor-x", "shell", "Task", "tasks-api/x"):
+            with self.subTest(branch):
+                row = "  ⎇ %s · 263k/1M (26%%) · Opus 5.5" % branch
+                self.assertIsNone(screens.footer_reason([row, "  ⏵⏵ bypass permissions on (shift+tab to cycle)"]))
+                self.assertIsNone(screens.footer_reason([row.replace("⎇ ", "⎇\u00a0")]))
+
+    def test_every_busy_tail_refuses_beside_any_branch(self):
+        for tail in BUSY_TAILS:
+            for branch in ("feat/example-branch", "fix/shell-prompts"):
+                with self.subTest(tail=tail, branch=branch):
+                    row = "  ⎇ %s · 263k/1M (26%%) · Opus 5.5" % branch
+                    self.assertIn("shell, task or monitor", screens.footer_reason([row, tail]))
+
+    def test_a_busy_word_on_the_branch_row_itself_refuses(self):
+        for row in ("  ⎇ fix/shell-prompts · 1 shell · ↓ to manage", "  1 shell · ⎇ fix/shell-prompts",
+                    "  ⎇\u00a0fix/shell-prompts · 2 tasks", "  ⎇ main · 1 monitor", "  ⎇ main · ↓ to manage"):
+            with self.subTest(row):
+                self.assertIn("shell, task or monitor", screens.footer_reason([row]))
+
+    def test_the_bare_tasks_hint_keeps_the_footer_busy_unless_the_caller_vouches(self):
+        hint = ["  ⎇ fix/shell-prompts", "  /tasks to see subagents"]
+        self.assertIn("shell, task or monitor", screens.footer_reason(hint))
+        self.assertIsNone(screens.footer_reason(hint, hint_ok=True))
+
+    def test_the_failed_update_segment_is_a_notice_alone_and_in_any_order(self):
+        pad = " " * 108
+        for text in (FAILED_NOTICE, TASK_NOTICE + " · " + FAILED_NOTICE, FAILED_NOTICE + " · " + TASK_NOTICE):
+            self.assertTrue(screens.NOTICE_LINE.match(pad + text), text)
+        for text in ("✘ Auto-update failed", "Run claude doctor", FAILED_NOTICE + " · " + FAILED_NOTICE,
+                     FAILED_NOTICE + " · ✔ Something else", FAILED_NOTICE + " now", "x " + FAILED_NOTICE):
+            self.assertFalse(screens.NOTICE_LINE.match(pad + text), text)
+        self.assertFalse(screens.NOTICE_LINE.match(FAILED_NOTICE))  # no leading whitespace
+
+
+class ScreensRecapNoticeTests(unittest.TestCase):
+    """A notice drawn directly under a recap ends the recap block; any other line there is a wrap line to judge."""
+
+    RECAP = ("※ recap: Goal: make a change land safely. A pull request is open, and the next action is waiting for a review of the\n"
+             "  head, then running the checks and reporting ready.")
+
+    def lines(self, row):
+        text = screen_text("finished.txt", "/records/seats/seat-x-CONTINUATION.md")
+        return screens.lines_of(text.replace(DONE, DONE + "\n\n" + self.RECAP + "\n" + row))
+
+    def done_tail(self, row):
+        lines = self.lines(row)
+        top, _, why = screens.idle_tail(lines)
+        self.assertIsNotNone(top, why)
+        return screens.done_tail(lines, top, recap=True)
+
+    def test_the_failed_update_notice_under_a_recap_is_a_notice(self):
+        d, why = self.done_tail(" " * 108 + FAILED_NOTICE)
+        self.assertIsNone(why)
+        self.assertIsNotNone(d)
+
+    def test_another_line_under_the_recap_still_breaks_the_wrap_rule(self):
+        d, why = self.done_tail(" " * 108 + FAILED_NOTICE + " now")
+        self.assertIsNone(d)
+        self.assertIn("recap", why)
+
+
+class ScreensParseGateTests(SeatReseatCase):
+    """The two false refusals once through the gate (`--dry-run`: a full run moves the roster row to the successor)."""
+
+    def test_a_branch_named_for_a_shell_passes_and_a_counted_shell_beside_it_refuses(self):
+        text = self.screen("finished.txt").replace(BRANCH_ROW.strip(), "⎇ fix/shell-prompts · 263k/1M (26%) · Opus 5.5")
+        self.assertIn("fix/shell-prompts", text)
+        self.assertEqual(self.dry(text).returncode, 0)
+        busy = text.replace("(shift+tab to cycle)", "· 1 shell · ↓ to manage")
+        self.assert_refused(self.dry(busy), EXIT_REFUSED, "shell, task or monitor")
+
+    def test_the_failed_update_line_passes_alone_after_the_task_notice_and_under_a_recap(self):
+        recap = ("※ recap: Goal: make a change land safely. A pull request is open, and the next action is waiting for a review of the\n"
+                 "  head, then running the checks and reporting ready.")
+        for rows in ([" " * 108 + FAILED_NOTICE], [" " * 108 + TASK_NOTICE + " · " + FAILED_NOTICE],
+                     [recap, " " * 108 + FAILED_NOTICE]):
+            with self.subTest(rows):
+                proc = self.dry(self.after_done(*rows))
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_a_broken_failed_update_line_still_refuses(self):
+        proc = self.dry(self.after_done(" " * 108 + FAILED_NOTICE + " now"))
+        self.assert_refused(proc, EXIT_REFUSED, "unrecognised line")
 
 
 class ScreensHintTests(unittest.TestCase):

@@ -386,6 +386,25 @@ class OwnCase(unittest.TestCase):
         self.assertIn("1 shell", text)
         self.assert_other_text(text)
 
+    def test_a_branch_named_for_a_shell_is_finished_and_a_counted_shell_beside_it_is_other(self):
+        """The hand-over path closes a terminal on the footer alone: a branch's words are not a shell's."""
+        branch = "⎇ fix/shell-prompts · 263k/1M (26%) · Opus 5.5"
+        text = self.screen("finished.txt").replace("⎇ feat/example-branch · 191k/1M (19%) · Model X", branch)
+        self.assertIn(branch, text)
+        self.assert_class(text, "finished")
+        self.setUp_reset()
+        self.assert_other_text(text.replace("(shift+tab to cycle)", "· 1 shell · ↓ to manage"))
+
+    def test_the_failed_update_line_is_a_notice_on_the_hand_over_path(self):
+        failed = "✘ Auto-update failed · Run claude doctor"
+        for notice in (failed, self.NOTICE_TASK + " · " + failed):
+            self.setUp_reset()
+            self.assert_class(self.region_screen([self.right(notice)]), "finished")
+        recap = ("※ recap: Goal: make a change land safely. A pull request is open, and the next action is waiting for a review of the\n"
+                 "  head, then running the checks and reporting ready.")
+        self.setUp_reset()
+        self.assert_class(self.region_screen([recap, self.right(failed)]), "finished")
+
     def test_extra_text_on_the_done_line_is_other(self):
         text = self.screen("finished.txt").replace("done 6:39 AM", "done 6:39 AM · 1 shell still running")
         self.assertIn("still running", text)
