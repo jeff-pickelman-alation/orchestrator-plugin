@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """orch-cache-ttl set --path <seat worktree> --ttl 1h|5m [--subagents 1h|5m] [--dir <records> --seat <name>]
-orch-cache-ttl check --path <folder> [--since <ISO UTC time>]
+orch-cache-ttl check --path <folder> [--since <UTC time like 2026-12-14T10:00:00Z>]
 
 Choose a seat's prompt-cache TTL. A seat that wakes less often than the 5-minute default re-writes its whole context on
 every wake; a 1h TTL costs 1.6x per write but is paid back when the gaps run between 5 minutes and an hour.
@@ -11,11 +11,13 @@ every wake; a 1h TTL costs 1.6x per write but is paid back when the gaps run bet
           `--subagents` sets the subagents' TTL on its own. A session in that folder switches on its next turn, and a
           re-seat in the same worktree needs nothing. When git does not already ignore the file, one line goes into the
           clone's `info/exclude`, so `git status` stays empty; a tracked file is refused. With --dir and --seat it also
-          records `cache-ttl=<value>` on the seat's roster row (checked before anything is written).
+          records `cache-ttl=<value>` on the seat's roster row (the seat is checked before the settings are written; a seat
+          retired during the run can leave the file changed with exit 3, so a re-run reconciles). A `note:` line says
+          when a wider settings file still sets 1h for a bucket you set to 5m.
   check   read-only: tallies the newest session transcript of the folder (main conversation and subagents apart, each
           request counted once) and prints the 5m and 1h cache-write tokens per bucket, so a 1h seat shows write_5m=0
           and an override (managed settings, FORCE_PROMPT_CACHING_5M) shows as 5m writes. --since counts only
-          requests stamped at or after that UTC time.
+          requests stamped at or after that UTC time (the trailing Z is required).
 
 Exit 0 done, 1 `check` found no transcript, or a write failed or a file or repo was refused, 2 usage, 3 no such seat.
 """

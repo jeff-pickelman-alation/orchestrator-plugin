@@ -18,7 +18,6 @@ import re
 from orchlib import address, checkin, config, roster, settingsmerge
 
 MAX_NAME = 200
-_ISO = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z?\Z", re.ASCII)
 
 
 def _ttl(value, flag):
@@ -31,6 +30,19 @@ def _folder(path):
     if not path or not os.path.isdir(path):
         raise address.BadInput("--path is not a directory: %s" % path)
     return os.path.abspath(path)
+
+
+def wider_scope_notes(env, folder, main, sub):
+    """`note:` lines for a bucket asked for 5m whose key a wider settings file (the user's, or the folder's committed
+    `.claude/settings.json`) sets to 1h: removing the local key leaves that value in force."""
+    out = []
+    for label, path in (("your user settings.json", settingsmerge.user_settings_path(env)),
+                        ("the folder's .claude/settings.json", os.path.join(folder, ".claude", "settings.json"))):
+        data = config.load_json_object(path) or {}
+        for bucket, ttl, key in (("main", main, "promptCacheTtl"), ("subagents", sub, "subagentPromptCacheTtl")):
+            if ttl == "5m" and data.get(key) == "1h":
+                out.append("note: %s sets %s=1h, so the %s bucket stays on 1h here" % (label, key, bucket))
+    return out
 
 
 def roster_value(main, sub):
@@ -55,9 +67,10 @@ def _record(records, seat, value):
 def set_ttl(env, path, ttl, subagents=None, records=None, seat=None):
     """Apply `ttl` (and `subagents`, default the same) to the folder at `path`. Returns the lines to print. The
     write's backup of the old file goes under the Claude config dir, never beside the target, where it would show in
-    the work tree's `git status`. Raises
-    address.BadInput for a bad value or folder, settingsmerge.Refused for a file or repo it will not touch,
-    settingsmerge.WriteFailed, roster.EditRefused when `seat` has no row (checked before anything is written)."""
+    the work tree's `git status`. Raises address.BadInput for a bad value or folder, settingsmerge.Refused for a file
+    or repo it will not touch, settingsmerge.WriteFailed, and roster.EditRefused when `seat` has no row: that is
+    checked before the settings are written, and a seat retired during the run can still leave the file changed with
+    this error, so a re-run after fixing the roster reconciles the two."""
     main = _ttl(ttl, "--ttl")
     sub = _ttl(subagents, "--subagents") if subagents is not None else main
     if (records is None) != (seat is None):
@@ -66,19 +79,20 @@ def set_ttl(env, path, ttl, subagents=None, records=None, seat=None):
     if records is not None:
         _require_seat(records, seat)
     (target, old, new), = settingsmerge.plan_cache_ttl(folder, main, sub)
+    # a settings file that will exist is ignored whether or not this run changes it, so a run after a failed exclude
+    # write repairs the work tree; the plan may refuse (a tracked file), so it comes before any write
+    ignore = settingsmerge.plan_local_settings_ignore(folder) if new is not None else None
     lines = []
     if old != new:
-        ignore = settingsmerge.plan_local_settings_ignore(folder)  # may refuse, so before anything is written
         backups = os.path.join(config.config_dir(env), "orchestrator-backups", "cache-ttl")
         settingsmerge.apply_edit(target, old, new, settingsmerge.verify_json(new), managed=[], backup_dir=backups)
-        # after the write, so a write that fails leaves the clone's exclude file alone; the file is ignored before
-        # anything can run `git status` again
-        if ignore is not None:
-            settingsmerge.add_exclude_line(*ignore)
         lines.append("wrote %s: main=%s subagents=%s (5m is Claude Code's default, so its keys are removed)" % (
             settingsmerge.LOCAL_SETTINGS_REL, main, sub))
     else:
         lines.append("unchanged %s" % settingsmerge.LOCAL_SETTINGS_REL)
+    if ignore is not None:
+        settingsmerge.add_exclude_line(*ignore)  # after the write, so a failed write leaves the exclude file alone
+    lines.extend(wider_scope_notes(env, folder, main, sub))
     if records is not None:
         _record(records, seat, roster_value(main, sub))
         lines.append("roster: %s cache-ttl=%s" % (seat, roster_value(main, sub)))
@@ -88,19 +102,41 @@ def set_ttl(env, path, ttl, subagents=None, records=None, seat=None):
 # ------------------------------------------------------------------------------------------------------- check
 
 def project_dir_name(folder):
-    """Claude Code's folder name under `projects/` for a working folder: every character outside [A-Za-z0-9] is a `-`."""
-    return re.sub(r"[^A-Za-z0-9]", "-", folder)
+    """Claude Code's folder name under `projects/` for a working folder: every character outside [A-Za-z0-9] is a `-`
+    (two for a character outside the Basic Multilingual Plane, as a per-UTF-16-unit replace would give; not observed)."""
+    return re.sub(r"[^A-Za-z0-9]", "-", re.sub("[\U00010000-\U0010ffff]", "--", folder))
+
+
+def _cwd_of(path):
+    """The `cwd` the first line of a transcript that has one names, or None."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict) and isinstance(entry.get("cwd"), str):
+                    return entry["cwd"]
+    except OSError:
+        pass
+    return None
 
 
 def newest_transcript(env, folder):
-    """The newest top-level session transcript for `folder` (tried as given and as its realpath), or None."""
+    """The newest top-level session transcript for `folder` (tried as given and as its realpath), or None. A folder
+    name past MAX_NAME may be cut and given a suffix by Claude Code (not observed here), so its prefix is matched too,
+    and then only a transcript whose own `cwd` is the folder counts: two deep siblings can share the prefix."""
     projects = os.path.join(config.config_dir(env), "projects")
     best = None
-    for spelling in dict.fromkeys((os.path.abspath(folder), os.path.realpath(folder))):
+    spellings = tuple(dict.fromkeys((os.path.abspath(folder), os.path.realpath(folder))))
+    for spelling in spellings:
         name = project_dir_name(spelling)
-        # a name past MAX_NAME may be cut and given a suffix by Claude Code (not observed here), so its prefix matches too
-        pattern = glob.escape(name) if len(name) <= MAX_NAME else glob.escape(name[:MAX_NAME]) + "*"
+        cut = len(name) > MAX_NAME
+        pattern = glob.escape(name[:MAX_NAME]) + "*" if cut else glob.escape(name)
         for path in glob.glob(os.path.join(glob.escape(projects), pattern, "*.jsonl")):
+            if cut and _cwd_of(path) not in spellings:
+                continue
             if best is None or os.path.getmtime(path) > os.path.getmtime(best):
                 best = path
     return best
@@ -109,8 +145,8 @@ def newest_transcript(env, folder):
 def _since(text):
     if text is None:
         return None
-    if not _ISO.match(text):
-        raise address.BadInput("--since must be an ISO UTC time like 2026-12-14T10:00:00Z, got %r" % text)
+    if not roster.valid_iso(text):
+        raise address.BadInput("--since must be a UTC time like 2026-12-14T10:00:00Z, got %r" % text)
     return text[:19]
 
 
@@ -155,13 +191,15 @@ def tally(files, seen, since=None):
 
 
 def verdict(bucket):
+    extra = ", plus %d tokens of unknown TTL" % bucket["unsplit"] if bucket["unsplit"] else ""
     if bucket["write_5m"] + bucket["write_1h"] == 0:
         return "writes of unknown TTL: no per-TTL split in the transcript" if bucket["unsplit"] else "no cache writes"
     if bucket["write_5m"] == 0:
-        return "1h only"
+        return "1h only" + extra
     if bucket["write_1h"] == 0:
-        return "5m only"
-    return "mixed: %d%% of write tokens are 1h" % (100 * bucket["write_1h"] // (bucket["write_5m"] + bucket["write_1h"]))
+        return "5m only" + extra
+    return "mixed: %d%% of write tokens are 1h%s" % (
+        100 * bucket["write_1h"] // (bucket["write_5m"] + bucket["write_1h"]), extra)
 
 
 def _bucket_line(name, bucket):

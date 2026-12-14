@@ -1,4 +1,4 @@
-"""Tests for `orch-cache-ttl` (orchlib.cachettl, settingsmerge.plan_cache_ttl, settingsmerge.ensure_local_settings_ignored).
+"""Tests for `orch-cache-ttl` (orchlib.cachettl, settingsmerge.plan_cache_ttl, settingsmerge.plan_local_settings_ignore and add_exclude_line).
 
 Every test works in temp folders with an isolated git config and a temp Claude config dir.
 """
@@ -128,6 +128,26 @@ class SetTests(gitfix.GitCase):
         cachettl.set_ttl(os.environ, sub, "1h")
         self.assertEqual(self.status(path), "")
 
+    def test_a_rerun_repairs_the_exclude_line_a_failed_run_did_not_write(self):
+        path = self.worktree()
+        with mock.patch.object(sm, "add_exclude_line", side_effect=sm.WriteFailed("boom")):
+            with self.assertRaises(sm.WriteFailed):
+                cachettl.set_ttl(os.environ, path, "1h")
+        self.assertIn(".claude/", self.status(path))  # the file is written and not ignored
+        lines = cachettl.set_ttl(os.environ, path, "1h")
+        self.assertTrue(lines[0].startswith("unchanged"))
+        self.assertEqual(self.status(path), "")
+
+    def test_a_5m_request_names_a_wider_file_that_still_sets_1h(self):
+        path = self.worktree()
+        os.makedirs(os.environ["CLAUDE_CONFIG_DIR"])
+        with open(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "settings.json"), "w") as fh:
+            json.dump({"promptCacheTtl": "1h"}, fh)
+        lines = cachettl.set_ttl(os.environ, path, "5m")
+        self.assertEqual([ln for ln in lines if ln.startswith("note:")],
+                         ["note: your user settings.json sets promptCacheTtl=1h, so the main bucket stays on 1h here"])
+        self.assertFalse([ln for ln in cachettl.set_ttl(os.environ, path, "1h") if ln.startswith("note:")])
+
     def test_a_failed_write_leaves_the_exclude_file_alone(self):
         path = self.worktree()
         write_json(path, {"a": 1})
@@ -225,6 +245,13 @@ class CheckTests(gitfix.GitCase):
         self.transcript(folder, [entry(None, None, 5, 0), entry(None, None, 7, 0)])
         self.assertIn("main: requests=2 write_5m=12", "\n".join(cachettl.check(os.environ, folder)[0]))
 
+    def test_a_bucket_with_split_and_unsplit_writes_says_so(self):
+        folder = self.folder()
+        line = json.dumps({"type": "assistant", "requestId": "r", "timestamp": "2026-12-14T10:00:00Z", "message": {
+            "id": "m", "usage": {"cache_creation_input_tokens": 500}}})
+        self.transcript(folder, [line, entry("m2", "r2", 0, 30)])
+        self.assertIn("(1h only, plus 500 tokens of unknown TTL)", "\n".join(cachettl.check(os.environ, folder)[0]))
+
     def test_a_flat_total_without_the_split_is_shown_as_unsplit(self):
         folder = self.folder()
         line = json.dumps({"type": "assistant", "requestId": "r", "timestamp": "2026-12-14T10:00:00Z", "message": {
@@ -242,7 +269,11 @@ class CheckTests(gitfix.GitCase):
         base = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects", name[:cachettl.MAX_NAME] + "-abc123")
         os.makedirs(base)
         with open(os.path.join(base, "s1.jsonl"), "w") as fh:
-            fh.write(entry("m", "r", 0, 9) + "\n")
+            fh.write(json.dumps({"cwd": folder}) + "\n" + entry("m", "r", 0, 9) + "\n")
+        sibling = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects", name[:cachettl.MAX_NAME] + "-zzz999")
+        os.makedirs(sibling)
+        with open(os.path.join(sibling, "s2.jsonl"), "w") as fh:  # newer, and another folder's
+            fh.write(json.dumps({"cwd": folder + "x"}) + "\n" + entry("m2", "r2", 77, 0) + "\n")
         self.assertIn("write_1h=9", "\n".join(cachettl.check(os.environ, folder)[0]))
 
     def test_since_drops_earlier_requests(self):
@@ -251,8 +282,9 @@ class CheckTests(gitfix.GitCase):
                                  entry("m2", "r2", 0, 10, stamp="2026-12-14T11:00:00.000Z")])
         text = "\n".join(cachettl.check(os.environ, folder, "2026-12-14T10:00:00Z")[0])
         self.assertIn("main: requests=1 write_5m=0 write_1h=10", text)
-        with self.assertRaises(address.BadInput):
-            cachettl.check(os.environ, folder, "yesterday")
+        for bad in ("yesterday", "2026-12-14T10:00:00"):  # a time with no Z could be read as local
+            with self.assertRaises(address.BadInput):
+                cachettl.check(os.environ, folder, bad)
 
     def test_no_transcript_is_reported_not_found(self):
         lines, found = cachettl.check(os.environ, self.folder())
@@ -275,7 +307,7 @@ class CliTests(gitfix.GitCase):
         path = self.repo()
         for args in (["set", "--path", path, "--ttl", "2h"], ["set", "--path", path, "--ttl", "1h", "--subagents", "x"],
                      ["set", "--path", os.path.join(self.tmp, "absent"), "--ttl", "1h"],
-                     ["set", "--path", path, "--ttl", "1h", "--seat", "a"], ["check", "--path", path, "--since", "x"],
+                     ["set", "--path", path, "--ttl", "1h", "--seat", "a"], ["check", "--path", path, "--since", "x"], ["check", "--path", path, "--since", "2026-12-14T10:00:00"],
                      ["set", "--path", path], ["bogus"]):
             with self.subTest(args=args):
                 proc = self.run_cli(*args)
