@@ -758,11 +758,11 @@ class ShippedListsNoticeTests(DispatcherCase):
         v1 = {g: allowrules.HISTORY[g][0][1] for g in allowrules.GROUPS}
         text = self.run_hook(v1["plugin"] + v1["general"], [])
         self.assertIn("/orc-settings", text)
-        # to add: migrate list, inbox waiting on|off|list and roster show|check|find (x2 spellings) plus 22 ask entries
-        # (the roster's writes and the flag-first spellings); to remove: v1's resume-pointer and migrate, v3's dropped
-        # boot, inbox waiting and questions hook-sync, and the whole `roster` rule (x2)
-        self.assertIn("the plugin's commands (36 to add, 12 to remove)", text)
-        self.assertIn("(40 to add)", text)  # the general group's ask entries
+        # to add: migrate list, inbox waiting on|off|list and roster show|check|find (x2 spellings); to remove: v1's
+        # resume-pointer and migrate, v3's dropped boot, inbox waiting and questions hook-sync, and the whole `roster`
+        # rule (x2)
+        self.assertIn("the plugin's commands (14 to add, 12 to remove)", text)
+        self.assertIn("the read-only Paradev list and its dropped gh reads (10 to remove)", text)  # the gh reads
         allow, ask = v1["plugin"] + v1["general"], []
         for group in allowrules.GROUPS:  # what a yes to each group writes
             allow = allowrules.merge(allow, group)[0]
@@ -771,15 +771,21 @@ class ShippedListsNoticeTests(DispatcherCase):
 
     def test_a_current_acceptor_is_quiet(self):
         from orchlib import allowrules
-        self.assertEqual(self.run_hook(allowrules.rules("plugin") + allowrules.rules("general"),
-                                       allowrules.rules("plugin", key="ask") + allowrules.rules("general", key="ask")),
-                         "")
+        self.assertEqual(self.run_hook(allowrules.rules("plugin") + allowrules.rules("general"), []), "")
 
-    def test_a_missing_ask_entry_alone_is_told_and_counts_as_to_add(self):
+    def test_an_acceptor_of_the_last_ask_lists_is_told_and_a_rerun_silences_it(self):
         from orchlib import allowrules
-        ask = allowrules.rules("general", key="ask")
-        text = self.run_hook(allowrules.rules("plugin") + allowrules.rules("general"), ask[1:])
-        self.assertIn("(1 to add)", text)
+        plugin4, general2 = allowrules.HISTORY["plugin"][3], allowrules.HISTORY["general"][1]
+        allow, ask = list(plugin4[1]) + list(general2[1]), list(plugin4[2]) + list(general2[2])
+        text = self.run_hook(allow, ask + ["Bash(npm publish *)"])
+        self.assertIn("the plugin's commands (22 to remove)", text)  # the roster's write entries
+        # 10 gh reads and their 40 ask entries
+        self.assertIn("the read-only Paradev list and its dropped gh reads (50 to remove)", text)
+        for group in allowrules.GROUPS:
+            allow = allowrules.merge(allow, group)[0]
+            ask = allowrules.merge(ask, group, key="ask")[0]
+        self.assertEqual(ask, [])
+        self.assertEqual(self.run_hook(allow, ["Bash(npm publish *)"]), "")
 
 
 class RearmTests(DispatcherCase):

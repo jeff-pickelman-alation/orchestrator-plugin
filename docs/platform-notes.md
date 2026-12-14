@@ -538,7 +538,7 @@ that logs its own arguments, so "ran" is what the program did. A headless run de
 | Another command chained after an allowed one (`&&`, `;`, `\|`, `\|\|`, a subshell, `$(...)`, backticks, `<(...)`) | asks; nothing ran. Two allowed commands chained run |
 | `bash -c '<allowed command>'`, an env prefix (`FOO=1 cmd`), an absolute path to the command | ask |
 | A rule on `orch-x` against the `orc-x` symlink, and the reverse | neither covers the other: both names need a rule |
-| An argument holding a quoted `"${VAR}"`; output redirected to a file (`> gate.log 2>&1`, in the working folder too) | ask under the rule. An unquoted `$HOME` and a pipe to a read-only command (`\| tail`) run |
+| An argument holding a quoted `"${VAR}"`; output redirected to a file (`> gate.log 2>&1`, in the working folder too) | ask under the rule on default permissions. An unquoted `$HOME` and a pipe to a read-only command (`\| tail`) run. In accept-edits a quoted `"$HOME"` runs and `${HOME}` asks, so the braces decide, not the quotes, and a redirect into the working folder runs (§ Shell forms that ask) |
 | `Bash(git diff *)` against `git diff --output=<path outside the working folders>` | ran, and wrote the file. With no rule the built-in read-only check refused that flag and still ran plain `git log` |
 | `Bash(gh pr view *)`, `Bash(superset workspaces list *)` | allowed |
 
@@ -546,9 +546,41 @@ A prefix rule therefore allows every flag of its command. `orc-settings` lists n
 by subcommand where a flag or subcommand runs a program or acts on another session (`lane run`, `notify send`). The
 rules were probed on a headless run; an interactive prompt was not.
 
+## Shell forms that ask (probed on 2.1.346)
+
+Which shell forms ask even when every command in them is allowed. Isolated config, `claude -p --permission-mode
+acceptEdits --permission-prompts none` (a would-prompt call is denied, and its result says so), the rules passed with
+`--settings`, one Bash call per form, each call's result read from the stream-json output. Rule sets: the `plugin` and
+`general` lists `orc-settings` wrote at the time (allow and ask); the same plus the probe's output folder in
+`permissions.additionalDirectories`; plus `Bash(echo *)`; plus a blanket `Bash`; the first set under
+`--permission-mode auto`; and, in a later run, the allow list plus the exact rule `Bash(echo EXIT=$?)`.
+
+| Form, every command in it allowed | Result |
+| --- | --- |
+| A single allowed command; `a && b`, `a; b`, `a \| b`, a quoted heredoc, `"$HOME"` | run under every set |
+| `$?` (`cmd; echo EXIT=$?`, `echo EXIT=$?`, `cmd > log 2>&1; echo $?`), `$(...)`, `${...}` | ask under every set short of a blanket `Bash` rule or auto mode; `Bash(echo *)` does not pass `echo EXIT=$?`. The exact rule `Bash(echo EXIT=$?)` passes that text alone: `ls; echo EXIT=$?`, `cmd > log 2>&1; echo EXIT=$?` and `echo EXIT=$? extra` still ask under it |
+| `bash -c '...'`, `bash <file>`, `sh <file>`, `sh <file> > log 2>&1` | ask under every set short of a blanket `Bash` rule or auto mode |
+| `cmd > log 2>&1` into the working folder | runs (on default permissions it asked: § Bash allow rules) |
+| A redirect, `mkdir`, the Write tool or a read outside the working folders; `git -C <dir>`, even naming the working folder | ask; listing the folder in `permissions.additionalDirectories` lets the redirect, `mkdir` and Write there run |
+| A failing allowed command (`ls <missing path>` under a blanket rule) | runs; the Bash tool's result reports `Exit code 1` with the error |
+| An allowed command redirected into the working folder, failing (`orch-skill-diff --no-such-flag > log 2>&1`, alone or followed by `&& echo GATE-PASSED`), and succeeding | runs; on failure the result is `Exit code 2` (the error is in the file), on success it is empty, or the echo's line |
+| `git rev-parse HEAD \| grep -Fx <sha>` | runs; on a match it prints the SHA, on a mismatch the result is empty and not an error (the tool reads grep's exit 1 as "no matches") |
+| `git rev-parse HEAD \| grep -Fx <sha> && echo HEAD-MATCH` (a later run, the `plugin` and `general` allow lists alone) | runs; on a match it prints the SHA and `HEAD-MATCH`, on a mismatch the result is `Exit code 1` |
+
+So a skill that wants a command's status redirects its output to a file as its own call and reads the Bash tool's
+report; no rule but a blanket `Bash` one passes a `$?` after a command.
+
+An ask entry outranks bypass. With `permissions.ask` holding `Bash(orch-roster me *)` and `Bash(orc-roster me *)` and
+no allow rule, a `claude -p --permission-mode bypassPermissions --permission-prompts none` run (2.1.346) was denied
+`orch-roster me --help` as a call that needs approval, while `ls` and `orch-roster show --help` ran; the same run with
+an empty ask list ran all three. So an ask entry prompts a session that bypasses permissions, which is why
+`orc-settings` writes none. With no allow rule at all, `gh pr view 1 --repo o/r`,
+`gh pr list`, `gh pr checks`, `gh run view` and `gh api` each asked: Claude Code has no built-in allow for gh reads.
+
 ## gh reads and other hosts (probed on gh 2.106.1 and Claude Code 2.1.346)
 
-What the `general` group's ask entries rest on. gh was run with `GH_DEBUG=api` behind a proxy on a closed local port, an
+Why the `general` group lists no `gh` read, and what the ask entries it wrote in version 2 rested on (a re-run now
+removes them: an ask entry prompts a session that bypasses permissions too). gh was run with `GH_DEBUG=api` behind a proxy on a closed local port, an
 empty `GH_CONFIG_DIR` and a dummy token, against `.invalid` hosts only, so no request left the machine; the debug
 line names the host gh aimed at.
 

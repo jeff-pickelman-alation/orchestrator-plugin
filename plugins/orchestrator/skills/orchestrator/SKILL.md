@@ -109,9 +109,9 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
   the question and recorded in that option's description beside the head (`carrying-a-pr` § GitHub commands has the
   command that computes them); never one with the title or body typed in. A profile command that types a title or body is replaced by that form, and you tell your partner the profile line
   is stale. When the default branch requires an approval your partner gives on the forge, the question asks for it, and
-  the merge runs only after an approval of this head reads back (`gh pr view <N> --json reviewDecision,headRefOid`
-  reads `APPROVED` at the question's head; not the reviews list; it reads stale only where the repo keeps an approval
-  across a push, which `carrying-a-pr` § The review channel says to read from the branch rules). Your own "Merge it" run checks the same digests.
+  the merge runs only after an approval of this head reads back (`gh pr view <N> --json reviewDecision,headRefOid`,
+  a raw `gh` read that asks outside bypass, reads `APPROVED` at the question's head; not the reviews list; it reads
+  stale only where the repo keeps an approval across a push, which `carrying-a-pr` § The review channel says to read from the branch rules). Your own "Merge it" run checks the same digests.
   The PR link and head go in `--context` (disk) or the prose mirror (form), and no SHA in the question text. An unpinned
   merge can take a commit nobody reviewed. The options follow the policy's `merge` key. Delegated (b): "Merge it
   (recommended)" (you run the pinned merge and verify) / "I'll merge it myself" / "Hold". Otherwise (a, or no

@@ -246,7 +246,7 @@ merges, by its own seat.**
   only Actions jobs and statuses). If it doesn't, it can't see the PR: stop it and fix that before ending your turn. A
   `src=runs` watcher has no trigger for another app's check turning red; a read shows `CHANGE unseen` or `CHANGE mss`.
   The `ARMED` line comes from the **background task's** output, never from a foreground call. After it, a read proves
-  the watcher is running: `orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo>` (with `--dir
+  the watcher is running: `orch-pr-watch <N> --head <sha> --repo <owner>/<repo>` (with `--dir
   <records>` when you have one) prints `watch=running <age>` with no `green` or `review` word. `running green` is the CI
   wait; `silent`, `exited` or `unrecorded` is not proven. The read adds to the `ARMED` line and does not replace it:
   the record is written before the first read, so `running` can show for a watcher that then ends `REFUSED` or prints
@@ -289,7 +289,11 @@ If the repo merges through a queue, a PR that is queued is not merged.
 
 ## GitHub commands
 
-`<owner>/<repo>` and `<N>` are placeholders.
+`<owner>/<repo>` and `<N>` are placeholders. `<sha>` is your head's full SHA: run `git rev-parse HEAD` as its own call
+and write what it prints. Never inline it as `"$(git rev-parse HEAD)"`: a `$(...)` makes Claude Code ask for the
+whole call, so an allowed `orch-pr-watch` waits on a prompt (`docs/platform-notes.md` § Shell forms that ask).
+No allow rule that `orc-settings` writes covers `gh`, so every raw `gh` call below asks outside bypass; the allowed
+`orch-pr-watch` covers the usual check and review reads.
 
 - **Text from the forge (a title, body, comment, review, branch name, label, or a path from a PR's diff; not the
   name of a branch you made yourself) reaches a command only through a variable that a `gh ... --jq` or `git` read filled, in double quotes (`"$t"`).** Never retype it
@@ -361,18 +365,18 @@ gh api graphql -f pr=<pull request id> -f bot=<bot node id> -f query='
 
 # Has a review of the head landed? One read; line 2 holds the facts, you read the body yourself
 # (with no review, line 2 still names the newest matching request)
-orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewer <prefix>
+orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --reviewer <prefix>
 # Wait for the checks on your head (needs no baseline; exits 17 GREEN, 13 CHECK, 18 NO-CHECKS, 20 TIMEOUT)
-orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --watch --until green --max-minutes <n>
+orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --until green --max-minutes <n>
 # Wait for a review you requested (needs no baseline; exits 12 on a review of the head)
-orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewer <prefix> --watch --until review
+orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --reviewer <prefix> --watch --until review
 # The same, when the reviewer is re-run by a PR comment (no request event, so an earlier review of this head would end
 # the wait at once): only a review submitted strictly after <time> counts. Take <time> from the forge, never the local
 # clock: the `submitted=` of the review you already handled (line 2 of the one-shot read above), else the trigger
 # comment's `created_at`. A restarted wait keeps the same <time> (`watch=running review since=<time>` shows it). Pass
 # `--reviewer`: without it any non-author review after <time> ends the wait. It does not help a
 # fork PR (`head-arrived=unknown` still exits 2), so `--since` is for a head pushed to the repo itself
-orch-pr-watch <N> --head "$(git rev-parse HEAD)" --repo <owner>/<repo> --reviewer <prefix> --watch --until review --since <time>
+orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --reviewer <prefix> --watch --until review --since <time>
 
 # Every review with its state, author, the commit the forge names for it and when it was submitted. The commit alone
 # never shows what was reviewed: GitHub can name a head pushed after the review, so judge by the rule below

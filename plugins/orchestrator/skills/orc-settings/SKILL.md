@@ -1,6 +1,6 @@
 ---
 name: orc-settings
-description: Use when asked to stop permission prompts for the orchestrator plugin's commands or its records folder, to pre-allow the plugin's safe commands or a read-only gh and Paradev list, after a plugin update adds commands, or when setup reaches its permissions step.
+description: Use when asked to stop permission prompts for the orchestrator plugin's commands or its records folder, to pre-allow the plugin's safe commands or a read-only Paradev list, after a plugin update adds commands, or when setup reaches its permissions step.
 ---
 
 # Orchestrator settings
@@ -13,8 +13,14 @@ same things in every seat after every restart. This skill offers three groups, e
 
 1. the records folder, so sessions read it without asking;
 2. the plugin's own everyday commands (not those that close or re-seat a session, run a program, point a project's next session at a file, change who holds the address, message another effort or answer a migration notice); some of them still write to the records folder or a session's own state, as the step says;
-3. a fixed list of read-only `gh` and Paradev CLI commands, with `ask` entries for the `gh` calls that name another
-   host.
+3. a fixed list of read-only Paradev CLI commands.
+
+It writes no `ask` entry: Claude Code honours an ask entry even in a session that bypasses permissions, so one would
+prompt the very sessions that chose not to be asked. A command that must keep asking is left off the allow lists
+instead, which asks in every mode but bypass. A re-run removes the ask entries earlier versions wrote. While the
+file holds a group's old ask entries, that group's plan only removes (those entries, and any rule the group dropped)
+and adds nothing, whether the person removed some or all of its rules by hand or declined it; the session-start notice
+counts only those removals then. Say so, and that a second run offers the group's missing rules.
 
 It writes only the user `settings.json` of the session's config folder (`$CLAUDE_CONFIG_DIR/settings.json`, default
 `~/.claude/settings.json`). A machine with two config folders runs it once in a session of each. It never sets a
@@ -27,7 +33,7 @@ it cannot tell which permission mode a person runs in, and with permissions bypa
 run with nothing new prints `no change` for each group.
 
 A session-start notice says when to run it again: while a group the person accepted (one of its rules is in the file)
-lacks rules the installed plugin lists (an `ask` entry it lacks counts, since it is a protection), or holds one it dropped, every `startup` and `/clear` says so in one line and names this command, until the person runs it or answers no.
+lacks rules the installed plugin lists, or holds one it dropped (an `ask` entry an earlier version wrote counts), every `startup` and `/clear` says so in one line and names this command, until the person runs it or answers no.
 A no to that group here stops the notice for it (step 4), in this config folder only; it stays quiet when a later
 release only adds rules, and comes back if a later release drops a rule the person still has. Seat sessions a roster row names by terminal or worktree are not told at their start; a brand-new seat that only its launch window matches may be told once.
 
@@ -42,6 +48,13 @@ answer for that group and writes nothing; go on to the next group.
 ## The steps
 
 Say first which file this edits (the resolved path), and that each group takes effect in sessions started afterwards.
+Take the groups one at a time: plan, show, wait, apply, and only then plan the next. An apply rewrites the file, so a
+plan made before it is refused as stale (exit 5) and the person would be asked again for the same lines.
+
+Say also what no group can do: an unattended seat needs bypass or auto mode. These rules end the prompts for the
+plugin's own everyday commands in an attended session, but a project's own commands (its tests and gates), a script
+run (`bash <file>`) and a write outside the working folders and the records folder still ask (`docs/platform-notes.md` § Shell forms that
+ask).
 
 ### 1. The records folder
 
@@ -105,12 +118,13 @@ Tell the person why it is shaped this way:
   must be a plain `<owner>/<repo>` (no host), and check-in reads a head through `gh api`, which goes to gh's default
   host, not the folder's git remote (`docs/platform-notes.md` § gh reads);
   `profile-detect` asks `gh` only about github.com or a host gh already holds an account for.
-- `roster` is allowed for its reads only (`show`, `check`, `find`). Every write asks, `me` included, and the group
-  also writes an `ask` entry for each. The rule matches the text as typed, so the verb comes first with `--dir` after
-  it (`orch-roster set --dir <records> <seat> key=value`); the older `orch-roster --dir <records> set` form
-  matches no allow rule and has an `ask` entry of its own, so a whole-command rule kept in a settings file this run does not edit cannot allow it. A person who accepted the group before this change has the whole-command
-  `roster` rule; this run removes it and adds the ask entries, and the session-start notice names this command until
-  then. A close still asks, but it trusts the roster's rows.
+- `roster` is allowed for its reads only (`show`, `check`, `find`). Every write asks, `me` included, because no rule
+  allows it. The rule matches the text as typed, so the verb comes first with `--dir` after it
+  (`orch-roster set --dir <records> <seat> key=value`); the older `orch-roster --dir <records> set` form matches no
+  allow rule and asks too. A person who accepted the group earlier has either the whole-command `roster` rule or the
+  ask entries for each write; this run removes both, and the session-start notice names this command until then. A
+  whole-command `roster` rule kept in a settings file this run does not edit (a project's, or one saved at a prompt)
+  still allows every write, and nothing here can see it. A close still asks, but it trusts the roster's rows.
 - Some write fixed-name files outside the working folders without the edit prompt, in the folder a flag names:
   `--data-dir` (mark, check-in, pr-watch), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope),
   and `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given.
@@ -123,10 +137,12 @@ Tell the person why it is shaped this way:
 - A rule allows every argument of its command. A command chained after an allowed one (`&&`, `;`, `|`, `$(...)`)
   still asks on its own, so an allowed command cannot carry another one past the prompt
   (`docs/platform-notes.md` § Bash allow rules).
-- A rule covers the plain call only. A call whose arguments hold a quoted `"${VAR}"` (such as
-  `--data-dir "${CLAUDE_PLUGIN_DATA}"`) or that redirects output to a file (`> gate.log 2>&1`) still asks under a
-  rule; an unquoted `$HOME` and a pipe to a read-only command (`| tail`) do not. This was probed on a headless run on
-  default permissions; an interactive run was not.
+- A rule covers the plain call only. A call holding a `$?`, a `$(...)` or a `${...}` (such as
+  `--data-dir "${CLAUDE_PLUGIN_DATA}"`, or a `$?` echoed after a command) still asks under a rule, as do `bash -c` and
+  `bash <file>`; an unquoted `$HOME`, a quoted `"$VAR"` (in accept-edits) and a pipe to a read-only command (`| tail`) do not. A redirect
+  to a file (`> gate.log 2>&1`) asked on default permissions; in accept-edits one into a working folder runs, and one
+  into the records folder or any other folder outside them asks unless that folder is listed in step 1
+  (`docs/platform-notes.md` § Shell forms that ask). Each was probed on a headless run; an interactive run was not.
 - The commands of the `orchestrator-nx` and `orchestrator-paradev` presets are included whether or not those are
   installed: a rule for a command that is not there matches nothing.
 
@@ -135,33 +151,32 @@ other entry, and counts a rule written `Bash(orch-inbox:*)` as present. When a p
 the list, the same diff removes its old rule, even when the person wrote that exact rule by hand; say so before the yes when the
 diff has `-` lines.
 
-### 3. The read-only gh and Paradev list
+### 3. The read-only Paradev list
 
-Ask about this group on its own: it covers tools outside the plugin. Allowed: `gh pr view`, `gh pr list`,
-`gh pr checks`, `gh pr diff`, `gh pr status`, `gh run view`, `gh run list`, `gh issue view`, `gh issue list` and
-`gh repo view`; and for both names of the Paradev CLI, `superset` and `paradev`: `workspaces list`, `terminals list`,
-`terminals read`, `panes list` and `snapshot`. None of them writes a file; `--web` opens a browser. Not listed:
-`gh api` (it can write), `gh auth` (it can print the token) and any git command: Claude Code already lets read-only git
-run in the working folders, and a rule such as `git diff *` would also allow `git diff --output=<file>`, a write the
-built-in check refuses.
+Ask about this group on its own: it covers a tool outside the plugin. Allowed, for both names of the Paradev CLI,
+`superset` and `paradev`: `workspaces list`, `terminals list`, `terminals read`, `panes list` and `snapshot`. None of
+them writes a file. Not listed: `gh` (below), any git command (Claude Code already lets read-only git run in the
+working folders, and a rule such as `git diff *` would also allow `git diff --output=<file>`, a write the built-in
+check refuses).
 
-Say plainly that these rules reach the network. Every `gh` call here sends a request, to GitHub or to whatever host its
-arguments name, and the command text (a repository name, a search) goes with it, so a session could send what it has
-read to a server of its choosing without asking. The same diff therefore adds `permissions.ask` entries for each listed
-`gh` command, and an ask entry outranks the allow rule: a call whose text holds two or more `/` anywhere
-(`<host>/<owner>/<repo>`, a URL, also a jq `//`), an `@` followed by a `:` and a `/` (a `git@<host>:<owner>/<repo>`
-address), a `$` or a backtick still asks. `--repo <owner>/<repo>` stays allowed. The ask entries also apply over any
-broader `gh` rule the person already has, such as `Bash(gh *)`: for these ten commands those calls now ask where they
-ran before. A repo whose own git remote names another host is not covered: `gh` reads the remote, not the command text
-(`docs/platform-notes.md` § gh reads and other hosts), and a session allowed to write files could create a folder whose
-git remote names another host, then run a listed read there. `terminals read` and `snapshot` read any terminal the Paradev account can see, on any host, not only this
-effort's: whatever is on that screen, a secret included.
+Say plainly what these rules read: `terminals read` and `snapshot` read any terminal the Paradev account can see, on
+any host, not only this effort's: whatever is on that screen, a secret included.
+
+Say why no `gh` read is offered. Every `gh` call sends a request, to GitHub or to whatever host its arguments name
+(`-R <host>/<owner>/<repo>`, a URL, `git@<host>:<owner>/<repo>`), and the command text goes with it, so an allowed read
+could send what a session has read to a server of its choosing. A `*` in a rule matches any text, so no rule that takes
+arguments admits `--repo <owner>/<repo>` and refuses the other-host forms (`docs/platform-notes.md` § gh reads and
+other hosts). Earlier versions allowed ten `gh` reads and carved those forms out with ask entries; this run removes
+both, so a raw `gh` read asks again outside bypass. The plugin's own `pr-watch` and `check-in`, allowed in step 2,
+cover the usual reads and take a plain `<owner>/<repo>` only; the raw `gh` reads other skills show (`carrying-a-pr`
+§ GitHub commands, a failed job's log among them) ask. Say before the yes that the diff's `-` lines remove those
+`gh` rules even where the person wrote one by hand; a no keeps them.
 
 Then `orch-settings-merge plan allow-rules general`.
 
 ### 4. Record the answers, then report
 
-For the plugin group and the gh and Paradev group, record the answer so the session-start notice follows it
+For the plugin group and the Paradev group, record the answer so the session-start notice follows it
 (`orch-migrate`, which keeps a record per group and per `settings.json` in the plugin's data folder):
 
 - A **no** to a group: `orch-migrate keep allow-rules-plugin` or `orch-migrate keep allow-rules-general`. It writes the
@@ -179,9 +194,14 @@ Then the report.
 
 Read the settings file back and show the person the lines this run added or removed under `permissions.allow` and
 `permissions.ask`, and the `permissions.additionalDirectories` list. Then one line per group: what was added or removed (counts), the backup path,
-or `no change`, or `declined`. A `note:` line from a plan (a rule that the user file's `permissions.ask` or `permissions.deny` also
-lists exactly, which outranks the allow rule; a broader pattern such as `Bash(orch-*)`, or an entry in a project's
-settings, is not checked) is relayed verbatim before that group's question.
+or `no change`, or `declined`. A plan prints two kinds of `note:` line, each relayed verbatim before that group's
+question. One names a rule of the group that the user file's `permissions.ask` or `permissions.deny` also lists
+exactly, which outranks the allow rule (a broader ask or deny pattern is not checked). The other names an allow entry
+the run keeps, such as `Bash(orch-*)` or `Bash(gh pr view --repo *)`, that lets a roster write or a `gh` read naming
+another host run with no prompt once the old ask entries are gone: tell the person, before the yes, that it stays
+unless they remove it by hand. That note reads only the user file's allow list: an ask or deny entry of the person's
+own that still stops the command is not looked at. An entry in a project's or a local settings file is not checked by
+either note.
 
 ## Common mistakes
 

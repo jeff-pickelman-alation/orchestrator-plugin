@@ -175,7 +175,8 @@ F-key (key delivery for F-keys is unclassified).
 Run the `orc-settings` skill (`/orc-settings`) as this one step, and pass it the `records-root` answer just given, so
 it does not ask again. It offers three groups, each with its own diff and its own yes: the records folder in
 `permissions.additionalDirectories`, the plugin's own everyday commands (not those that close or re-seat a session, run a program, change who holds the address or message another effort), and a
-read-only `gh` and Paradev list in `permissions.allow`. It follows § The rules for every write above. A no, or silence,
+read-only Paradev list in `permissions.allow`; it writes no `permissions.ask` entry and removes those earlier
+versions wrote. It follows § The rules for every write above. A no, or silence,
 to any group is a complete answer and writes nothing. Setup cannot tell which permission mode a person runs in, so the
 skill always asks; with permissions bypassed there is no prompt to end. Its report (one line per group) is this step's
 line in the report (step 6).

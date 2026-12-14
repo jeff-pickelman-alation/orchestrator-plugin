@@ -1,9 +1,9 @@
-"""The permission rules `orc-settings` offers, and how they merge into a settings file's `permissions.allow` and
-`permissions.ask`.
+"""The permission rules `orc-settings` offers, and how they merge into a settings file's `permissions.allow`; and the
+`permissions.ask` entries earlier versions wrote, which a re-run removes.
 
 Two groups, each offered on its own: `plugin`, the plugin's own everyday commands, not those that close or
 re-seat a session, run a program, point a project's next session at a file, change who holds the address, message
-another effort or answer a migration notice, and `general`, a fixed list of read-only gh and Paradev CLI commands. An allow rule is
+another effort or answer a migration notice, and `general`, a fixed list of read-only Paradev CLI commands. An allow rule is
 `Bash(<command> *)`: Claude Code matches the text Claude writes, so the trailing ` *` covers every argument and the bare
 command, while a command chained after it (`&&`, `;`, `|`, `$(...)`) still asks on its own, and the `orc-` symlink
 needs its own rule (docs/platform-notes.md § Bash allow rules). Because a rule allows every flag, a command that can run
@@ -12,18 +12,23 @@ reaches another session), and no git rule is listed: `git diff *`
 would allow `--output=<any path>`, which the built-in read-only check refuses, and that check already lets read-only
 git run in the working folders.
 
-The gh reads reach the network, and gh sends a call to whatever host an argument names: `-R <host>/<owner>/<repo>`
-(also as `--repo=`, `-R<value>` or inside a cluster such as `-cR`), a URL, `git@<host>:<owner>/<repo>`, or
-`repo view <host>/<owner>/<repo>`. Each of those forms carries two or more `/`, or an `@` then a `:` then a `/`
-(matched by characters, since quoting can split the word `git@` in the text), so the `general` group
-also writes `permissions.ask` entries for those shapes, and for a `$` (a value built from a variable, which the
-rule text cannot see): ask outranks allow, so such a call still asks while `--repo <owner>/<repo>` does not
+No group writes an ask rule: Claude Code honours one even in a session that bypasses permissions, so it prompts the
+sessions that chose not to be asked. A command that must keep asking is simply left off the allow lists, which asks
+everywhere but in bypass. The cost is accepted on purpose (REVIEW.md § Security lens): in a bypassed session a roster
+write or a gh read naming another host runs unasked, like every other command there, and so does one that a broader
+allow entry in a settings file a re-run does not edit (a project's, a local one) admits; `unguarded` names such an
+entry in the user file. That is why `general` no longer lists gh reads: gh sends a call to whatever host an argument
+names (`-R <host>/<owner>/<repo>`, a URL, `git@<host>:<owner>/<repo>`), and a `*` in a rule matches any text, so no
+rule that takes arguments admits `--repo <owner>/<repo>` and refuses the other-host forms. Versions 2 to 4 carved
+those forms out with ask entries; the history below keeps them so a re-run removes them
 (docs/platform-notes.md § gh reads and other hosts).
 
 Every list is data for `orch-settings-merge allow-rules` and for the session-start notice (`migrations`); nothing
 here reads or writes a file.
 """
 from __future__ import annotations
+
+import re
 
 # Every `orch-roster` verb that changes the roster file. A row is plain text that a hook later acts on (it names a
 # worktree a session watch matches, a workspace a turn end renames, a repository a check-in reads), so a write is the
@@ -82,7 +87,8 @@ PARADEV_READS = ("workspaces list", "terminals list", "terminals read", "panes l
 PARADEV_NAMES = ("superset", "paradev")  # one CLI under two names
 
 
-# Command-text shapes that can name a host other than the default one: two or more `/` (`<host>/<owner>/<repo>`, any
+# The shapes general v2 wrote as ask entries, kept as the record a re-run removes. Command-text shapes that can name a
+# host other than the default one: two or more `/` (`<host>/<owner>/<repo>`, any
 # URL), an `@`, then a `:`, then a `/` (the scp form `git@<host>:<owner>/<repo>`, matched by characters because quoting
 # can split the word `git@` while gh still receives it whole), and a `$` or backtick, whose value the rule text cannot
 # see. No shape ends in `:*`: Claude Code reads a trailing `:*` as the prefix form, and such a rule asked for none of
@@ -99,9 +105,12 @@ def _plugin_v1():
     return _plugin_rules(tuple("migrate" if e == "migrate list" else e for e in _PLUGIN_V2_SAFE) + ("resume-pointer",))
 
 
+def _paradev_reads():
+    return ["Bash(%s %s *)" % (name, c) for name in PARADEV_NAMES for c in PARADEV_READS]
+
+
 def _general_v1():
-    return (["Bash(gh %s *)" % c for c in GH_READS]
-            + ["Bash(%s %s *)" % (name, c) for name in PARADEV_NAMES for c in PARADEV_READS])
+    return ["Bash(gh %s *)" % c for c in GH_READS] + _paradev_reads()
 
 
 def _general_ask_v2():
@@ -111,8 +120,9 @@ def _general_ask_v2():
 # Each group's lists by version, oldest first; the last is current. An entry is `(version, allow rules)` or
 # `(version, allow rules, ask rules)`; a rule on an earlier list that the current one dropped is stale and is offered
 # for removal in the same diff, for each key on its own.
-# v3 allowed `roster` whole; v4 allows its read verbs and lists the write verbs as ask rules, so a re-run removes the
-# whole-command rule (stale) and adds the ask rules (`ask_missing`), which the session-start notice counts.
+# v3 allowed `roster` whole; v4 allows its read verbs and listed the write verbs as ask rules. Plugin v5 and general v3
+# write no ask rule (the module docstring says why), so a re-run removes v4's and v2's ask entries and general's gh
+# reads (`stale`, `ask_stale`), which the session-start notice counts.
 _PLUGIN_V3_SAFE = (
     "check-in", "continuation-lint", "mark", "migrate list", "pr-watch", "prereqs", "profile-detect",
     "roster", "skill-diff",
@@ -129,18 +139,22 @@ _PLUGIN_V3_SAFE = (
 
 
 def _roster_ask():
-    """The ask rules of v4: each writing verb, and the flag-first spelling (`orch-roster --dir <x> <verb>`), which no
+    """The ask rules of v4, kept as the record a re-run removes: each writing verb, and the flag-first spelling (`orch-roster --dir <x> <verb>`), which no
     verb rule matches (`pr --dir <x> <verb>` too, as the `pr` group takes `--dir`): a whole-command rule left in a settings file a re-run does not edit (a project's, or one saved
     by a prompt) would otherwise allow every write through that spelling, so it asks whatever the verb."""
     return (_plugin_rules(ROSTER_WRITES) + ["Bash(%sroster %s--dir*)" % (name, group) for group in ("", "pr ") for name in ("orch-", "orc-")])
 
 HISTORY = {
     "plugin": [(1, _plugin_v1()), (2, _plugin_rules(_PLUGIN_V2_SAFE)), (3, _plugin_rules(_PLUGIN_V3_SAFE)),
-               (4, _plugin_rules(PLUGIN_SAFE), _roster_ask())],
-    "general": [(1, _general_v1()), (2, _general_v1(), _general_ask_v2())],
+               (4, _plugin_rules(PLUGIN_SAFE), _roster_ask()), (5, _plugin_rules(PLUGIN_SAFE))],
+    "general": [(1, _general_v1()), (2, _general_v1(), _general_ask_v2()), (3, _paradev_reads())],
 }
 KEYS = ("allow", "ask")
 GROUPS = tuple(HISTORY)
+
+
+# What an `unguarded` entry of each group lets run unasked, for the note `orch-settings-merge` prints.
+UNGUARDED_WHAT = {"plugin": "a roster write", "general": "a gh read that names another host"}
 
 
 def _versions(group, history):
@@ -171,6 +185,70 @@ def _norm(rule):
 def listed(rule, entries):
     """Whether `entries` (a settings list) holds `rule` in either spelling."""
     return _norm(rule) in {_norm(e) for e in entries if isinstance(e, str)}
+
+
+def matches(rule, command):
+    """Whether a `Bash` rule matches a command's text, as Claude Code's permissions page states it: a `*` matches any
+    text, spaces included, over the whole command; `Bash` alone and `Bash(*)` match every command; and a rule ending in
+    ` *` (or `:*`) also matches its bare command, as probed (docs/platform-notes.md § Bash allow rules)."""
+    if rule == "Bash":
+        return True
+    if not (isinstance(rule, str) and rule.startswith("Bash(") and rule.endswith(")")):
+        return False
+    pattern = _norm(rule)[len("Bash("):-1]
+    if pattern.endswith(" *") and command == pattern[:-2]:
+        return True
+    return re.fullmatch(".*".join(re.escape(part) for part in pattern.split("*")), command, re.S) is not None
+
+
+def _patterns(rule):
+    """The `*` patterns a rule stands for over a command's text: `Bash` is `*`, and a rule ending in ` *` (or `:*`) is
+    also its bare command (`matches`). [] for a rule that is no Bash rule."""
+    if rule == "Bash":
+        return ["*"]
+    if not (isinstance(rule, str) and rule.startswith("Bash(") and rule.endswith(")")):
+        return []
+    pattern = _norm(rule)[len("Bash("):-1]
+    return [pattern, pattern[:-2]] if pattern.endswith(" *") else [pattern]
+
+
+def _meet(a, b):
+    """Whether some text matches both patterns, where `*` is any text and every other character itself: a walk over
+    pairs of positions, each `*` either ending or taking one more character of the other side."""
+    todo, seen = [(0, 0)], set()
+    while todo:
+        i, j = todo.pop()
+        if (i, j) in seen:
+            continue
+        seen.add((i, j))
+        if i == len(a) and j == len(b):
+            return True
+        if i < len(a) and a[i] == "*":
+            todo.append((i + 1, j))
+            if j < len(b):
+                todo.append((i, j + 1))
+        if j < len(b) and b[j] == "*":
+            todo.append((i, j + 1))
+            if i < len(a):
+                todo.append((i + 1, j))
+        if i < len(a) and j < len(b) and a[i] == b[j] != "*":
+            todo.append((i + 1, j + 1))
+    return False
+
+
+def overlaps(rule, other):
+    """Whether two Bash rules match some command in common (each read as `matches` reads it)."""
+    return any(_meet(a, b) for a in _patterns(rule) for b in _patterns(other))
+
+
+def unguarded(entries, group, history=HISTORY):
+    """The entries of a settings allow list that `merge` keeps and that allow some command an ask entry of an earlier
+    list stopped: an entry that `overlaps` one of the group's old ask entries, such as `Bash(gh *)` or a hand-written
+    `Bash(orch-roster me --name *)`, which only those entries held back."""
+    stale = stale_rules(group, history)
+    old_ask = stale_rules(group, history, "ask")
+    return [e for e in entries if isinstance(e, str) and _norm(e) not in stale
+            and any(overlaps(e, a) for a in old_ask)]
 
 
 def stale_rules(group, history=HISTORY, key="allow"):
@@ -208,10 +286,13 @@ def status(allow, group, history=HISTORY, ask=()):
     `new`: the current allow rules introduced after `seen` that the list lacks, the ones a re-run would offer that the
     person has never been asked about. `latest`: the current version. `missing`: every current allow rule the list
     lacks. `stale`: the allow entries of this group's earlier lists that the current one dropped. `ask_missing` and
-    `ask_stale`: the same two for the ask list; an accepted group that lacks its ask rules allows calls they would
-    stop. `seen` can stay below `latest` for good: a version that adds no allow rule (one that only drops rules, or
+    `ask_stale`: the same two for the ask list; no current list has an ask rule, so `ask_missing` is empty and
+    `ask_stale` holds every ask entry an earlier version wrote. `seen` can stay below `latest` for good: a version that adds no allow rule (one that only drops rules, or
     only adds ask rules) is never `seen`. Only a non-empty `new`, `missing`, `stale`, `ask_missing` or `ask_stale`
-    means a re-run changes something."""
+    means a re-run changes something. `removes_only`: `ask_stale` is not empty, so a re-run only removes (the old ask
+    entries, and any stale allow rule) and adds nothing, whether the person pruned the group, removed it or declined
+    it; once they are gone a later run offers the rest. The plan (`settingsmerge.plan_allow_rules`) and the
+    session-start notice (`migrations.allow_groups`) both read it, so the notice counts what the plan does."""
     present = {_norm(e) for e in allow if isinstance(e, str)}
     first = introduced(group, history)
     seen = max([v for r, v in first.items() if r in present] or [0])
@@ -223,4 +304,5 @@ def status(allow, group, history=HISTORY, ask=()):
             "new": [r for r in missing if first[_norm(r)] > seen], "missing": missing,
             "stale": [e for e in allow if isinstance(e, str) and _norm(e) in stale],
             "ask_missing": [r for r in rules(group, history, "ask") if _norm(r) not in asked],
-            "ask_stale": [e for e in ask if isinstance(e, str) and _norm(e) in ask_stale]}
+            "ask_stale": [e for e in ask if isinstance(e, str) and _norm(e) in ask_stale],
+            "removes_only": any(isinstance(e, str) and _norm(e) in ask_stale for e in ask)}

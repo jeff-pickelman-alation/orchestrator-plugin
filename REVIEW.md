@@ -132,8 +132,8 @@ owner merged it. A file that cannot hold a comment (JSON) records it beside the 
   approves that exact path in a prompt or a diff.
 - **Network.** A pre-allowed form or unprompted code that sends a request to a host its input names (an argument, an
   environment variable, a repo's remote, a file it reads): a host-qualified repo, a URL argument, a browser opened on a
-  URL. Fix: ask rules for the forms that name a host, or the command off the allow list; and the skill offering it
-  says the group reaches the network. A request only to a fixed host is not this rule's finding.
+  URL. Fix: the command off the allow list (the plugin writes no ask rule: one prompts a bypassed session too), and
+  the skill offering the group says it reaches the network. A request only to a fixed host is not this rule's finding.
 - **Across sessions.** A pre-allowed form or unprompted code that sends to, closes, marks or unmarks a session its
   input names (a session, terminal or workspace id). Fix: as for Writes and runs. A form that only reads another
   session's screen or state: Nit. A write to another effort's records is judged by the Writes rule.

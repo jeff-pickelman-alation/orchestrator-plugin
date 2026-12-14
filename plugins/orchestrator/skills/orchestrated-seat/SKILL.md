@@ -118,7 +118,7 @@ The policy file names the model ID for each tier; without it, `haiku`, `sonnet` 
 - **Verify with one batched invocation of the build tool over everything the change affects,** never a hand-picked
   project list (it skips suites that guard other paths) and never a sequence or parallel set of separate invocations.
   **When a subagent runs a gate, hand it the exact batched command,** and the pipe rule (§ Evidence rules): output to
-  a file, its own status captured, the path returned. Left to choose, a subagent writes per-project commands and pipes
+  a file as its own call, its status read from the Bash tool's report, the path returned. Left to choose, a subagent writes per-project commands and pipes
   through `tail`.
 - **Nothing that can write to a working tree runs alongside anything else in that tree.** Two read-only reviewers may
   run together only if you hold every fix until both return; separate worktrees may write in parallel. Stage explicit
@@ -225,16 +225,24 @@ orchestrator's window on what a path buys free.
   confirm it.
 - **Prove execution rather than assuming it.** Name the run your result stands on. A cache hit is evidence only when
   you can point to the original execution; a real duration and a from-scratch marker prove work happened. A wrapper's
-  exit status isn't its inner command's: capture the inner status and read the detailed log.
-- **In a pipeline, `$?` is the last command's status, not the one you care about.** Read the command's own:
-  `${PIPESTATUS[0]}` in bash, `${pipestatus[1]}` in zsh (1-based); the other shell's spelling reads an unset variable,
-  which looks like success. Or redirect to a file instead of piping, and read `$?`.
-- **The Bash tool's shell may be zsh, which differs from bash in ways that cost runs (each checked in zsh 5):**
+  exit status isn't its inner command's: run the inner command so the tool reports its own status, and read the detailed log.
+- **A pipeline's status is its last command's, not the one you care about.** Don't pipe a command whose status you
+  need: redirect its output to a file, as its own Bash call, and the Bash tool reports the command's own status
+  (`Exit code <n>` on a non-zero exit, nothing on 0; `&& echo PASSED` after the redirect prints a line on success). A
+  gate run as a background task reports its exit code in its completion notice. Never read the status with `$?`,
+  `${PIPESTATUS[0]}` or `${pipestatus[1]}`: a `$?`, `$(...)` or `${...}` anywhere in a call makes Claude Code ask for
+  it under every allow rule short of a blanket `Bash` one (an exact rule for the echo passes that text alone, never
+  after another command), so an unattended session waits on a prompt (`docs/platform-notes.md` § Shell forms that
+  ask). Each shell also reads the other's spelling as an unset variable, which looks like success.
+- **The Bash tool's shell may be zsh, which differs from bash in ways that cost runs (each checked in zsh 5).** The
+  usual escape, `bash -c '...'` or `bash <script>`, asks under every allow rule (a script can't be allowed narrowly),
+  so prefer a form that needs neither, and use one only when the work needs a script:
   - It doesn't word-split `$var`: a list in a variable reaches the command as one argument (a `for` over it loops
-    once), so a gate can run on the wrong set. Use an array, or run the command under `bash -c`.
+    once), so a gate can run on the wrong set. Write the arguments out, use an array, or run the command under
+    `bash -c`.
   - A line that starts with `=` (a divider such as `=====`) is an error (`==== not found`) that ends the call: the
     lines after it never run.
-  - `$v:` followed by a letter that is a modifier (`:t`, `:h`, `:p`) rewrites the value: write `"${v}:x"`.
+  - `$v:` followed by a letter that is a modifier (`:t`, `:h`, `:p`) rewrites the value: close the quote first, `"$v"":x"` (`"${v}:x"` works too, but braces make the call ask).
   - An unquoted glob in an option (`--include=*.ts`) is "no matches found" instead of passing through; quote it or use
     `bash -c`.
   - A watcher the plugin ships (`orch-pr-watch`) is run as is. One you write yourself is a script with
@@ -242,8 +250,9 @@ orchestrator's window on what a path buys free.
     writes `<records>/watch/`: one of the three writes a seat makes in the records folder outside the inbox; the
     others are its waiting entry under `<records>/waiting/` (written by `orch-mark --dir --from`, and moved by its
     hooks and `orch-inbox waiting`) and a brainstorm seat's decisions file at the path its dispatch names.
-- **A pipe is a wrapper: `cmd | tail` reports `tail`'s status.** Run every gate with its output redirected to a file
-  and its own status captured (`cmd > gate.log 2>&1; echo EXIT=$?`), then read the whole file and report the path. A
+- **A pipe is a wrapper: `cmd | tail` reports `tail`'s status.** Run every gate as its own Bash call with its output
+  redirected to a file (`cmd > gate.log 2>&1`): the Bash tool reports the gate's own status, with no `$?` echoed after it
+  (which asks, as above). Then read the whole file and report the path and the status. A
   hook's or a build's real error is usually mid-output, above the summary, where `tail` cuts it off. **When you relay
   a failure, relay the first error in the log, not the loudest:** the first error is the cause, and what follows is
   often noise it set off. **The file is also the only copy of a failure that may not recur.**
@@ -343,10 +352,13 @@ starts in the wrong checkout.
    login is a value the dispatch records (with any other logins that count as the effort's), never
    `gh api user --jq .login`, which returns the token's login.
 2. **The checkout is the repo's default branch, never the PR's base.** Read the default branch from the forge
-   (`gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`), not from the PR's `baseRefName`: when the base
+   (`gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`; like every raw `gh` read, it asks outside
+   bypass, since no allow rule `orc-settings` writes covers `gh`), not from the PR's `baseRefName`: when the base
    is another unmerged branch (a stacked PR), it is data too. Fetch the head with no named ref:
-   `git fetch origin <default>` and `git fetch origin refs/pull/<N>/head`, then `test "$(git rev-parse FETCH_HEAD)" = <full head sha from the dispatch>`.
-   A mismatch stops the review: the dispatch's head moved, so report it. Every read is by that full SHA
+   `git fetch origin <default>` and `git fetch origin refs/pull/<N>/head`, then
+   `git rev-parse FETCH_HEAD | grep -Fx <full head sha from the dispatch> && echo HEAD-MATCH`, and go on only when
+   the result ends with the line `HEAD-MATCH`; anything else (an error, an empty result) is a mismatch. A mismatch
+   stops the review: the dispatch's head moved, so report it. Every read is by that full SHA
    (`git show <sha>:<path>`, `git diff origin/<default>...<sha>`). A named ref is avoided because a worktree shares
    its ref store with the others, and a pruning fetch or a history scan treats a `refs/remotes/origin/pr/<N>` head as
    one of the repo's own. Nothing in the head is installed, built, tested, sourced or started, and no session starts in
