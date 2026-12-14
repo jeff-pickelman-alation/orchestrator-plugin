@@ -129,7 +129,7 @@ class SuccessorPromptTests(unittest.TestCase):
     def test_prompt_reads_the_continuation_and_names_the_boot(self):
         prompt = selfreseat.successor_prompt("/x/continuation.md")
         self.assertTrue(prompt.startswith("Read /x/continuation.md."), prompt)
-        for needle in ("orchestrator-reseat", "successor", "every step", "orch-boot"):
+        for needle in ("orchestrator-reseat", "the successor session", "every step", "orch-boot", "follow the file"):
             self.assertIn(needle, prompt)
         self.assertLess(prompt.index("orch-boot"), prompt.index("Then follow"), prompt)
         self.assertTrue(prompt.isascii() and "'" not in prompt and '"' not in prompt, prompt)
@@ -372,7 +372,7 @@ class HandOverTests(ReseatCase):
         for flag, value in (("--workspace", "ws-1"), ("--agent", "claude"), ("--model", "claude-test-model-1")):
             self.assertEqual(create[create.index(flag) + 1], value)
         launched = create[create.index("--prompt") + 1]
-        for needle in ("Read %s." % self.continuation, "successor", "orchestrator-reseat", "every step", "orch-boot"):
+        for needle in ("Read %s." % self.continuation, "the successor session", "orchestrator-reseat", "every step", "orch-boot"):
             self.assertIn(needle, launched)
         self.assertIn("--local", create)
         wait = calls[1]
