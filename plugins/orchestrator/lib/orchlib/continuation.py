@@ -31,7 +31,8 @@ SEAT_SECTIONS = [
     ("In flight", "Anything running or pending that a successor would have to re-derive: what is moving now, and a superseded line goes to the history file. Write None if nothing is."),
     ("Carried to the partner", "What waits on your partner, and what is deliberately left unfiled. (Orchestrator only: name the questions on disk with the command `orch-questions list --dir <records>`, not copies, and every answer you gave your partner in chat this stretch that carries evidence and that they have not acknowledged, with its file path, dropped once acknowledged; a seat has no questions folder.)"),
 ]
-ORCHESTRATOR_SECTIONS = SEAT_SECTIONS + [
+ORCHESTRATOR_NEXT_STEP = " An orchestrator's successor boots first (`orch-boot`, `orchestrator` \u00a7 The inbox and the address file; under a workspace backend, that backend's own boot step too) before this step."
+ORCHESTRATOR_SECTIONS = [(h, d + ORCHESTRATOR_NEXT_STEP if h == "Next step" else d) for h, d in SEAT_SECTIONS] + [
     ("Roster", "`- Roster file: <records>/roster` (the only home of the roster; edit it with `orch-roster`), then the domain. No chain of past orchestrator terminals: the roster file keeps `retired-terminal` rows. Retired seats' history stays in the history file."),
     ("Standing authorisations", "Each standing authorisation in force, with its scope and where it was given."),
 ]

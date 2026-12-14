@@ -159,8 +159,11 @@ finish it. Then:
 **On the hard notice:** the same, with one more duty. Stop at the next boundary, and print the continuation's absolute
 path as the **last line** of your reply, so your human can `/clear` and paste it without scrolling back.
 
-**After a `/clear`:** if the session starts with "Read <path> and continue from it" (in a seat's session it adds "run
-orch-mark first": do that before anything else), read that file in full and continue from its *Next step*. Re-check
+**After a `/clear`:** if the session starts with "Read <path> and continue from it", read that file in full and
+continue from its *Next step*, after the one step that comes first: a seat runs `orch-mark` (the prompt says so), and
+an orchestrator runs `orch-boot` (the prompt does not say so). A session `orch-reseat` launched starts from a different
+prompt, which names the reseat boot your workspace backend ships (with the paradev plugin, the `orchestrator-reseat`
+skill): run that boot instead, since it begins with `orch-boot`. Re-check
 anything its *State* says moves on its own, and any access or permission claim in any section, before acting on it or
 asking about it. Re-check any other stamped fact that can change (a quota, a version) only when about to act on it or
 put it in a question. Re-run the stamped command only when it is a single read command (no write, no login) and your

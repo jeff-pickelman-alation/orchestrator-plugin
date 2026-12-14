@@ -113,6 +113,17 @@ def address_get(records, token=None, timeout=None):
     return paradevws.address_fields(proc.stdout)
 
 
+def successor_prompt(continuation):
+    """The successor's whole first prompt. Its fixed text is ASCII with no quote character; the path it carries is
+    whatever the caller passed, and quoting it is the launcher's job. It names the boot because nothing else in a
+    fresh session's first turn does: the continuation's Next step need not, and the skills that hold the rule are not
+    loaded yet. It calls the session the successor, since "re-seated" is the word the skill uses for the predecessor
+    that stands down."""
+    return ("Read %s. You are the successor session orch-reseat launched: before you act on its Next step, run the "
+            "boot in the orchestrator-reseat skill, every step of its successor boot section, beginning with "
+            "orch-boot. Then follow the file." % continuation)
+
+
 def plan(args, bound, terminal, prompt):
     """The commands, in order, with the values only a real run learns shown as placeholders."""
     records = args.dir
@@ -150,7 +161,7 @@ def reseat(args):
     interval = resolve_poll()
     call_timeout = resolve_call_timeout()
     check_budget(args)
-    prompt = "Read %s and follow it." % args.prompt_file
+    prompt = successor_prompt(args.prompt_file)
     steps = plan(args, bound, terminal, prompt)
 
     if args.dry_run:

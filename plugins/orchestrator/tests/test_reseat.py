@@ -27,6 +27,9 @@ CORE_BIN = os.path.join(CORE, "bin")
 PARADEV = os.path.join(os.path.dirname(CORE), "orchestrator-paradev")
 RESEAT = os.environ.get("ORCH_RESEAT_UNDER_TEST") or os.path.join(PARADEV, "bin", "orch-reseat")
 MANIFEST = os.path.join(PARADEV, ".claude-plugin", "plugin.json")
+sys.path.insert(0, os.path.join(PARADEV, "lib"))
+
+import selfreseat
 
 EXIT_BAD = 2
 EXIT_REFUSED = 3
@@ -120,6 +123,16 @@ SUCCESSOR = textwrap.dedent(r'''
                     "--epoch", fields["epoch"], "--state", "online", "--name", "orch-successor",
                     "--ref", "b2b2b2"], check=True, capture_output=True)
 ''')
+
+
+class SuccessorPromptTests(unittest.TestCase):
+    def test_prompt_reads_the_continuation_and_names_the_boot(self):
+        prompt = selfreseat.successor_prompt("/x/continuation.md")
+        self.assertTrue(prompt.startswith("Read /x/continuation.md."), prompt)
+        for needle in ("orchestrator-reseat", "the successor session", "every step", "orch-boot", "follow the file"):
+            self.assertIn(needle, prompt)
+        self.assertLess(prompt.index("orch-boot"), prompt.index("Then follow"), prompt)
+        self.assertTrue(prompt.isascii() and "'" not in prompt and '"' not in prompt, prompt)
 
 
 class ReseatCase(unittest.TestCase):
@@ -234,7 +247,9 @@ class GateTests(ReseatCase):
                        "--state reseating", "--prev-terminal term-old", "superset agents create",
                        "--model claude-test-model-1", "superset terminals wait", "Claude Code v[0-9]"):
             self.assertIn(needle, out)
-        self.assertIn("Read %s and follow it." % self.continuation, out)
+        self.assertIn("Read %s." % self.continuation, out)
+        self.assertIn("orchestrator-reseat", out)
+        self.assertIn("orch-boot", out)
 
     def test_gate_refuses_without_declaration(self):
         before = self.snapshot()
@@ -354,9 +369,11 @@ class HandOverTests(ReseatCase):
         calls = self.calls()
         self.assertEqual([c[:2] for c in calls], [["agents", "create"], ["terminals", "wait"]])
         create = calls[0]
-        for flag, value in (("--workspace", "ws-1"), ("--agent", "claude"), ("--model", "claude-test-model-1"),
-                            ("--prompt", "Read %s and follow it." % self.continuation)):
+        for flag, value in (("--workspace", "ws-1"), ("--agent", "claude"), ("--model", "claude-test-model-1")):
             self.assertEqual(create[create.index(flag) + 1], value)
+        launched = create[create.index("--prompt") + 1]
+        for needle in ("Read %s." % self.continuation, "the successor session", "orchestrator-reseat", "every step", "orch-boot", "follow the file"):
+            self.assertIn(needle, launched)
         self.assertIn("--local", create)
         wait = calls[1]
         self.assertEqual(wait[wait.index("--terminal") + 1], "term-successor")
