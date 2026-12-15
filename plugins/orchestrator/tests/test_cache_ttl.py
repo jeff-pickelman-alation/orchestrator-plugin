@@ -2,10 +2,12 @@
 
 Every test works in temp folders with an isolated git config and a temp Claude config dir.
 """
+import contextlib
 import json
 import os
 import subprocess
 import sys
+import threading
 import unittest
 from unittest import mock
 
@@ -35,6 +37,16 @@ def write_json(folder, data):
     os.makedirs(os.path.join(folder, ".claude"), exist_ok=True)
     with open(os.path.join(folder, REL), "w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=2)
+
+
+def fingerprint_of(lines):
+    return [ln for ln in lines if ln.startswith("fingerprint: ")][0][len("fingerprint: "):]
+
+
+def set_ttl(env, path, ttl, subagents=None, records=None, seat=None, idle_compaction=None):
+    """What a person's yes does: plan, then apply with the fingerprint the plan printed."""
+    fp = fingerprint_of(cachettl.plan(env, path, ttl, subagents, records, seat, idle_compaction))
+    return cachettl.apply(env, path, ttl, subagents, records, seat, idle_compaction, fp)
 
 
 def entry(message_id, request_id, w5, w1, read=0, stamp="2026-12-14T10:00:00.000Z", kind="assistant"):
@@ -110,20 +122,20 @@ class SetTests(gitfix.GitCase):
 
     def test_set_1h_in_a_repo_that_ignores_the_file_leaves_status_clean(self):
         path = self.worktree(".claude/\n")
-        cachettl.set_ttl(os.environ, path, "1h")
+        set_ttl(os.environ, path, "1h")
         self.assertEqual(read_json(path)["promptCacheTtl"], "1h")
         self.assertEqual(self.status(path), "")
         self.assertIsNone(sm.plan_local_settings_ignore(path))
 
     def test_set_1h_in_a_repo_that_does_not_ignore_it_adds_one_exclude_line_and_leaves_status_clean(self):
         path = self.worktree()
-        cachettl.set_ttl(os.environ, path, "1h")
+        set_ttl(os.environ, path, "1h")
         self.assertEqual(self.status(path), "")
         exclude = os.path.join(path, ".git", "info", "exclude")
         with open(exclude) as fh:
             self.assertEqual(fh.read().count("/.claude/settings.local.json"), 1)
-        cachettl.set_ttl(os.environ, path, "unset")
-        cachettl.set_ttl(os.environ, path, "1h")
+        set_ttl(os.environ, path, "unset")
+        set_ttl(os.environ, path, "1h")
         with open(exclude) as fh:
             self.assertEqual(fh.read().count("/.claude/settings.local.json"), 1)
         self.assertEqual(self.status(path), "")
@@ -131,11 +143,11 @@ class SetTests(gitfix.GitCase):
 
     def test_a_real_run_prints_the_settings_path_the_backup_and_the_exclude_line(self):
         path = self.worktree()
-        lines = cachettl.set_ttl(os.environ, path, "1h")
+        lines = set_ttl(os.environ, path, "1h")
         exclude = os.path.join(path, ".git", "info", "exclude")
         self.assertEqual(lines[0], "wrote %s: main=1h subagents=1h" % os.path.join(path, REL))
         self.assertIn("git exclude: added /.claude/settings.local.json to %s" % exclude, lines)
-        lines = cachettl.set_ttl(os.environ, path, "5m")
+        lines = set_ttl(os.environ, path, "5m")
         backup = [ln for ln in lines if ln.startswith("backup: ")][0][len("backup: "):]
         self.assertTrue(os.path.isfile(backup))
         self.assertIn(os.path.join("orchestrator-backups", "cache-ttl"), backup)
@@ -145,22 +157,54 @@ class SetTests(gitfix.GitCase):
         two = os.path.join(self.tmp, "two")
         os.makedirs(two)
         for folder in (one, two):
-            cachettl.set_ttl(os.environ, folder, "1h")
+            set_ttl(os.environ, folder, "1h")
         dirs = []
         for folder in (one, two):
-            lines = cachettl.set_ttl(os.environ, folder, "5m")
+            lines = set_ttl(os.environ, folder, "5m")
             dirs.append(os.path.dirname([ln for ln in lines if ln.startswith("backup: ")][0][len("backup: "):]))
         self.assertNotEqual(dirs[0], dirs[1])
 
-    def test_a_run_that_changes_nothing_does_not_touch_the_exclude_file(self):
+    def test_a_run_that_changes_nothing_on_a_persons_file_does_not_touch_the_exclude_file(self):
         path = self.worktree()
-        cachettl.set_ttl(os.environ, path, "1h")
+        write_json(path, {"theme": "dark"})
         exclude = os.path.join(path, ".git", "info", "exclude")
-        before = os.stat(exclude).st_mtime_ns
-        self.assertFalse(sm.add_exclude_line(exclude, "/.claude/settings.local.json"))
-        self.assertEqual(os.stat(exclude).st_mtime_ns, before)
+        before = (slurp(exclude), os.stat(exclude).st_mtime_ns)
+        for ttl in ("unset", "unset"):
+            set_ttl(os.environ, path, ttl)
+            self.assertEqual((slurp(exclude), os.stat(exclude).st_mtime_ns), before)
+        self.assertIn(".claude/", self.status(path))  # the person's own file stays visible: this run did not make it
+        self.assertNotIn("git exclude", "\n".join(cachettl.plan(os.environ, path, "unset")))
 
-    def test_plan_writes_nothing_and_prints_the_diff_the_exclude_line_and_the_roster_change(self):
+    def test_a_run_that_changes_nothing_on_a_file_holding_a_key_it_owns_still_hides_it(self):
+        path = self.worktree()
+        write_json(path, {"promptCacheTtl": "1h", "subagentPromptCacheTtl": "1h"})
+        lines = set_ttl(os.environ, path, "1h")
+        self.assertTrue(lines[0].startswith("unchanged"))
+        self.assertTrue([ln for ln in lines if ln.startswith("git exclude: added")])
+        self.assertEqual(self.status(path), "")
+
+    def test_a_gitignore_negation_is_refused_before_anything_is_written(self):
+        path = self.worktree(".claude/*\n!.claude/settings.local.json\n")
+        exclude = os.path.join(path, ".git", "info", "exclude")
+        before = slurp(exclude)
+        for call in (cachettl.plan, set_ttl):
+            with self.assertRaises(sm.Refused) as ctx:
+                call(os.environ, path, "1h")
+            self.assertIn("un-ignores", str(ctx.exception))
+        self.assertFalse(os.path.exists(os.path.join(path, REL)))
+        self.assertEqual(slurp(exclude), before)
+
+    def test_an_exclude_line_that_does_not_hide_the_file_is_reported_after_the_append(self):
+        path = self.worktree()
+        with mock.patch.object(sm, "is_ignored", return_value=False):
+            with self.assertRaises(cachettl.Partial) as ctx:
+                set_ttl(os.environ, path, "1h")
+        self.assertIn("settings written; exclude not: the line is in", str(ctx.exception))
+
+    def listing(self, *folders):
+        return [sorted(os.listdir(f)) if os.path.isdir(f) else None for f in folders]
+
+    def test_plan_writes_nothing_takes_no_lock_and_prints_the_diffs_and_a_fingerprint(self):
         path = self.worktree()
         records = os.path.join(self.tmp, "records")
         os.makedirs(records)
@@ -170,15 +214,22 @@ class SetTests(gitfix.GitCase):
         before = slurp(roster_file)
         exclude = os.path.join(path, ".git", "info", "exclude")
         excl_before = slurp(exclude)
-        lines = cachettl.set_ttl(os.environ, None, "1h", None, records, "a", "off", plan=True)
+        folders = (records, os.environ["CLAUDE_CONFIG_DIR"], os.path.join(path, ".claude"))
+        listed = self.listing(*folders)
+        with mock.patch.object(cachettl.address, "locked", side_effect=AssertionError("plan took the lock")):
+            lines = cachettl.plan(os.environ, None, "1h", None, records, "a", "off")
         text = "\n".join(lines)
         self.assertIn('+  "promptCacheTtl": "1h"', text)
         self.assertIn('"idleCompaction": false', text)
-        self.assertIn("git exclude: %s would get the line /.claude/settings.local.json" % exclude, text)
+        self.assertIn("+/.claude/settings.local.json", text)
+        self.assertIn("git exclude: %s" % exclude, text)
         self.assertIn("roster: a cache-ttl=1h", text)
+        self.assertRegex(lines[-1], r"^fingerprint: [0-9a-f]{64}$")
         self.assertFalse(os.path.exists(os.path.join(path, REL)))
         self.assertEqual(slurp(roster_file), before)
         self.assertEqual(slurp(exclude), excl_before)
+        self.assertEqual(self.listing(*folders), listed)  # no lock file, no backup, no record, no .claude folder
+        self.assertFalse(os.path.exists(os.path.join(records, "ORCHESTRATOR.lock")))
 
     def test_control_without_the_exclude_line_status_is_dirty(self):
         path = self.worktree()
@@ -189,18 +240,18 @@ class SetTests(gitfix.GitCase):
         path = self.worktree()
         sub = os.path.join(path, "pkg[1]")
         os.makedirs(sub)
-        cachettl.set_ttl(os.environ, sub, "1h")
+        set_ttl(os.environ, sub, "1h")
         self.assertEqual(self.status(path), "")
 
     def test_a_rerun_repairs_the_exclude_line_a_failed_run_did_not_write(self):
         path = self.worktree()
         with mock.patch.object(sm, "add_exclude_line", side_effect=sm.WriteFailed("boom")):
             with self.assertRaises(cachettl.Partial) as ctx:
-                cachettl.set_ttl(os.environ, path, "1h")
+                set_ttl(os.environ, path, "1h")
         self.assertIn("settings written; exclude not: boom", str(ctx.exception))
         self.assertTrue(ctx.exception.lines[0].startswith("wrote "))
         self.assertIn(".claude/", self.status(path))  # the file is written and not ignored
-        lines = cachettl.set_ttl(os.environ, path, "1h")
+        lines = set_ttl(os.environ, path, "1h")
         self.assertTrue(lines[0].startswith("unchanged"))
         self.assertEqual(self.status(path), "")
 
@@ -209,31 +260,47 @@ class SetTests(gitfix.GitCase):
         os.makedirs(os.environ["CLAUDE_CONFIG_DIR"])
         with open(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "settings.json"), "w") as fh:
             json.dump({"promptCacheTtl": "1h"}, fh)
-        lines = cachettl.set_ttl(os.environ, path, "unset")
+        lines = set_ttl(os.environ, path, "unset")
         self.assertEqual([ln for ln in lines if ln.startswith("note:")],
                          ["note: your user settings.json sets promptCacheTtl=1h, so the main bucket stays on 1h here"])
-        self.assertFalse([ln for ln in cachettl.set_ttl(os.environ, path, "5m") if ln.startswith("note:")])
-        self.assertFalse([ln for ln in cachettl.set_ttl(os.environ, path, "1h") if ln.startswith("note:")])
+        self.assertFalse([ln for ln in set_ttl(os.environ, path, "5m") if ln.startswith("note:")])
+        self.assertFalse([ln for ln in set_ttl(os.environ, path, "1h") if ln.startswith("note:")])
 
-    def test_the_caching_env_var_is_named_for_a_request_below_1h(self):
+    def test_the_caching_env_var_is_named_for_unset_only_and_only_when_truthy(self):
         path = self.worktree()
+        for value, expected in (("1", True), ("true", True), ("0", False), ("false", False), ("", False)):
+            env = dict(os.environ, ENABLE_PROMPT_CACHING_1H=value)
+            with self.subTest(value=value):
+                named = [ln for ln in cachettl.plan(env, path, "unset") if "ENABLE_PROMPT_CACHING_1H" in ln]
+                self.assertEqual(bool(named), expected)
         env = dict(os.environ, ENABLE_PROMPT_CACHING_1H="1")
-        self.assertTrue([ln for ln in cachettl.set_ttl(env, path, "5m") if "ENABLE_PROMPT_CACHING_1H" in ln])
-        self.assertFalse([ln for ln in cachettl.set_ttl(env, path, "1h") if "ENABLE_PROMPT_CACHING_1H" in ln])
+        for ttl in ("5m", "1h"):  # a bucket setting outranks the variable, and 1h agrees with it
+            self.assertFalse([ln for ln in cachettl.plan(env, path, ttl) if "ENABLE_PROMPT_CACHING_1H" in ln])
+
+    def test_a_1h_request_names_force_5m_when_it_is_truthy(self):
+        path = self.worktree()
+        for value, expected in (("1", True), ("0", False), ("false", False)):
+            env = dict(os.environ, FORCE_PROMPT_CACHING_5M=value)
+            with self.subTest(value=value):
+                named = [ln for ln in cachettl.plan(env, path, "1h") if "FORCE_PROMPT_CACHING_5M" in ln]
+                self.assertEqual(bool(named), expected)
+        env = dict(os.environ, FORCE_PROMPT_CACHING_5M="1")
+        self.assertFalse([ln for ln in cachettl.plan(env, path, "5m") if "FORCE_PROMPT_CACHING_5M" in ln])
+        self.assertTrue([ln for ln in cachettl.plan(env, path, "5m", "1h") if "FORCE_PROMPT_CACHING_5M" in ln])
 
     def test_unset_leaves_idle_compaction_and_says_so(self):
         path = self.worktree()
         write_json(path, {"promptCacheTtl": "1h", "idleCompaction": False})
-        lines = cachettl.set_ttl(os.environ, path, "unset")
+        lines = set_ttl(os.environ, path, "unset")
         self.assertEqual(read_json(path), {"idleCompaction": False})
         self.assertTrue([ln for ln in lines if ln.startswith("note: idleCompaction=false stays")])
 
     def test_1h_without_the_option_keeps_a_hand_set_idle_compaction(self):
         path = self.worktree()
         write_json(path, {"idleCompaction": True})
-        cachettl.set_ttl(os.environ, path, "1h")
+        set_ttl(os.environ, path, "1h")
         self.assertEqual(read_json(path)["idleCompaction"], True)
-        cachettl.set_ttl(os.environ, path, "1h", idle_compaction="off")
+        set_ttl(os.environ, path, "1h", idle_compaction="off")
         self.assertEqual(read_json(path)["idleCompaction"], False)
 
     def test_a_symlinked_settings_file_is_refused_and_its_target_untouched(self):
@@ -244,35 +311,57 @@ class SetTests(gitfix.GitCase):
         os.makedirs(os.path.join(path, ".claude"))
         os.symlink(elsewhere, os.path.join(path, REL))
         with self.assertRaises(sm.Refused):
-            cachettl.set_ttl(os.environ, path, "1h")
+            set_ttl(os.environ, path, "1h")
         self.assertEqual(slurp(elsewhere), '{"theme": "dark"}')
 
-    def test_a_settings_file_that_is_a_hard_link_to_managed_settings_is_refused(self):
+    def hard_linked(self):
         path = self.worktree()
         managed = os.path.join(self.tmp, "managed.json")
         with open(managed, "w") as fh:
             fh.write('{"theme": "dark"}')
         os.makedirs(os.path.join(path, ".claude"))
         os.link(managed, os.path.join(path, REL))
-        with mock.patch.object(cachettl.config, "managed_settings_path", return_value=managed):
+        return path, managed
+
+    def test_the_plan_refuses_a_settings_file_hard_linked_to_managed_settings(self):
+        path, managed = self.hard_linked()
+        with mock.patch.object(cachettl.config, "managed_settings_path", return_value=managed), \
+                mock.patch.object(sm, "apply_edit", side_effect=AssertionError("the write was reached")):
             with self.assertRaises(sm.Managed):
-                cachettl.set_ttl(os.environ, path, "1h")
+                cachettl.plan(os.environ, path, "1h")
+        self.assertEqual(slurp(managed), '{"theme": "dark"}')
+
+    def test_the_write_alone_refuses_a_settings_file_hard_linked_to_managed_settings(self):
+        path, managed = self.hard_linked()
+        with mock.patch.object(cachettl.config, "managed_settings_path", return_value=managed), \
+                mock.patch.object(sm, "refuse_managed"):  # the plan's guard removed: the write's own still holds
+            with self.assertRaises(sm.Managed):
+                set_ttl(os.environ, path, "1h")
         self.assertEqual(slurp(managed), '{"theme": "dark"}')
 
     def test_a_path_that_covers_every_project_is_refused(self):
         for broad in (os.environ["HOME"], os.path.dirname(os.environ["HOME"]), os.environ["CLAUDE_CONFIG_DIR"]):
             os.makedirs(broad, exist_ok=True)
             with self.assertRaises(address.BadInput):
-                cachettl.set_ttl(os.environ, broad, "1h")
+                set_ttl(os.environ, broad, "1h")
         self.assertFalse(os.path.exists(os.path.join(os.environ["HOME"], REL)))
 
-    def test_a_non_utf8_exclude_file_is_a_write_failure_not_a_traceback(self):
+    def test_a_non_utf8_exclude_file_is_refused_before_the_settings_are_written(self):
         path = self.worktree()
         with open(os.path.join(path, ".git", "info", "exclude"), "wb") as fh:
             fh.write(b"\xe9\n")
-        with self.assertRaises(sm.Refused):
-            cachettl.set_ttl(os.environ, path, "1h")
+        with self.assertRaises(sm.Refused) as ctx:
+            set_ttl(os.environ, path, "1h")
+        self.assertIn("not valid UTF-8", str(ctx.exception))
         self.assertFalse(os.path.exists(os.path.join(path, REL)))
+
+    def test_appending_to_a_non_utf8_exclude_file_is_a_write_failure_not_a_traceback(self):
+        path = self.worktree()
+        exclude = os.path.join(path, ".git", "info", "exclude")
+        with open(exclude, "wb") as fh:
+            fh.write(b"\xe9\n")
+        with self.assertRaises(sm.WriteFailed):
+            sm.add_exclude_line(exclude, "/x")
 
     def test_a_symlinked_exclude_file_is_refused_before_the_settings_are_written(self):
         path = self.worktree()
@@ -282,7 +371,7 @@ class SetTests(gitfix.GitCase):
         os.replace(exclude, exclude + ".real")
         os.symlink(exclude + ".real", exclude)
         with self.assertRaises(sm.Refused):
-            cachettl.set_ttl(os.environ, path, "1h")
+            set_ttl(os.environ, path, "1h")
         self.assertEqual(slurp(os.path.join(path, REL)), before)
 
     def test_a_roster_failure_after_the_write_is_reported_as_partial(self):
@@ -291,10 +380,10 @@ class SetTests(gitfix.GitCase):
         os.makedirs(records)
         with open(os.path.join(records, "roster"), "w") as fh:
             fh.write("seat name=a from=a\n")
-        with mock.patch.object(cachettl, "_record", side_effect=roster.EditRefused("seat retired")):
+        with mock.patch.object(cachettl.roster, "write_locked", side_effect=OSError("disk full")):
             with self.assertRaises(cachettl.Partial) as ctx:
-                cachettl.set_ttl(os.environ, path, "1h", None, records, "a")
-        self.assertIn("settings written; roster not: seat retired", str(ctx.exception))
+                set_ttl(os.environ, path, "1h", None, records, "a")
+        self.assertIn("settings written; roster not: disk full", str(ctx.exception))
         self.assertEqual(read_json(path)["promptCacheTtl"], "1h")
 
     def test_a_failed_write_leaves_the_exclude_file_alone(self):
@@ -305,7 +394,7 @@ class SetTests(gitfix.GitCase):
             before = fh.read()
         with mock.patch.object(sm, "apply_edit", side_effect=sm.WriteFailed("boom")):
             with self.assertRaises(sm.WriteFailed):
-                cachettl.set_ttl(os.environ, path, "1h")
+                set_ttl(os.environ, path, "1h")
         with open(exclude) as fh:
             self.assertEqual(fh.read(), before)
 
@@ -313,7 +402,7 @@ class SetTests(gitfix.GitCase):
         path = self.worktree()
         other = os.path.join(self.tmp, "linked")
         gitfix.git(path, "worktree", "add", "-b", "side", other)
-        cachettl.set_ttl(os.environ, other, "1h")
+        set_ttl(os.environ, other, "1h")
         self.assertEqual(self.status(other), "")
 
     def test_a_tracked_settings_file_is_refused_and_untouched(self):
@@ -322,24 +411,24 @@ class SetTests(gitfix.GitCase):
         gitfix.git(path, "add", "-f", REL)
         gitfix.git(path, "commit", "-m", "track")
         with self.assertRaises(sm.Refused):
-            cachettl.set_ttl(os.environ, path, "1h")
+            set_ttl(os.environ, path, "1h")
         self.assertEqual(read_json(path), {"theme": "dark"})
 
     def test_a_folder_that_is_not_a_repo_just_gets_the_file(self):
         folder = os.path.join(self.tmp, "plain")
         os.makedirs(folder)
-        cachettl.set_ttl(os.environ, folder, "1h", "5m")
+        set_ttl(os.environ, folder, "1h", "5m")
         self.assertEqual(read_json(folder), {"promptCacheTtl": "1h", "subagentPromptCacheTtl": "5m"})
 
     def test_bad_values_and_folders_are_bad_input(self):
         path = self.worktree()
         for args in (("2h",), ("1h", "9m")):
             with self.assertRaises(address.BadInput):
-                cachettl.set_ttl(os.environ, path, *args)
+                set_ttl(os.environ, path, *args)
         with self.assertRaises(address.BadInput):
-            cachettl.set_ttl(os.environ, os.path.join(self.tmp, "absent"), "1h")
+            set_ttl(os.environ, os.path.join(self.tmp, "absent"), "1h")
         with self.assertRaises(address.BadInput):
-            cachettl.set_ttl(os.environ, path, "1h", None, self.tmp, None)  # --dir without --seat
+            set_ttl(os.environ, path, "1h", None, self.tmp, None)  # --dir without --seat
 
     def test_the_roster_row_records_the_value_and_a_missing_seat_writes_nothing(self):
         path = self.worktree()
@@ -348,11 +437,11 @@ class SetTests(gitfix.GitCase):
         with open(os.path.join(records, "roster"), "w") as fh:
             fh.write("seat name=a from=a\n")
         with self.assertRaises(roster.EditRefused):
-            cachettl.set_ttl(os.environ, path, "1h", None, records, "ghost")
+            set_ttl(os.environ, path, "1h", None, records, "ghost")
         self.assertFalse(os.path.exists(os.path.join(path, REL)))
-        cachettl.set_ttl(os.environ, path, "1h", "5m", records, "a")
+        set_ttl(os.environ, path, "1h", "5m", records, "a")
         self.assertEqual(roster.read(records).seat("a")["cache-ttl"], "1h,subagents=5m")
-        cachettl.set_ttl(os.environ, path, "unset", None, records, "a")
+        set_ttl(os.environ, path, "unset", None, records, "a")
         self.assertEqual(roster.read(records).seat("a")["cache-ttl"], "unset")
 
     def test_path_defaults_from_the_rows_worktree_and_a_mismatch_is_refused(self):
@@ -362,10 +451,10 @@ class SetTests(gitfix.GitCase):
         os.makedirs(records)
         with open(os.path.join(records, "roster"), "w") as fh:
             fh.write("seat name=a from=a worktree=%s\nseat name=b from=b\n" % a)
-        cachettl.set_ttl(os.environ, None, "1h", None, records, "a")
+        set_ttl(os.environ, None, "1h", None, records, "a")
         self.assertEqual(read_json(a)["promptCacheTtl"], "1h")
         with self.assertRaises(address.BadInput):
-            cachettl.set_ttl(os.environ, b, "1h", None, records, "a")
+            set_ttl(os.environ, b, "1h", None, records, "a")
         self.assertFalse(os.path.exists(os.path.join(b, REL)))
         self.assertNotIn("cache-ttl", roster.read(records).seat("b"))
 
@@ -375,10 +464,321 @@ class SetTests(gitfix.GitCase):
         os.makedirs(records)
         with open(os.path.join(records, "roster"), "w") as fh:
             fh.write("seat name=b from=b\n")
-        lines = cachettl.set_ttl(os.environ, path, "1h", None, records, "b")
+        lines = set_ttl(os.environ, path, "1h", None, records, "b")
         self.assertTrue([ln for ln in lines if "has no worktree=" in ln])
         with self.assertRaises(address.BadInput):
-            cachettl.set_ttl(os.environ, None, "1h", None, records, "b")
+            set_ttl(os.environ, None, "1h", None, records, "b")
+
+
+class ApplyTests(gitfix.GitCase):
+    """The plan/apply split, the prior-state record, the records lock and the races."""
+
+    def scene(self, name="repo", row=True):
+        path = self.repo(name)
+        records = os.path.join(self.tmp, "records")
+        os.makedirs(records, exist_ok=True)
+        if row:
+            with open(os.path.join(records, "roster"), "w") as fh:
+                fh.write("seat name=a from=a worktree=%s\n" % path)
+        return path, records
+
+    def state(self, path, records):
+        def text(p):
+            return slurp(p) if os.path.exists(p) else None
+        return {"settings": text(os.path.join(path, REL)), "roster": text(os.path.join(records, "roster")),
+                "exclude": text(os.path.join(path, ".git", "info", "exclude")),
+                "record": text(cachettl.record_path(os.environ, path)), "dirs": sorted(os.listdir(path))}
+
+    def plan_fp(self, path, records, ttl="1h", sub=None, idle=None, seat="a", own_path=None):
+        return fingerprint_of(cachettl.plan(os.environ, own_path, ttl, sub, records, seat, idle))
+
+    def assertStale(self, path, records, fp, **kw):
+        before = self.state(path, records)
+        args = dict(ttl="1h", sub=None, idle=None, seat="a", records=records, own_path=None)
+        args.update(kw)
+        with self.assertRaises(sm.Stale):
+            cachettl.apply(os.environ, args["own_path"], args["ttl"], args["sub"], args["records"], args["seat"],
+                           args["idle"], fp)
+        self.assertEqual(self.state(path, records), before)
+
+    def test_a_missing_or_malformed_fingerprint_is_refused_never_treated_as_no_check(self):
+        path, records = self.scene()
+        for fp in (None, "", "  ", "abc", "G" * 64, "A" * 64):
+            with self.subTest(fp=fp), self.assertRaises(address.BadInput):
+                cachettl.apply(os.environ, None, "1h", None, records, "a", None, fp)
+        self.assertFalse(os.path.exists(os.path.join(path, REL)))
+
+    def test_the_fingerprint_is_stable_and_apply_with_it_writes(self):
+        path, records = self.scene()
+        fp = self.plan_fp(path, records)
+        self.assertEqual(fp, self.plan_fp(path, records))
+        lines = cachettl.apply(os.environ, None, "1h", None, records, "a", None, fp)
+        self.assertTrue(lines[0].startswith("wrote "))
+        self.assertEqual(roster.read(records).seat("a")["cache-ttl"], "1h")
+
+    def test_each_input_class_that_changes_between_plan_and_apply_makes_apply_refuse_and_touch_nothing(self):
+        def settings_bytes(path, records):
+            write_json(path, {"theme": "dark"})
+
+        def settings_present_but_empty_object(path, records):
+            write_json(path, {})
+
+        def exclude_bytes(path, records):
+            with open(os.path.join(path, ".git", "info", "exclude"), "a") as fh:
+                fh.write("# other\n")
+
+        def row_worktree(path, records):
+            other = self.repo("other")
+            with open(os.path.join(records, "roster"), "w") as fh:
+                fh.write("seat name=a from=a worktree=%s\n" % other)
+
+        def row_cache_ttl(path, records):
+            with open(os.path.join(records, "roster"), "w") as fh:
+                fh.write("seat name=a from=a worktree=%s cache-ttl=5m\n" % path)
+
+        def record_appears(path, records):
+            os.makedirs(os.path.dirname(cachettl.record_path(os.environ, path)))
+            with open(cachettl.record_path(os.environ, path), "w") as fh:
+                json.dump({"folder": path, "prior": {"promptCacheTtl": "5m"}}, fh)
+
+        for name, mutate in (("settings bytes", settings_bytes), ("absent vs present", settings_present_but_empty_object),
+                             ("exclude bytes", exclude_bytes), ("row worktree", row_worktree),
+                             ("row cache-ttl", row_cache_ttl), ("record", record_appears)):
+            with self.subTest(name):
+                self.tearDown_scene()
+                path, records = self.scene()
+                fp = self.plan_fp(path, records, ttl="unset" if name == "absent vs present" else "1h")
+                mutate(path, records)
+                self.assertStale(path, records, fp, ttl="unset" if name == "absent vs present" else "1h")
+
+    def tearDown_scene(self):
+        for name in ("repo", "other", "records"):
+            full = os.path.join(self.tmp, name)
+            if os.path.exists(full):
+                import shutil
+                shutil.rmtree(full)
+
+    def test_a_managed_settings_file_that_appears_after_the_plan_makes_apply_refuse(self):
+        path, records = self.scene()
+        managed = os.path.join(self.tmp, "managed.json")
+        with mock.patch.object(cachettl.config, "managed_settings_path", return_value=managed):
+            fp = self.plan_fp(path, records)
+            with open(managed, "w") as fh:
+                fh.write("{}")
+            self.assertStale(path, records, fp)
+
+    def test_a_changed_request_does_not_ride_on_an_earlier_yes(self):
+        path, records = self.scene()
+        fp = self.plan_fp(path, records)
+        elsewhere = os.path.join(self.tmp, "records2")
+        os.makedirs(elsewhere)
+        other = self.repo("other")
+        with open(os.path.join(elsewhere, "roster"), "w") as fh:
+            fh.write("seat name=a from=a worktree=%s\n" % path)
+        for name, change in (("ttl", {"ttl": "5m"}), ("subagents", {"sub": "5m"}), ("idle", {"idle": "off"}),
+                             ("records folder", {"records": elsewhere}), ("folder", {"own_path": other})):
+            with self.subTest(name):
+                before = self.state(path, records)
+                kw = dict(change)
+                with self.assertRaises((sm.Stale, address.BadInput)):
+                    cachettl.apply(os.environ, kw.get("own_path"), kw.get("ttl", "1h"), kw.get("sub"),
+                                   kw.get("records", records), "a", kw.get("idle"), fp)
+                self.assertEqual(self.state(path, records), before)
+                self.assertFalse(os.path.exists(os.path.join(other, REL)))
+
+    def test_a_seat_row_that_moves_between_plan_and_apply_is_refused_and_the_old_folder_stays_untouched(self):
+        path, records = self.scene()
+        new = self.repo("moved")
+        fp = self.plan_fp(path, records)
+        r = roster.read(records)
+        roster.set_seat(r, "a", {"worktree": new})
+        roster.write_locked(records, r)
+        self.assertStale(path, records, fp)
+        self.assertFalse(os.path.exists(os.path.join(new, REL)))
+
+    def test_apply_resolves_the_seat_row_inside_the_records_lock(self):
+        path, records = self.scene()
+        fp = self.plan_fp(path, records)
+        order = []
+        real_prepare = cachettl.prepare
+
+        @contextlib.contextmanager
+        def spy_lock(folder, shared=False):
+            order.append("lock")
+            yield
+            order.append("unlock")
+
+        def spy_prepare(*a, **k):
+            order.append("prepare")
+            return real_prepare(*a, **k)
+
+        with mock.patch.object(cachettl.address, "locked", spy_lock), mock.patch.object(cachettl, "prepare", spy_prepare):
+            cachettl.apply(os.environ, None, "1h", None, records, "a", None, fp)
+        self.assertEqual(order, ["lock", "prepare", "unlock"])
+
+    def test_apply_waits_for_the_records_lock(self):
+        path, records = self.scene()
+        fp = self.plan_fp(path, records)
+        done = threading.Event()
+        held = threading.Event()
+        release = threading.Event()
+
+        def holder():
+            with cachettl.address.locked(records):
+                held.set()
+                release.wait(10)
+
+        def runner():
+            cachettl.apply(os.environ, None, "1h", None, records, "a", None, fp)
+            done.set()
+
+        h = threading.Thread(target=holder)
+        h.start()
+        self.assertTrue(held.wait(10))
+        r = threading.Thread(target=runner)
+        r.start()
+        self.assertFalse(done.wait(0.5))  # blocked on the lock the other holder has; nothing waited on but the lock
+        self.assertFalse(os.path.exists(os.path.join(path, REL)))
+        release.set()
+        h.join(10)
+        r.join(10)
+        self.assertTrue(done.is_set())
+        self.assertEqual(read_json(path)["promptCacheTtl"], "1h")
+
+    def test_apply_edit_refuses_a_link_planted_after_the_identity_check(self):
+        path = os.path.join(self.tmp, "folder")
+        os.makedirs(path)
+        target = os.path.join(path, REL)
+        expect = os.path.join(os.path.realpath(path), REL)
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(elsewhere)
+        os.symlink(elsewhere, os.path.join(path, ".claude"))  # appears after the check that saw no file
+        with self.assertRaises(sm.Changed):
+            sm.apply_edit(target, None, "{}\n", sm.verify_json("{}\n"), managed=[], expect_real=expect)
+        self.assertEqual(os.listdir(elsewhere), [])
+
+    def test_the_run_hands_apply_edit_the_real_path_it_checked(self):
+        path, records = self.scene()
+        fp = self.plan_fp(path, records)
+        with mock.patch.object(sm, "apply_edit", wraps=sm.apply_edit) as spy:
+            cachettl.apply(os.environ, None, "1h", None, records, "a", None, fp)
+        self.assertEqual(spy.call_args.kwargs["expect_real"], os.path.join(os.path.realpath(path), REL))
+
+    # ---------------------------------------------------------------------------------------- the prior-state record
+
+    def test_unset_keeps_a_one_hour_the_person_set_by_hand_before_this_command_set_1h(self):
+        path, records = self.scene()
+        write_json(path, {"promptCacheTtl": "1h", "subagentPromptCacheTtl": "1h", "theme": "dark"})
+        set_ttl(os.environ, path, "1h")
+        self.assertTrue(os.path.exists(cachettl.record_path(os.environ, path)))  # an apply that changes nothing records
+        lines = set_ttl(os.environ, path, "unset")
+        self.assertEqual(read_json(path), {"promptCacheTtl": "1h", "subagentPromptCacheTtl": "1h", "theme": "dark"})
+        self.assertFalse([ln for ln in lines if "no record" in ln])
+        self.assertFalse(os.path.exists(cachettl.record_path(os.environ, path)))
+
+    def test_unset_returns_each_key_to_what_it_was_and_the_record_is_never_overwritten(self):
+        path, records = self.scene()
+        write_json(path, {"promptCacheTtl": "5m"})
+        set_ttl(os.environ, path, "1h")
+        set_ttl(os.environ, path, "5m", "1h")  # a second apply: the record of the first stays
+        self.assertEqual(json.loads(slurp(cachettl.record_path(os.environ, path)))["prior"], {"promptCacheTtl": "5m"})
+        set_ttl(os.environ, path, "unset")
+        self.assertEqual(read_json(path), {"promptCacheTtl": "5m"})  # main back, subagents (absent) removed
+        self.assertFalse(os.path.exists(cachettl.record_path(os.environ, path)))
+
+    def test_idle_compaction_is_put_back_by_a_reset_and_a_value_set_since_stays(self):
+        for before, hand in ((True, None), (None, None), (None, True)):
+            with self.subTest(before=before, hand=hand):
+                self.tearDown_scene()
+                path, records = self.scene()
+                write_json(path, {} if before is None else {"idleCompaction": before})
+                set_ttl(os.environ, path, "1h", idle_compaction="off")
+                self.assertIs(read_json(path)["idleCompaction"], False)
+                if hand is not None:
+                    data = read_json(path)
+                    data["idleCompaction"] = hand
+                    write_json(path, data)
+                lines = set_ttl(os.environ, path, "unset")
+                expect = {} if before is None and hand is None else {"idleCompaction": hand if hand is not None else before}
+                self.assertEqual(read_json(path), expect)
+                self.assertFalse([ln for ln in lines if "idleCompaction=false stays" in ln])
+
+    def test_unset_with_no_record_removes_the_ttl_keys_names_them_and_leaves_idle_compaction(self):
+        path, records = self.scene()
+        write_json(path, {"promptCacheTtl": "1h", "subagentPromptCacheTtl": "5m", "idleCompaction": False})
+        lines = set_ttl(os.environ, path, "unset")
+        self.assertEqual(read_json(path), {"idleCompaction": False})
+        notes = [ln for ln in lines if ln.startswith("note:")]
+        self.assertIn('note: removed promptCacheTtl="1h", which this command has no record of writing', notes)
+        self.assertIn('note: removed subagentPromptCacheTtl="5m", which this command has no record of writing', notes)
+        self.assertTrue([ln for ln in notes if ln.startswith("note: idleCompaction=false stays")])
+        self.assertFalse(os.path.exists(cachettl.record_path(os.environ, path)))
+
+    def test_idle_compaction_off_without_1h_is_refused(self):
+        path, records = self.scene()
+        for ttl in ("5m", "unset"):
+            with self.assertRaises(address.BadInput):
+                cachettl.plan(os.environ, path, ttl, None, None, None, "off")
+        self.assertFalse(os.path.exists(os.path.join(path, REL)))
+
+    def test_unset_on_a_folder_with_no_file_creates_nothing(self):
+        path, records = self.scene()
+        lines = set_ttl(os.environ, path, "unset")
+        self.assertTrue(lines[0].startswith("unchanged"))
+        self.assertFalse(os.path.exists(os.path.join(path, ".claude")))
+        self.assertFalse(os.path.exists(cachettl.record_path(os.environ, path)))
+
+    def test_a_record_that_is_not_ours_is_refused_not_ignored(self):
+        path, records = self.scene()
+        os.makedirs(os.path.dirname(cachettl.record_path(os.environ, path)))
+        with open(cachettl.record_path(os.environ, path), "w") as fh:
+            fh.write("not json")
+        with self.assertRaises(sm.Refused):
+            cachettl.plan(os.environ, path, "1h")
+
+    # ------------------------------------------------------------------------------------- what the run checks first
+
+    def test_an_exclude_file_that_cannot_be_written_stops_the_run_before_the_settings_and_each_rerun_agrees(self):
+        if os.geteuid() == 0:
+            self.skipTest("root writes through a 0444 file")
+        path, records = self.scene()
+        exclude = os.path.join(path, ".git", "info", "exclude")
+        os.chmod(exclude, 0o444)
+        self.addCleanup(os.chmod, exclude, 0o644)
+        for _ in range(2):
+            with self.assertRaises(sm.Refused) as ctx:
+                set_ttl(os.environ, path, "1h", None, records, "a")
+            self.assertIn("not writable", str(ctx.exception))
+            self.assertFalse(os.path.exists(os.path.join(path, REL)))
+            self.assertNotIn("cache-ttl", roster.read(records).seat("a"))
+        os.chmod(exclude, 0o644)
+        set_ttl(os.environ, path, "1h", None, records, "a")
+        self.assertEqual(gitfix.git(path, "status", "--porcelain").stdout, "")
+
+    def test_a_roster_that_cannot_be_written_stops_the_run_before_the_settings(self):
+        if os.geteuid() == 0:
+            self.skipTest("root writes through a 0444 file")
+        path, records = self.scene()
+        os.chmod(os.path.join(records, "roster"), 0o444)
+        with self.assertRaises(sm.Refused):
+            set_ttl(os.environ, path, "1h", None, records, "a")
+        self.assertFalse(os.path.exists(os.path.join(path, REL)))
+
+    def test_the_partial_message_says_what_the_run_did_to_the_settings(self):
+        path, records = self.scene()
+        write_json(path, {"promptCacheTtl": "1h", "subagentPromptCacheTtl": "1h"})
+        with mock.patch.object(sm, "add_exclude_line", side_effect=sm.WriteFailed("boom")):
+            with self.assertRaises(cachettl.Partial) as ctx:
+                set_ttl(os.environ, path, "1h")
+        self.assertEqual(str(ctx.exception), "settings unchanged; exclude not: boom")
+
+    def test_an_idle_only_change_is_named_in_what_the_run_prints(self):
+        path, records = self.scene()
+        set_ttl(os.environ, path, "1h")
+        lines = set_ttl(os.environ, path, "1h", idle_compaction="off")
+        text = "\n".join(lines)
+        self.assertTrue(lines[0].startswith("wrote "))
+        self.assertIn('+  "idleCompaction": false', text)
 
 
 class CheckTests(gitfix.GitCase):
@@ -396,6 +796,9 @@ class CheckTests(gitfix.GitCase):
         path = os.path.join(self.tmp, "seat")
         os.makedirs(path)
         return path
+
+    def test_the_folder_name_mapping_is_pinned_by_a_literal(self):
+        self.assertEqual(cachettl.project_dir_name("/tmp/a.b_c"), "-tmp-a-b-c")
 
     def test_the_buckets_are_tallied_apart_and_a_streamed_message_counts_once(self):
         folder = self.folder()
@@ -490,39 +893,64 @@ class CliTests(gitfix.GitCase):
 
     def test_bad_input_is_one_line_and_exit_2(self):
         path = self.repo()
-        for args in (["set", "--path", path, "--ttl", "2h"], ["set", "--path", path, "--ttl", "1h", "--subagents", "x"],
-                     ["set", "--path", os.path.join(self.tmp, "absent"), "--ttl", "1h"],
-                     ["set", "--path", path, "--ttl", "1h", "--seat", "a"], ["check", "--path", path, "--since", "x"], ["check", "--path", path, "--since", "2026-12-14T10:00:00"],
-                     ["set", "--path", path], ["set", "--ttl", "1h"],
-                     ["set", "--path", path, "--ttl", "1h", "--idle-compaction", "on"], ["bogus"]):
+        for args in (["plan", "--path", path, "--ttl", "2h"], ["plan", "--path", path, "--ttl", "1h", "--subagents", "x"],
+                     ["plan", "--path", os.path.join(self.tmp, "absent"), "--ttl", "1h"],
+                     ["plan", "--path", path, "--ttl", "1h", "--seat", "a"], ["check", "--path", path, "--since", "x"],
+                     ["check", "--path", path, "--since", "2026-12-14T10:00:00"],
+                     ["plan", "--path", path], ["plan", "--ttl", "1h"], ["set", "--path", path, "--ttl", "1h"],
+                     ["plan", "--path", path, "--ttl", "1h", "--idle-compaction", "on"],
+                     ["plan", "--path", path, "--ttl", "5m", "--idle-compaction", "off"],
+                     ["plan", "--path", path, "--ttl", "unset", "--idle-compaction", "off"],
+                     ["plan", "--path", path, "--ttl", "1h", "--fingerprint", "0" * 64],
+                     ["apply", "--path", path, "--ttl", "1h"], ["apply", "--path", path, "--ttl", "1h", "--fingerprint", ""],
+                     ["apply", "--path", path, "--ttl", "1h", "--fingerprint", "abc"], ["bogus"]):
             with self.subTest(args=args):
                 proc = self.run_cli(*args)
                 self.assertEqual(proc.returncode, 2, proc.stderr)
                 self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
                 self.assertNotIn("Traceback", proc.stderr)
+        self.assertFalse(os.path.exists(os.path.join(path, REL)))
 
-    def test_set_then_check_end_to_end(self):
+    def plan_and_apply(self, *args):
+        plan = self.run_cli("plan", *args)
+        self.assertEqual(plan.returncode, 0, plan.stderr)
+        fp = fingerprint_of(plan.stdout.splitlines())
+        return plan, self.run_cli("apply", *(list(args) + ["--fingerprint", fp]))
+
+    def test_plan_apply_then_check_end_to_end(self):
         path = self.repo()
-        proc = self.run_cli("set", "--path", path, "--ttl", "1h")
+        plan, proc = self.plan_and_apply("--path", path, "--ttl", "1h")
+        self.assertIn("plan (nothing is written)", plan.stdout)
         self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('+  "promptCacheTtl": "1h"', proc.stdout)  # the real run prints the diff too
         self.assertEqual(read_json(path)["subagentPromptCacheTtl"], "1h")
         proc = self.run_cli("check", "--path", path)
         self.assertEqual(proc.returncode, 1)
         self.assertIn("no session transcript", proc.stdout)
+
+    def test_a_stale_fingerprint_is_exit_5_and_touches_nothing(self):
+        path = self.repo()
+        plan = self.run_cli("plan", "--path", path, "--ttl", "1h")
+        write_json(path, {"theme": "dark"})
+        before = slurp(os.path.join(path, REL))
+        proc = self.run_cli("apply", "--path", path, "--ttl", "1h", "--fingerprint", fingerprint_of(plan.stdout.splitlines()))
+        self.assertEqual(proc.returncode, 5, proc.stderr)
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertEqual(slurp(os.path.join(path, REL)), before)
 
     def test_a_symlinked_exclude_file_is_one_line_exit_1_and_the_settings_stay_unchanged(self):
         path = self.repo()
         exclude = os.path.join(path, ".git", "info", "exclude")
         os.replace(exclude, exclude + ".real")
         os.symlink(exclude + ".real", exclude)
-        proc = self.run_cli("set", "--path", path, "--ttl", "1h")
+        proc = self.run_cli("plan", "--path", path, "--ttl", "1h")
         self.assertEqual(proc.returncode, 1, proc.stderr)
         self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
         self.assertFalse(os.path.exists(os.path.join(path, REL)))
 
     def test_plan_prints_and_writes_nothing(self):
         path = self.repo()
-        proc = self.run_cli("set", "--path", path, "--ttl", "1h", "--plan")
+        proc = self.run_cli("plan", "--path", path, "--ttl", "1h")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("plan (nothing is written)", proc.stdout)
         self.assertFalse(os.path.exists(os.path.join(path, REL)))
@@ -531,9 +959,37 @@ class CliTests(gitfix.GitCase):
         path = self.repo()
         records = os.path.join(self.tmp, "records")
         os.makedirs(records)
-        proc = self.run_cli("set", "--path", path, "--ttl", "1h", "--dir", records, "--seat", "ghost")
+        proc = self.run_cli("plan", "--path", path, "--ttl", "1h", "--dir", records, "--seat", "ghost")
         self.assertEqual(proc.returncode, 3, proc.stderr)
         self.assertFalse(os.path.exists(os.path.join(path, REL)))
+
+    def test_the_partial_branch_prints_what_was_done_one_line_on_stderr_and_exits_1(self):
+        path = self.repo()
+        records = os.path.join(self.tmp, "records")
+        os.makedirs(records)
+        with open(os.path.join(records, "roster"), "w") as fh:
+            fh.write("seat name=a from=a worktree=%s\n" % path)
+        args = ["--ttl", "1h", "--dir", records, "--seat", "a"]
+        plan = self.run_cli("plan", *args)
+        fp = fingerprint_of(plan.stdout.splitlines())
+        # a child process, so the failure is injected into a clean import of the bin, not into modules a test shard shares
+        boot = ("import sys, importlib.machinery, importlib.util\n"
+                "sys.dont_write_bytecode = True\n"  # an extensionless bin would be cached, keyed on mtime and size
+                "sys.path.insert(0, sys.argv[1] + '/lib')\n"
+                "from orchlib import roster\n"
+                "def boom(*a, **k):\n"
+                "    raise OSError('disk full')\n"
+                "roster.write_locked = boom\n"
+                "loader = importlib.machinery.SourceFileLoader('orch_cache_ttl', sys.argv[2])\n"
+                "module = importlib.util.module_from_spec(importlib.util.spec_from_loader('orch_cache_ttl', loader))\n"
+                "loader.exec_module(module)\n"
+                "sys.exit(module.main(sys.argv[3:]))\n")
+        proc = subprocess.run([sys.executable, "-c", boot, PLUGIN, CLI, "apply"] + args + ["--fingerprint", fp],
+                              capture_output=True, text=True, env=dict(os.environ), stdin=subprocess.DEVNULL, timeout=60)
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn("wrote ", proc.stdout)
+        self.assertEqual(proc.stderr.strip(), "orch-cache-ttl: settings written; roster not: disk full")
+        self.assertEqual(read_json(path)["promptCacheTtl"], "1h")
 
 
 if __name__ == "__main__":
