@@ -19,30 +19,43 @@ machine, and a gate that can never clear teaches everyone to ignore it, which is
 processes names nx. A real Nx run does: its nx process is alive for the whole run, so the run is seen even though the
 test runner or compiler it starts is not matched on its own.
 
-Of the processes that name nx, the excludes drop dev servers, the Nx MCP server and Nx's read-only commands. They read
-the command line's words, not a fragment of a word, and not Nx's own parse of the command line:
+## Which runs hold the lane
 
-- A dev server: `serve` or `serve-static` as the command right after `nx` (`nx serve web`, `pnpm exec nx serve web`),
-  as the target after a `:` (`nx run web:serve`), or as the one target of `-t` (`nx run-many -t serve`).
-- The Nx MCP server: `nx mcp`. (The `nx-mcp` program does not name nx, so it is never matched.)
-- A read-only command: `nx show` (every subcommand, with or without `--affected`), `nx graph` and its alias
-  `nx dep-graph` (with `--file=...`, or bare, which serves a page and is long-running like a dev server), `nx report`
-  and `nx --version` as the last word. They build the project graph, which can start a daemon and its plugin workers,
-  but start no task workers, so they do not compete with a build for memory. The exclude sits in the matcher, not in
-  `nx_wait_ignore`: that setting is replaced by a user's own value, and a script that names no nx can spawn
-  `nx show projects --affected`, which other sessions' waits would otherwise count as a holder. Unlike the excludes
-  above, it holds only when **every** nx word in the text or argv is followed by one of these words, so a line whose
-  only nx use is read-only (`nx graph --file=g.json`, `pnpm test --list=$(nx show projects)`) is exempt, and any other nx
-  use beside it keeps the line a lane user.
+Of the processes that name nx, a run holds the lane only when one of its **targets is on the list**: build, format,
+lint, test and typecheck, plus the names in `ORCH_NX_LANE_TARGETS`. `nx reset` holds too: it deletes the cache or stops
+the daemon a run uses. Everything else runs without waiting and does not hold the lane by its own targets: dev servers
+of any name (`serve`, `dev`, `preview`, `serve-static`), storybook, `nx watch`, `nx graph`, `nx show`, `nx report`,
+`nx mcp`, and custom targets (a server can still hold while it runs a listed build below it: the last bullet). One rule
+(`lib/nxtargets.py`) reads both a running process's argv and the wait hook's Bash call text:
 
-So `nx build serve`, `nx run serve:build`, `nx build serve-utils` and `nx build nx-mcp` are lane users, and the lane
-waits for them. So are `nx run show:build`, `nx build graph`, `nx run-many -t show`, `nx --verbose show projects`,
-`nx show projects; nx build web` and `nx run-many -t build --projects=$(nx show projects)`: a project or target named
-`show` or `graph`, an option before the command, or a task run beside a read-only command is never hidden by it.
+- `nx <target> <project>`, `nx <project>:<target>` and `nx run <project>:<target>[:<config>]` read the target. In a
+  `<project>:<target>` word only the part after the `:` counts, so a project named like a target (`nx test-app:serve`)
+  is free; Nx's own `format:check` and `format:write` are the exception. Nx's aliases count (`nx t web` is test). A name after a listed target and a `:` is listed (`format:check`,
+  `build:production`), and so is one after a listed target and a dash (`build-storybook`, `build-deps`, `test-ci`,
+  `lint-fix`).
+- `run-many` and `affected` read every value of `-t`, `--target` and `--targets`: a run holds if **any** is listed, so
+  `nx run-many -t serve,lint` holds (lint) and `nx serve web` does not.
+- **Fail safe:** a run whose targets cannot be read holds, and `busy` says why: `affected` or `run-many` with no `-t`, a
+  target that is a variable or a substitution (`nx $T web`, `nx run web:$T`), `nx exec`, `nx run` with no
+  `<project>:<target>`, and an nx run by `xargs` or `parallel` (they add words the text does not show). A wrong "free"
+  costs a build killed for memory; a wrong "held" costs a wait.
+- **A server's hidden build:** a run that reads free still holds while a process below it runs a listed Nx task. A
+  server target that depends on a build (`preview` on a Vite project, `serve-static` with a `buildTarget`) holds while
+  that build runs and frees the lane once only the server runs. The task is read from the process's environment
+  (`NX_TASK_TARGET_TARGET`, which Nx sets on every task process it starts), never from the project graph.
 
-A dev server started with other targets holds the lane: `nx run-many -t serve,lint` runs a lint as well, so it is a
-lane user, and so is the long-running serve that comes with it. `--target=serve` holds it too. Start a dev server on
-its own (`nx serve web`), or exclude it as below.
+So `nx build serve`, `nx run serve:build`, `nx build graph` and `nx show projects; nx build web` hold: a project named
+like a free command, or a free command beside a build, never hides the build.
+
+**Adding a target.** Set `ORCH_NX_LANE_TARGETS` in `settings.json`'s `env` block (names separated by commas or blanks),
+then restart the sessions:
+
+```json
+{ "env": { "ORCH_NX_LANE_TARGETS": "e2e component-test" } }
+```
+
+It only adds: a default is never removed. Each session judges every worktree's runs by its own list, so set it in the
+user settings file, the same on every session; a repo's own `settings.json` would make only that repo's waits wait.
 
 ## Why the lane exists
 
@@ -58,8 +71,12 @@ do not run Nx side by side.
 Use the one-line calls, from any worktree:
 
 - `orch-nx-lane run -- <command>`: takes the machine-wide lock, waits until no other Nx run is active, runs the
-  command, releases the lock, and exits with the command's status. This is the call to reach for.
-- `orch-nx-lane busy`: exit 0 and a list of every matched process when the lane is busy, exit 1 when it is free.
+  command, releases the lock, and exits with the command's status. This is the call to reach for. The one exception:
+  a command that is exactly one Nx invocation that holds no listed target (`nx serve web`, `nx e2e web-e2e`) runs at
+  once, without the lock, and says so on stderr: it does not queue, so a server's build is not kept in turn either
+  (the known limits below).
+- `orch-nx-lane busy`: exit 0 and a list of every process that holds the lane (§ Which runs hold the lane) when it is
+  busy, exit 1 when it is free.
   Each holder is printed as its pid and argv, then `cwd <dir>`: the worktree it runs in, read from `/proc` or `lsof`.
   With more than one slot it ends with `slots: <jobs> of <N> in use`, busy or free.
 - `orch-nx-lane wait [--timeout <s>]`: block until the lane is free. While it waits it names the holders, with their
@@ -95,16 +112,19 @@ variable). Set it in `settings.json`'s `env` block, which reaches Bash calls and
   and says so on stderr.
 - Only a node process whose argv names nx counts. What nx starts (a test runner, a compiler, a dev server) is not
   matched on its own, so a worker that outlives its nx process (nx was killed and the worker was not) is not seen.
-- A long-lived node process whose argv names nx and is not excluded holds the lane: `nx watch`, a
-  storybook-style server (`nx storybook`), a tool given a word `nx` or a path ending in `/nx`, and a dev server the
-  excludes do not read as one (a target with another name, `nx dev web`, or an option before serve,
-  `nx --verbose serve web`). The excludes name only `serve`, `serve-static`, `mcp`, `show`, `graph`, `dep-graph`, `report`
-  and `--version`, so `nx storybook` is counted. Exclude it.
-- The excludes read words, so a few builds started outside the lane are hidden as dev servers: a word `nx` before
-  `serve` or `mcp` anywhere (`nx test nx serve`), a `<x>:serve` word after a space (`--configuration a:serve`), and a
-  second `-t` after the first (`nx run-many -t serve -t lint`). A build run through the lane still holds the lock.
-  A wrapper (`bash -c`, `ssh`, a `( ... )` group) decides as the command it runs typed on its own, so each miss above is
-  a miss inside a wrapper too. The exceptions are decided as the line is written: a payload that ends in a bare
+- A listed target in watch mode (`nx test web --watch`, `nx run web:test:watch`) holds for its whole life, and so do a
+  listed dependency a server runs in watch mode (Nx continuous tasks) and a long-lived watcher named `build-*` or
+  `test-*` (a dash name). Name watchers otherwise, or exclude them (`--exclude`, `nx_wait_ignore`).
+- Text cannot show a target's `dependsOn`, so `nx preview web` does not wait before it starts; it holds once its build
+  runs. A run that starts while the server's build task is alive waits for it; the graph phase before that task and any
+  gap between tasks are free. Wrapping a server target in `orch-nx-lane run` does not queue its build either (a free run
+  takes no lock). To keep the build in turn, build through the lane first (`orch-nx-lane run -- nx build web`), then
+  start the server: its build is then a cache hit.
+- A task Nx runs inside its own process (no child process, or batch mode, whose tasks carry no target) is not seen, and
+  on macOS neither is a task made only of the system's own binaries (`ps` shows no environment for them).
+- Off-list names run free even when they are heavy (`e2e`, `component-test`): add them to `ORCH_NX_LANE_TARGETS`.
+- A wrapper (`bash -c`, `ssh`, a `( ... )` group) decides as the command it runs typed on its own. The exceptions are
+  decided as the line is written: a payload that ends in a bare
   `nx`, a nesting more than four deep, a wrapper that is not the call's only piece (it is piped on, or sits in a list
   with other commands, so the outer call may run what it prints or writes), a wrapper inside a payload that holds other
   pieces (`bash -c "cd app && bash -c 'nx run web:serve'"` still waits), and a wrapper with a word that runs on this
@@ -132,26 +152,28 @@ The preset can make a Bash call that runs Nx wait for the lane before it starts.
 preset never blocks a Bash call by itself. Turn it on with `/plugin configure` for `orchestrator-nx`
 (`nx_wait_enabled` = true), or with `claude plugin configure`.
 
-What it does: a PreToolUse hook on Bash. When the command text names nx (the same test as the lane, read through
-`orch-nx-lane names-nx`), or matches `nx_wait_extra_match` (an extended regex, empty by default; set `^git (commit|push)`
-where commit hooks run Nx), it calls `orch-nx-lane wait --timeout <nx_wait_seconds>` (default 60, capped below the
-hook's own 90 s timeout). The lane clear: the call runs. Still held when the wait ends: the call is **blocked** and the
-message names the holders and says to retry with `orch-nx-lane run -- <command>`. A part of the command already wrapped
-in `orch-nx-lane run` or `orch-lane run` passes through. If the hook itself breaks (the lane tool is missing, a bad
-regex), the call runs and a note says why. It waits and never locks.
+What it does: a PreToolUse hook on Bash. When the command text holds the lane (the rule in § Which runs hold the lane,
+read through `orch-nx-lane names-nx`), or matches `nx_wait_extra_match` (an extended regex, empty by default; set
+`^git (commit|push)` where commit hooks run Nx), it calls `orch-nx-lane wait --timeout <nx_wait_seconds>` (default 60,
+capped below the hook's own 90 s timeout). The lane clear: the call runs. Still held when the wait ends: the call is
+**blocked**, and the message says why the call holds the lane, names the holders and says to retry with
+`orch-nx-lane run -- <command>`. A part of the command already wrapped in `orch-nx-lane run` or `orch-lane run` passes
+through. If the hook itself breaks (the lane tool is missing, a bad regex, a lane check that never once succeeded during
+the wait), the call runs and a note says why. It waits and never locks.
 
 ### `nx_wait_ignore`: light commands that skip the lane
 
 **Anything listed bypasses the lane. Only an uncached, dependency-free, short target belongs there** (a script run
-through `nx:run-commands` with `cache: false` and no `dependsOn`, such as `nx run tools:check` or `nx run api:script`).
+through `nx:run-commands` with `cache: false` and no `dependsOn`, such as `nx run tools:lint` over a few files).
 A heavy target on the list brings back the memory contention the lane exists to prevent: ignored runs never wait, and
-nobody waits for them.
+nobody waits for them. An off-list target never waits anyway, so the setting only trims runs that would hold the lane: a
+listed target, an added one, or a watcher named `build-*` or `test-*`.
 
 `nx_wait_ignore` is an extended regex over a command piece, empty by default, set like the other options. It does two
 things:
 
-- **Waiter side (the hook):** a Bash call whose every Nx-naming piece matches it does not wait. One piece that does not
-  match (`nx run tools:check && nx build web`) still waits, and an ignored run inside a wrapper (`ssh host '...'`) is
+- **Waiter side (the hook):** a Bash call whose every piece that holds the lane matches it does not wait. One holding
+  piece that does not match (`nx run tools:lint && nx build web`) still waits, and an ignored run inside a wrapper (`ssh host '...'`) is
   judged part by part, so a heavy run beside it still waits. It also wins over `nx_wait_extra_match`.
 - **Holder side:** the hook calls `orch-nx-lane wait --exclude-regex <the setting>`, so a running process whose argv
   matches is not counted as a holder, and one short ignored run never makes another call wait. That is the lane's
@@ -162,12 +184,12 @@ Writing the regex: the hook reads it with `grep -E` over the command piece, the 
 write it for both.
 
 - A target runs as `pnpm exec nx run x:y` (launcher) and as a child `node .../nx.js run x:y`. A pattern that says
-  `nx run` misses the child, which then holds the lane. Write `nx([.]js)? run tools:check( |$)`.
-- End a word with `( |$)`, not `\b` (awk has no `\b`). `( |$)` also keeps `tools:check` from ignoring `tools:checkall`.
+  `nx run` misses the child, which then holds the lane. Write `nx([.]js)? run tools:lint( |$)`.
+- End a word with `( |$)`, not `\b` (awk has no `\b`). `( |$)` also keeps `tools:lint` from ignoring `tools:lint-all`.
 - Stay in plain POSIX extended syntax: no `\s`, `\d`, `\w`, `\b` and no `{n}` intervals. grep and the lane's awk read
   those differently, so the hook could ignore a call while the lane still counts its process (or the reverse).
 - The pattern is unanchored over the whole argv in the lane, so a heavy process that merely contains the ignored text
-  (`nx build web --note "nx run tools:check"`) is excluded from holder counting too. In the hook the same call still
+  (`nx build web --note "nx run tools:lint"`) is excluded from holder counting too. In the hook the same call still
   waits, because the text is judged part by part (cut at `;`, `&`, `|`, parentheses, quotes and redirections).
 - A pattern that matches every command (`a|`, `.*`) is refused with a note, since it would turn the lane off.
 - Anchors (`^`) differ: a piece starts at the command, an argv starts at `node`. Prefer an unanchored pattern.
@@ -175,8 +197,9 @@ write it for both.
   setting itself.
 
 **A manual `orch-nx-lane busy` or `wait` does not read the setting.** The hook reads it from its own environment; a
-plugin's options are not reliably exported to a `bin/` command run by the Bash tool (`docs/platform-notes.md` § userConfig delivery). Pass the same text yourself: `orch-nx-lane busy --exclude-regex '<the pattern>'`. `orch-nx-lane run` always
-queues, ignored target or not.
+plugin's options are not reliably exported to a `bin/` command run by the Bash tool (`docs/platform-notes.md` § userConfig delivery). Pass the same text yourself: `orch-nx-lane busy --exclude-regex '<the pattern>'`. `orch-nx-lane run` queues
+every run that holds the lane, ignored or not; a command that is one Nx invocation reading free (`nx serve web`) runs at
+once without the lock and says so.
 
 Known limits:
 
@@ -186,7 +209,7 @@ Known limits:
   for the build.
 - It skips text that only mentions Nx. A piece whose program is on a short data list (`cat`, `tee`, `echo`, `printf`,
   `grep`, `ls`, `cd`, `orch-inbox`, `orch-questions`, `orch-workspace-mark`, `orch-notify` with `scope` or `match` (not `send`, which copies a file the call may have written), `gh` with a built-in command group (`pr`, `issue`, `api`...; an extension or alias is not data), and `git` with `status`, `add`, `commit`, `log`, `diff`, `push` and similar
-  subcommands, but not `config`, which can define an alias that runs Nx) is dropped before the match, so `git commit -m "fix nx cache"` and `grep -rn nx docs/` pass. A heredoc
+  subcommands, but not `config`, which can define an alias that runs Nx) is dropped before the match, so `git commit -m "fix nx build"` and `grep -rn 'nx build' docs/` pass. A heredoc
   body is dropped when its owner is on that list (`cat > f <<'EOF'`), and so is the commit-message and pull-request
   body idiom `"$(cat <<'EOF' ... EOF )"`. Everything else is matched as before, including `docker exec c nx build` and
   `ssh host nx build`.
@@ -225,20 +248,21 @@ Known limits:
   call. Retrying through `orch-nx-lane run -- <command>` also works, but queues a plain write behind a long Nx run.
 - `nx` written straight after `$(`, a backtick, `(`, a quote or a backslash (`echo $(nx build)`, `bash -c "nx build"`)
   is a run and waits: the hook puts a blank after each of those before the match, so a quoted or parenthesised mention
-  such as `(nx cloud)` or `'nx cloud'` in text that is not on the data list waits too.
+  such as `(nx build)` or `'nx build'` in text that is not on the data list waits too.
 - The match also reads each kept line, and its lead-in copy, cut at `;`, `&` and `|` inside quotes too, so a dev
   server and a build in one quoted string (`bash -c 'cd x && nx serve web && nx build'`,
   `ssh host "nx build web && nx serve web"`) wait for the build. A part that opens a substitution it does not
   close (`--projects="$(cat p | tr a b)"`), or ends in a bare `nx` (a regex such as `sed -n '/nx|turbo/p' f`,
   `pkill -f "nx.js|vite"`), is not used. A cut adds lines and removes none, so it never hides a run; only a wrapper line is replaced, by its
-  payload (see the known misses above). A bracket or a backtick is
+  payload (see the wrapper limit above). A bracket or a backtick is
   not a cut point, so a scope (`git commit -m "fix(nx): x"`) does not wait, and neither is a quote, so a quoted
   `"nx"` (a JSON key) does not wait. Not seen: a bare `nx` with no arguments (it prints help) closed by a quote, a
   bracket or a backtick (`bash -c "nx"`, `(nx)`, `echo $(nx)`).
 - Wait-then-run is not atomic: two waiters can both see the lane clear and both start. Use `orch-nx-lane run` for the
   guarantee.
 - A background Bash call is waited for when it starts, not while it runs.
-- `wait` watches processes that name nx, not the lane's lock, so a holder that is not an nx process is not waited for.
+- `wait` watches the processes that hold the lane (§ Which runs hold the lane), not the lane's lock, so a holder that is
+  not an nx process is not waited for.
 
 ## A `git commit` is a lane user
 
@@ -318,7 +342,8 @@ A single-repetition difference on a machine shared with other sessions cannot be
 | Mistake | Why it fails |
 | --- | --- |
 | Starting a second Nx command "because it is only a lint" | It still starts a daemon and a worker pool; memory is shared. |
-| Waiting on a `busy` holder that is an idle dev server | It never exits. Exclude it. |
+| Waiting on a `busy` holder that is a watcher (`nx test web --watch`, a `build-*` watcher) | It never exits. Exclude it (`--exclude`, `nx_wait_ignore`). |
+| Wrapping a server target in `orch-nx-lane run` to queue its build | A free run takes no lock. Build through the lane first, then start the server. |
 | Re-running with the cache off to "be sure" | A hit already names the original passing run. |
 | Calling a gate passed because the batch exited 0 | A batch with no resolved projects exits 0 too. Assert the task count is above 0 |
 | `--fix` on a `run-many` that includes typecheck | It is passed through to the compiler. Fix in a separate lint run |

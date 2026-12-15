@@ -510,8 +510,8 @@ throwaway PR for the mergeability sequence; the raw runs are not kept in this re
 
 Probed in the isolated config, Claude Code 2.1.328, with a throwaway plugin hook loaded in place (`--plugin-dir`): a
 variable in `settings.json`'s `env` block is seen by a Bash tool call and by a plugin PreToolUse hook (`CLAUDE_CONFIG_DIR`
-was the control, present in both). That is how `ORCH_NX_LANE_SLOTS` reaches `orch-nx-lane` from a Bash call and from the
-wait hook. An installed (not in-place) hook was not probed separately.
+was the control, present in both). That is how `ORCH_NX_LANE_SLOTS` and `ORCH_NX_LANE_TARGETS` reach `orch-nx-lane`
+from a Bash call and from the wait hook. An installed (not in-place) hook was not probed separately.
 
 ## Additional directories (probed on 2.1.345)
 

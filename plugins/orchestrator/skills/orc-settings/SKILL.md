@@ -90,10 +90,11 @@ Say what this group allows and what keeps asking. Allowed, each as `Bash(orch-<c
 `notify send` (they change who holds the address, withdraw a question, set the notification mode or message another
 session), `questions hook-sync` and `inbox waiting hook-sync` (only hooks run them: they file and answer questions
 or move a seat's waiting state for the session a payload on stdin names, and a command line can write that
-payload), `migrate keep` and `migrate unkeep` (they end or
-bring back a session-start notice), `resume-pointer` (setting a pointer tells the next session started by a /clear
-in that project to read a file and continue from it), `unmark` (it switches a session's hooks off, the Paradev close
-guard included; the mark command's old remove flag is now bad input naming it), and every roster verb that writes: `roster add`, `roster set`,
+payload), `nx-lane filter` (only the lane's own process check runs it, as its child), `migrate keep` and
+`migrate unkeep` (they end or bring back a session-start notice), `resume-pointer` (setting a pointer tells the next
+session started by a /clear in that project to read a file and continue from it), `unmark` (it switches a session's
+hooks off, the Paradev close guard included; the mark command's old remove flag is now bad input naming it), and every
+roster verb that writes: `roster add`, `roster set`,
 `roster me`, `roster launched`, `roster retire`, `roster purge`, `roster pr add`, `roster pr set` and
 `roster pr remove` (a roster row is text that a session-start hook and a turn-end hook later act on).
 

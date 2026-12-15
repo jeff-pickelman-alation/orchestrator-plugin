@@ -1,41 +1,49 @@
 #!/bin/sh
-# orch-nx-lane busy|wait|run [options] [-- <cmd...>] | names-nx (reads stdin)
+# orch-nx-lane busy|wait|run [options] [-- <cmd...>] | names-nx | filter (both read stdin)
 #
-# The Nx lane: orch-lane with `--match node` that counts only a node process whose argv names nx, so one Nx
-# invocation runs at a time (by default; see ORCH_NX_LANE_SLOTS) across every worktree on the machine. An argv
-# names nx when one of its words is nx, nx.js or nx@<version>, or ends in /nx or /nx.js: `node .../node_modules/.bin/nx build`, `node .../nx/bin/nx.js test`,
-# and the launchers `pnpm nx`, `pnpm exec nx`, `yarn nx`, `npm exec nx` (npx) and `pnpm dlx nx@<version>`. The Nx
-# daemon, its plugin workers, nx-mcp, other MCP servers, watchers and dev servers do not name nx, so they are not
-# lane users and the lane can clear on a machine that runs them.
-# Of the processes that name nx, the excludes drop dev servers, the Nx MCP server and Nx's read-only commands. They read
-# the argv's words, not a fragment of a word, and not Nx's own parse of the argv:
-#  - a dev server: `serve` or `serve-static` as the command right after nx, nx.js or nx@<version>, as the target of
-#    a `<project>:serve` word (`nx run web:serve`; not one joined to an option by `=`, such as --config=x:serve), or
-#    as the one target of -t/--targets;
-#  - the Nx MCP server: `nx mcp`;
-#  - a read-only command: `show` (every subcommand, with or without --affected), `graph` and its alias `dep-graph` (with
-#    --file, or bare, which serves a page), `report`, and `--version` as the last word. They build the project graph, which
-#    can start a daemon and its plugin workers, but start no task workers, so a script that spawns one is no lane user.
-#    Unlike the excludes above, the text is exempt only when EVERY nx word in it is followed by one of these words: any
-#    other nx use beside them (`nx show projects; nx build web`, `nx run-many -t build --projects=$(nx show projects)`,
-#    `nx --verbose show projects`, `nx run show:build`, `nx build graph`) keeps it a lane user.
-# So `nx build serve`, `nx run serve:build` and `nx build nx-mcp` are lane users. A dev server started with other
-# targets (`-t serve,lint`, `--target=serve`) holds the lane too: the lint is a lane user. Extra options (--exclude,
-# --exclude-word, --exclude-regex, --match-regex, --timeout) pass through.
-# The wait hook's `nx_wait_ignore` setting reaches the lane only as `--exclude-regex` on the hook's `wait` call: this script
-# does not read the setting, so a manual `busy` or `wait` passes the same regex itself. A process shows as `nx.js run x:y`,
-# so write `nx([.]js)? run x:y( |$)`, not `nx run x:y`.
-# `busy` prints what it matched, each with its cwd (the worktree it runs in): when that is a false holder, add
+# The Nx lane: orch-lane over node processes that run Nx, so one heavy Nx run goes at a time (by default; see
+# ORCH_NX_LANE_SLOTS) across every worktree on the machine. A run holds the lane only when one of its targets is on the
+# list: build, format, lint, test and typecheck, plus the names in ORCH_NX_LANE_TARGETS (below). `nx reset` holds too (it
+# deletes the cache or stops the daemon a run uses). Everything else runs without waiting and is not a holder: dev
+# servers of any name (`serve`, `dev`, `preview`, `serve-static`), storybook, `nx watch`, graph, show, report, mcp, and
+# custom targets.
+#
+# How a run's targets are read (lib/nxtargets.py; one rule for a process's argv and for a Bash call's text):
+#  - `nx <target> <project>`, `nx <project>:<target>`, `nx run <project>:<target>[:<config>]`: the target (in a
+#    `<project>:<target>` word only the part after the `:`, so `nx test-app:serve` is free). Nx's aliases count
+#    (`nx t web` is test). `format` covers `format:check` and `format:write`; any `<listed>:<x>` is listed, and
+#    so is a name that starts with a listed target and a dash (`build-storybook`, `build-deps`, `test-ci`, `lint-fix`).
+#  - `run-many` and `affected`: every value of -t, --target or --targets (`-t serve,lint` holds: lint is listed).
+#  - Fail safe: a run whose targets cannot be read holds, and `busy` says why: `affected` or `run-many` with no -t, a
+#    target that is a variable or a substitution (`nx $T web`, `nx run web:$T`), `nx exec`, `nx run` with no
+#    `<project>:<target>`, and an nx run by xargs or parallel (they add words the text does not show).
+#  - A run that reads free still holds while a process below it runs a listed Nx task: a server target that depends on a
+#    build (`preview` on a Vite project, `serve-static` with a buildTarget) holds while that build runs and frees the lane
+#    once only the server runs. The task is read from the process's environment (NX_TASK_TARGET_TARGET), which Nx sets
+#    on each task it starts.
+# An argv names nx when one of its words is nx, nx.js or nx@<version>, or ends in /nx or /nx.js: `node
+# .../node_modules/.bin/nx build`, `node .../nx/bin/nx.js test`, and the launchers `pnpm nx`, `pnpm exec nx`, `yarn nx`,
+# `npm exec nx` (npx) and `pnpm dlx nx@<version>`. The Nx daemon and its plugin workers do not name nx. The regex below
+# only picks the candidates (it saves a Python start for every other node process); the judgement is the rule above.
+# Extra options (--exclude, --exclude-word, --exclude-regex, --match-regex, --timeout) pass through and trim the holders.
+# The wait hook's `nx_wait_ignore` setting reaches the lane only as `--exclude-regex` on the hook's `wait` call: this
+# script does not read the setting, so a manual `busy` or `wait` passes the same regex itself. A process shows as
+# `nx.js run x:y`, so write `nx([.]js)? run x:y( |$)`, not `nx run x:y`.
+# `busy` prints each holder with why it holds and its cwd (the worktree it runs in): when that is a false holder, add
 # `--exclude <substring>` for it. `wait` names the holders on stderr when it starts waiting and again on a timeout.
 #
 #   orch-nx-lane busy [--slots <n>]
 #   orch-nx-lane wait [--timeout <s>] [--slots <n>]
 #   orch-nx-lane run [--timeout <s>] [--slots <n>] -- <cmd...>
-#   orch-nx-lane names-nx        reads text on stdin, one command per line; exit 0 when a line names nx (the match
-#                                above with the same excludes, over text instead of a process's argv), 1 when none
-#                                does. The Nx wait hook calls it, so the match is defined once, here. The hook decides
-#                                only which text to feed it (it drops data commands and heredoc bodies first); what
-#                                counts as nx stays defined here.
+#                                a command whose words name nx and hold no listed target (`nx serve web`) runs at once,
+#                                without the lock, and says so on stderr; any other command takes the lock.
+#   orch-nx-lane names-nx        reads text on stdin, one command per line; prints each line that holds the lane with
+#                                `# holds: <why>` after it; exit 0 when one holds, 1 when none does, 3 on an internal
+#                                error. The Nx wait hook calls it, so the rule is defined once. The hook decides only
+#                                which text to feed it (it drops data commands and heredoc bodies first).
+#   orch-nx-lane filter          the `orch-lane --filter nx` judge: reads "<pid> <argv>" lines, prints
+#                                "<pid> holds: <why>" for each that holds; exit 0, or 3 on an internal error (the lane
+#                                then reads busy).
 #
 # Known limits:
 #  - The lane's own lock is the guarantee between lane runs: while one run holds it, the next run waits (with more slots, once every slot is taken).
@@ -44,80 +52,68 @@
 #  - Only a node process whose argv names nx counts. What nx starts (a test runner, a compiler, a dev server) is not
 #    matched on its own: the nx process is alive for the whole run, so the run is seen. A worker that outlives its nx
 #    process (nx was killed and the worker was not) is not seen.
-#  - A long-lived node process whose argv names nx and is not excluded holds the lane: `nx watch`,
-#    a tool given a word nx or a path ending in /nx, and a dev server the excludes do not read as
-#    one (a target with another name, `nx dev web`, or an option before serve, `nx --verbose serve web`). Exclude it.
-#  - The excludes read words, so a few builds started outside the lane are hidden: a word nx before serve or mcp
-#    anywhere (`nx test nx serve`), a `<x>:serve` word after a space (`--configuration a:serve`), and a second -t
-#    after the first (`-t serve -t lint`). A wrapper (`bash -c`, `ssh`, a `( ... )` group) decides as the command it runs
-#    typed on its own, so each miss above is a miss inside a wrapper too; the exceptions are decided as the
-#    line is written (a payload that ends in a bare nx, a nesting more than four deep, a wrapper that is not the call's
-#    only piece, and a wrapper with a word outside its string that runs on this machine).
+#  - A listed target in watch mode (`nx test web --watch`, `nx run web:test:watch`) holds for its whole life, and so do
+#    a listed dependency a server runs in watch mode (Nx continuous tasks) and a long-lived watcher named `build-*` or
+#    `test-*`: name watchers otherwise, or exclude them (--exclude, `nx_wait_ignore`).
+#  - Text cannot show a target's dependsOn: `nx preview web` does not wait before it starts; it holds once its build
+#    runs. A run that starts while the server's build task is alive waits for it; the graph phase before that task and
+#    any gap between tasks are free. To keep its build in turn, build through the lane first
+#    (`orch-nx-lane run -- nx build web`), then start the server: its build is then a cache hit. A task Nx runs inside
+#    its own process (no child process, or batch mode, whose tasks carry no target) is not seen, and on macOS neither is
+#    a task made only of the system's own binaries (`ps` shows no environment for them).
+#  - Off-list names run free even when they are heavy (`e2e`, `component-test`): add them to ORCH_NX_LANE_TARGETS.
+#  - A wrapper (`bash -c`, `ssh`, a `( ... )` group) decides as the command it runs typed on its own; the exceptions are
+#    decided as the line is written (a payload that ends in a bare nx, a nesting more than four deep, a wrapper that is
+#    not the call's only piece, and a wrapper with a word outside its string that runs on this machine).
 #  - A node process that renames its title (process.title) is not seen.
 #  - A lock directory shared across users (uids) is not supported: keep ORCH_LANE_DIR per user, as the default is.
 #  - The lane tracks the command's pid, not its process tree. A grandchild of a killed command can outlive the lock,
 #    so a second run can overlap it.
 #
-# Environment: ORCH_NX_LANE_SLOTS, how many Nx jobs the lane holds at once on this machine: a whole number from 1 to 64,
-# default 1 (unset or empty). Anything else is a usage error (exit 2). Set it in settings.json `env` (it reaches Bash
-# calls and hooks), for example `"env": {"ORCH_NX_LANE_SLOTS": "2"}`, then restart the sessions. One job is a launcher
-# and the nx child it starts together (`pnpm nx build` is one job, not two). More slots run more builds at once and
-# need more memory; the default 1 keeps one heavy run at a time. `names-nx` ignores it. An explicit --slots on the
-# command line overrides the variable for that call only (the wait hook does not pass one).
+# Environment (set both in settings.json `env`: it reaches Bash calls and hooks; then restart the sessions):
+#  - ORCH_NX_LANE_TARGETS: more targets that hold the lane, separated by commas or blanks, for example
+#    `"env": {"ORCH_NX_LANE_TARGETS": "e2e component-test"}`. It only adds: a default cannot be removed, and a name
+#    that is not a target (`-serve`, `*`) matches nothing. Each session judges every worktree's runs by its own list,
+#    so set it in the user settings file, the same on every session, not in one repo's.
+#  - ORCH_NX_LANE_SLOTS: how many Nx jobs the lane holds at once on this machine: a whole number from 1 to 64,
+#    default 1 (unset or empty). Anything else is a usage error (exit 2). One job is a launcher and the nx child it
+#    starts together (`pnpm nx build` is one job, not two). More slots run more builds at once and need more memory.
+#    `names-nx` ignores it. An explicit --slots on the command line overrides it for that call only (the wait hook
+#    does not pass one).
 #
-# Calls the core's `orch-lane` by bare name (the core's bin/ is on PATH while the core plugin is enabled).
+# Calls the core's `orch-lane` by bare name (the core's bin/ is on PATH while the core plugin is enabled), with this
+# script's own bin/ first on PATH, so the core's `--filter nx` runs this same install's `orch-nx-lane filter`.
 set -u
 SUB=${1:-}
 case $SUB in
-    busy | wait | run | names-nx) shift ;;
+    busy | wait | run | names-nx | filter) shift ;;
     -h | --help) sed -n '2,/^set -u/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
-    '') echo "orch-nx-lane: needs a subcommand: busy, wait, run or names-nx" >&2; exit 2 ;;
-    *) echo "orch-nx-lane: unknown subcommand: $SUB (busy, wait, run or names-nx)" >&2; exit 2 ;;
+    '') echo "orch-nx-lane: needs a subcommand: busy, wait, run, names-nx or filter" >&2; exit 2 ;;
+    *) echo "orch-nx-lane: unknown subcommand: $SUB (busy, wait, run, names-nx or filter)" >&2; exit 2 ;;
 esac
-# The match and the excludes, as extended regexes over the argv that ps prints (its words joined by spaces). S is a
-# space or a tab, W any other character, E the end of a word, NX a word nx, nx.js or nx@<version> (a version has no
-# `/`, so a pnpm store path such as .pnpm/nx@21.4.1/... is not one).
-T=$(printf '\t')
-S="[ $T]"
-W="[^ $T]"
-E="($S|\$)"
-NX="(^|$S|/)nx(@[^ $T/]*|[.]js)?"
-SRV="serve(-static)?"
-EX1="$NX$S+$SRV$E"
-EX2="(^|$S)[^ $T:=-][^ $T:=]*:$SRV(:$W*)?$E"
-EX3="$S(-t|--targets?)$S+$SRV($S+-|$S*\$)"
-EX4="$NX$S+mcp$E"
-# Read-only commands: they build the project graph but start no task workers (a bare `graph` serves a page, as a dev server
-# does). Unlike the excludes above, this one holds only when EVERY nx word in the text is followed by a read-only word, so a
-# task run beside one (`nx show projects; nx build web`, `... --projects=$(nx show projects)`) keeps the line a lane user.
-# The match is over the whole text, split into words: a word that is not an nx word (NNX), or an nx word and its read-only
-# word, or an nx word and `--version` as the last word. An nx word is a word whose last path segment is nx, nx.js or
-# nx@<version>, the same words NX reads. NNX is the complement of that, written out because an ERE has no negation.
-# A word of NNX holds no shell metacharacter (X) except an opener `$(` or `(` that ends it and `;&|)` that end it: an nx word
-# glued to one (`;nx build`, `$(nx build`, `"nx build`) is not read as a word by NX, so it must not pass as a plain word
-# either, or a task run beside a read-only command would be hidden. Such a text parses to nothing and stays a lane user.
-# A redirection (`> f`, `2>&1`) is plain; `>(nx build)` holds a `(` in a word, so it is not. A backslash is in X too
-# (`\nx build`), and a word whose last segment starts `nx.` or `nx@` is not plain (`nx.cmd`, `nx.cjs`): NX does not read
-# those as nx words, but a read-only line must not hide a run that spells the program that way.
-X=";&|()\\\\\$\"'\`"
-NS="[^ $T/]"
-WB="[^ $T$X]"
-NSB="[^ $T/$X]"
-OPEN='(\$\(|\()'
-NXW="($W*/)?nx(@$NS*|[.]js)?"
-NNXW="($WB*/|($WB*/)?([^ $T/n$X]$NSB*|n|n[^ $T/x$X]$NSB*|nx[^ $T/.@$X]$NSB*))"
-NNX="(${NNXW}${OPEN}?[;&|)]*|${OPEN}[;&|)]*|[;&|)]+|[0-9]*[<>]&[0-9-]+)"
-RO="(show|graph|dep-graph|report)"
-TOK="($NNX|$NXW$S+$RO)"
-EX5="^$S*($TOK$S+)*($TOK|$NXW$S+--version)$S*\$"
-if [ "$SUB" = names-nx ]; then
-    LC_ALL=C NX_POS="$NX$E" NX_EX1=$EX1 NX_EX2=$EX2 NX_EX3=$EX3 NX_EX4=$EX4 NX_EX5=$EX5 awk '
-        BEGIN { pos = ENVIRON["NX_POS"]; for (i = 1; i <= 5; i++) ex[i] = ENVIRON["NX_EX" i] }
-        { if ($0 ~ pos) { drop = 0; for (i = 1; i <= 5; i++) if ($0 ~ ex[i]) drop = 1; if (!drop) found = 1 } }
-        END { exit found ? 0 : 1 }'
-    exit $?
-fi
+BIN=$(cd "$(dirname "$0")" && pwd -P) || { echo "orch-nx-lane: cannot find its own directory" >&2; exit 2; }
+# The rule lives in ../lib/nxtargets.py. -I keeps the working folder off sys.path: a repo's own re.py or types.py must not
+# run in its place. A load failure is exit 3, never 1 ("none holds"), so a broken install reads busy, not free.
+STUB='import sys
+try:
+    sys.path.insert(0, sys.argv[1])
+    import nxtargets
+    main = getattr(nxtargets, sys.argv[2])
+except Exception as exc:
+    sys.stderr.write("orch-nx-lane: cannot load lib/nxtargets.py (%s: %s)\n" % (type(exc).__name__, exc))
+    sys.exit(3)
+sys.exit(main(sys.argv[3:]))'
+py() {
+    fn=$1; shift
+    python3 -I -c "$STUB" "$BIN/../lib" "$fn" "$@"
+}
+case $SUB in
+    names-nx) py main_names_nx; exit $? ;;
+    filter) py main_filter; exit $? ;;
+esac
 command -v orch-lane >/dev/null 2>&1 || { echo "orch-nx-lane: orch-lane not found on PATH; enable the orchestrator plugin" >&2; exit 2; }
+orch-lane --help 2>/dev/null | grep -q -- '--filter <name>' ||
+    { echo "orch-nx-lane: the orchestrator plugin is older than this preset (its orch-lane has no --filter <name>); update it" >&2; exit 2; }
 # ORCH_NX_LANE_SLOTS: unset or empty is 1; otherwise a whole number from 1 to 64 (leading zeros read as decimal).
 SLOTS=${ORCH_NX_LANE_SLOTS:-1}
 case $SLOTS in
@@ -126,8 +122,32 @@ esac
 while [ ${#SLOTS} -gt 1 ] && [ "${SLOTS#0}" != "$SLOTS" ]; do SLOTS=${SLOTS#0}; done
 { [ ${#SLOTS} -le 2 ] && [ "$SLOTS" -ge 1 ] && [ "$SLOTS" -le 64 ]; } ||
     { echo "orch-nx-lane: ORCH_NX_LANE_SLOTS needs a whole number from 1 to 64, got '$ORCH_NX_LANE_SLOTS'" >&2; exit 2; }
+# A `run` whose command names nx and holds no listed target needs no lock: a dev server would keep it for its whole life.
+# Any other command (no nx word, a listed target, an unreadable one) takes the lock below.
+free_run() {
+    # The options before `--` are orch-lane's: let its parser judge them (`busy` exits 2 only on bad input), so a bad
+    # option is exit 2 here too and not skipped because the command needs no lock.
+    if [ "${1:-}" != -- ]; then
+        err=$(orch-lane busy nx --match node "$@" 2>&1 >/dev/null)
+        [ $? -ne 2 ] || { printf '%s\n' "$err" >&2; exit 2; }
+    fi
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do shift; done
+    [ $# -gt 1 ] || return 1
+    shift
+    py main_reads_free "$@" || return 1
+    echo "orch-nx-lane: \`$*\` runs no target on the lane's list; running it without the lane" >&2
+    exec "$@"
+}
+[ "$SUB" != run ] || free_run "$@"
+# The candidates, as an extended regex over the argv that ps prints (its words joined by spaces): a word nx, nx.js or
+# nx@<version> (a version has no `/`, so a pnpm store path such as .pnpm/nx@21.4.1/... is not one), or a path ending in
+# one. S is a space or a tab, E the end of a word. The `--filter nx` judge then decides which of them hold.
+T=$(printf '\t')
+S="[ $T]"
+E="($S|\$)"
+NX="(^|$S|/)nx(@[^ $T/]*|[.]js)?"
 # shellcheck disable=SC2046 # the words are split on purpose: `nx` is added only for the run subcommand; quoting would change the argv
-set -- "$SUB" $([ "$SUB" = run ] && echo nx) --match node --slots "$SLOTS" \
-    --match-regex "$NX$E" \
-    --exclude-regex "$EX1" --exclude-regex "$EX2" --exclude-regex "$EX3" --exclude-regex "$EX4" --exclude-regex "$EX5" "$@"
+set -- "$SUB" $([ "$SUB" = run ] && echo nx) --match node --slots "$SLOTS" --match-regex "$NX$E" --filter nx "$@"
+PATH=$BIN:$PATH
+export PATH
 exec orch-lane "$@"

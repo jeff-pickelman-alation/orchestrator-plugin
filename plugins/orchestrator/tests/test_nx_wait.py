@@ -32,7 +32,7 @@ with open(os.path.join(NX, "hooks", "hooks.json"), encoding="utf-8") as _fh:
 STUB = """#!/bin/sh
 echo "$@" >> "$STUB_LOG"
 case $1 in
-    names-nx) [ -z "${STUB_NAMES_FAIL:-}" ] || { echo bad >&2; exit 3; }; exec "$REAL_LANE" "$@" ;;
+    names-nx) [ -z "${STUB_NAMES_FAIL:-}" ] || { printf 'bad \\377 byte\\n' >&2; exit 3; }; exec "$REAL_LANE" "$@" ;;
     wait)
         case ${STUB_WAIT:-free} in
             free) exit 0 ;;
@@ -40,6 +40,9 @@ case $1 in
             held) echo "orch-lane: waiting for the lane; held by:" >&2; echo "4242 node /x/node_modules/.bin/nx build" >&2
                   echo "orch-lane: timed out; the lane is still held by:" >&2; echo "4242 node /x/node_modules/.bin/nx build" >&2
                   echo "    cwd /work/tree-a" >&2; exit 124 ;;
+            checkfail) echo "orch-lane: the --filter check failed (\\`orch-nx-lane filter\\` exited above 1)" >&2; exit 124 ;;
+            heldthenfail) echo "orch-lane: waiting for the lane; held by:" >&2; echo "4242 node /x/node_modules/.bin/nx build" >&2
+                  echo "orch-lane: the --filter check failed (\\`orch-nx-lane filter\\` exited above 1)" >&2; exit 124 ;;
             broken) echo "boom" >&2; exit 7 ;;
             usage) echo "orch-lane: unknown option" >&2; exit 2 ;;
             noexclude) case " $* " in *" --exclude-regex "*) echo "orch-lane: --exclude-regex is not a valid regular expression" >&2; exit 2 ;; esac; exit 0 ;;
@@ -141,42 +144,50 @@ class NamesNx(unittest.TestCase):
         for text in self.READ_ONLY:
             self.assertEqual(self.names(text), 1, text)
 
-    def test_a_task_runner_stays_a_lane_user_whatever_it_is_called(self):
-        # a line is exempt only when EVERY nx word in it is followed by a read-only word: a project, a target or an option
-        # value with that name is a task run, and so is a task beside a read-only command in either order
+    def test_a_task_run_holds_wherever_it_sits_on_the_line(self):
+        # a listed target holds beside a free command in either order, glued to a shell boundary, inside a substitution or
+        # a `-c` string, escaped, or named with a word a free command also uses (show, graph, report)
         for text in ("pnpm nx show projects; pnpm nx build web", "pnpm nx show projects | xargs -I{} pnpm nx build {}",
-                     "pnpm nx build web; pnpm nx show projects", "pnpm nx show projects nx", "pnpm nx --version --foo",
+                     "pnpm nx build web; pnpm nx show projects",
                      "pnpm nx run-many -t build --projects=$(pnpm nx show projects -t serve)",
-                     "pnpm nx show projects && pnpm nx --verbose graph",
-                     # a task glued to a shell boundary is not an nx word to the match, so it must not pass as a plain word
                      "nx show projects;nx build web", "nx show projects&&nx build web", "nx show projects|nx build web",
                      "nx show projects;(nx build web)", "nx show projects $(nx build web)", "nx show projects `nx build web`",
                      "nx show projects >(nx build web)", 'nx show projects; sh -c "nx build web"',
                      "nx show projects; sh -c 'nx build web'", "pnpm nx show projects && x=$(nx build web)",
                      "pnpm test --list=$( nx show projects) $(nx build web)",
-                     # an escaped nx and other spellings of the program are not nx words to the match either
-                     "nx show projects; \\nx build web", "nx show projects; n\\x build web", "nx show projects; nx.cmd build web",
-                     "nx show projects; nx.cjs build web", "nx show projects; nx.exe build web","pnpm nx run show:build", "pnpm nx run web:show", "pnpm nx run graph:build", "pnpm nx run report:build",
+                     "nx show projects; \\nx build web", "nx show projects; n\\x build web",
+                     "pnpm nx run show:build", "pnpm nx run graph:build", "pnpm nx run report:build",
                      "pnpm nx build show", "pnpm nx build graph", "pnpm nx build report", "pnpm nx build --version",
-                     "pnpm nx test app --testPathPattern show", "pnpm nx affected -t show", "pnpm nx affected -t graph",
-                     "pnpm nx run-many -t show", "pnpm nx run-many -t graph", "pnpm nx run-many -t show,build",
-                     "pnpm nx run-many --targets=graph", "pnpm nx build show-utils", "pnpm nx build graph-utils",
-                     "pnpm nx show-more app", "pnpm nx graphql app", "pnpm nx reporter", "pnpm nx --verbose show projects",
-                     "pnpm nx -v", "pnpm nx test nx show", "pnpm nx affected -t build", "pnpm nx run-many -t build"):
+                     "pnpm nx test app --testPathPattern show", "pnpm nx run-many -t show,build",
+                     "pnpm nx build show-utils", "pnpm nx build graph-utils", "pnpm nx test nx show",
+                     "pnpm nx affected -t build", "pnpm nx run-many -t build"):
             self.assertEqual(self.names(text), 0, text)
 
-    def test_the_plain_word_rule_and_the_nx_word_rule_agree(self):
-        # EX5 reads a word as plain through a hand-written complement of the nx word the match reads (NX): a word the match
-        # sees as nx must also keep a read-only line a lane user. A spelling added to one and not the other would hide a task
-        # run, so no word here may be seen by the match and yet pass as plain. (The reverse may differ: `nx.cmd` is no nx word
-        # to the match, and EX5 still refuses it as plain, which only errs toward waiting.)
+    def test_a_line_whose_runs_are_all_off_the_list_is_free(self):
+        # no listed target anywhere: a free command, a trailing bare nx, an off-list target, a Windows shim (never run on
+        # macOS or Linux), or no command at all
+        for text in ("pnpm nx show projects nx", "pnpm nx --version --foo", "pnpm nx show projects && pnpm nx --verbose graph",
+                     "nx show projects; nx.cmd build web", "nx show projects; nx.exe build web",
+                     "nx show projects; nx.cjs build web", "pnpm nx run web:show", "pnpm nx affected -t show",
+                     "pnpm nx affected -t graph", "pnpm nx run-many -t show", "pnpm nx run-many -t graph",
+                     "pnpm nx run-many --targets=graph", "pnpm nx show-more app", "pnpm nx graphql app", "pnpm nx reporter",
+                     "pnpm nx --verbose show projects", "pnpm nx -v"):
+            self.assertEqual(self.names(text), 1, text)
+
+    def test_every_nx_word_starts_a_run_that_is_judged(self):
+        # a word the reader sees as nx starts an invocation of its own: after a free command and a separator, `<word> build`
+        # still holds, so no spelling of the program can hide a build behind a free run before it
         words = ("nx", "nx.js", "nx@1.2.3", "/w/nx", "./nx", "x/nx.js", "x/nx@2", "nx@", "n", "nxx", "nx-x", "nx.", "nx.j",
-                 "nx.jsx", "nx.cjs", "nx/", "x=nx", "a/n", "nx.js/x", "--file=nx", "--out=dist/nx", "NX", "Nx", "xnx")
+                 "nx.jsx", "nx.cjs", "nx/", "x=nx", "a/n", "nx.js/x", "--file=nx", "--out=dist/nx", "NX", "Nx", "xnx",
+                 "\\nx", "n\\x")
+        seen_any = 0
         for word in words:
-            seen = self.names(word + " build") == 0   # the positive match sees an nx word
-            kept = self.names("nx show projects " + word) == 0  # the read-only line stays a lane user
+            seen = self.names(word + " build") == 0   # the reader sees an nx word
+            seen_any += seen
+            kept = self.names("nx show projects; " + word + " build") == 0
             self.assertTrue(kept or not seen, word)
-        for word in ("a", "projects", "--json", "x/y", "nx-x", "nxx", "--file=nx"):  # control: a plain word stays plain
+        self.assertGreaterEqual(seen_any, 8, "control: the probe sees the program's spellings")
+        for word in ("a", "projects", "--json", "x/y", "nx-x", "nxx", "--file=nx", "nx"):  # a trailing word runs nothing
             self.assertEqual(self.names("nx show projects " + word), 1, word)
 
     def test_a_read_only_command_beside_a_task_run_still_counts(self):
@@ -186,6 +197,18 @@ class NamesNx(unittest.TestCase):
     def test_any_line_counts(self):
         self.assertEqual(self.names("ls\npnpm nx build\n"), 0)
         self.assertEqual(self.names("ls\ngit log\n"), 1)
+
+    def test_a_module_in_the_call_directory_is_never_imported(self):
+        # the call runs in whatever directory the session is in; a planted `re.py` there must not run in the reader
+        with tempfile.TemporaryDirectory() as cwd:
+            with open(os.path.join(cwd, "re.py"), "w") as fh:
+                fh.write("raise SystemExit(9)\n")
+            planted = subprocess.run([sys.executable, "-c", "import re"], cwd=cwd, capture_output=True)
+            self.assertEqual(planted.returncode, 9, "control: a plain interpreter in that directory imports it")
+            env = dict(os.environ, PATH=os.path.join(CORE, "bin") + os.pathsep + os.environ["PATH"])
+            for text, want in (("pnpm nx build web", 0), ("pnpm nx serve web", 1)):
+                res = subprocess.run([REAL_LANE, "names-nx"], input=text, capture_output=True, text=True, env=env, cwd=cwd)
+                self.assertEqual((res.returncode, res.stderr), (want, ""), text)
 
 
 class Gate(HookCase):
@@ -243,6 +266,26 @@ class Behaviour(HookCase):
         self.assertIn("4242 node /x/node_modules/.bin/nx build", r.stderr)
         self.assertIn("cwd /work/tree-a", r.stderr)
         self.assertIn("orch-nx-lane run --", r.stderr)  # the retry advice
+        self.assertIn("it holds the lane: target build", r.stderr)  # why this call waits
+
+    def test_a_check_that_failed_for_the_whole_wait_allows_with_a_note(self):
+        self.env["STUB_WAIT"] = "checkfail"
+        r = self.run_hook("pnpm nx build web")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("check failed for the whole wait", json.loads(r.stdout)["systemMessage"])
+
+    def test_a_holder_then_a_failed_check_still_blocks(self):
+        self.env["STUB_WAIT"] = "heldthenfail"
+        r = self.run_hook("pnpm nx build web")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("4242 node /x/node_modules/.bin/nx build", r.stderr)
+
+    def test_a_dev_server_does_not_wait(self):
+        self.env["STUB_WAIT"] = "held"
+        for cmd in ("pnpm nx serve web", "pnpm nx dev web", "pnpm nx preview web", "pnpm nx storybook ui"):
+            r = self.run_hook(cmd)
+            self.assertEqual((r.returncode, r.stderr), (0, ""), cmd)
+        self.assertEqual(self.waited(), [])
 
     def test_wrapped_in_lane_run_passes_through(self):
         self.env["STUB_WAIT"] = "held"
@@ -358,6 +401,13 @@ class Behaviour(HookCase):
         self.assertEqual(r.returncode, 0)
         self.assertIn("names-nx failed", json.loads(r.stdout)["systemMessage"])
         self.assertEqual(self.waited(), [])
+
+    def test_lane_stderr_that_is_not_utf8_still_fails_open_with_the_note(self):
+        # The lane's stderr is data of any bytes; a strict decode of it would crash the hook instead of failing open.
+        self.env["STUB_NAMES_FAIL"] = "1"
+        r = self.run_hook("pnpm nx build")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("names-nx failed", json.loads(r.stdout)["systemMessage"])
 
     def test_missing_lane_tool_fails_open_with_visible_note(self):
         os.remove(os.path.join(self.root, "bin", "orch-nx-lane"))
@@ -508,12 +558,13 @@ class DataSkip(HookCase):
 
     # --- data commands and data heredocs -------------------------------------------------------------------------
     def test_plain_data_commands_pass(self):
-        for cmd in ('git commit -m "fix nx cache"', "printf '%s\\n' 'pnpm nx build web'", "grep -rn nx docs/",
-                    "ls packages/nx", "command -v nx", "echo nx", "(grep -rn nx docs/)", "gh pr comment 1 --body 'ran %spnpm nx test web%s green'" % (BT, BT)):
+        # each names a listed target after nx, so only the data rule lets it pass (a bare nx reads free on its own)
+        for cmd in ('git commit -m "fix nx build"', "printf '%s\\n' 'pnpm nx build web'", "grep -rn 'nx build' docs/",
+                    "ls packages/nx", "command -v nx", "echo nx build", "(grep -rn 'nx build' docs/)", "gh pr comment 1 --body 'ran %spnpm nx test web%s green'" % (BT, BT)):
             self.assertFalse(self.waits(cmd), cmd)
             self.assertEqual(self.kept(cmd), [], cmd)
-        self.assertFalse(self.waits("{ echo nx; }"))  # a lone `}` piece is kept but names nothing
-        for text in ("fix nx cache", "pnpm nx test web"):
+        self.assertFalse(self.waits("{ echo nx build; }"))  # a lone `}` piece is kept but names nothing
+        for text in ("fix nx build", "pnpm nx test web"):
             self.assertTrue(self.waits(text), text)  # control: the same words as the command
 
     def test_records_commands_are_data_even_when_the_records_path_names_nx(self):
@@ -573,8 +624,8 @@ class DataSkip(HookCase):
         self.passes(plain, "pnpm nx test web")
 
     def test_heredoc_operator_without_a_body_matches_raw(self):
-        self.holds("cat > f <<'EOF' && echo fix nx cache", "cat > f && echo fix nx cache")  # nothing to read: raw
-        self.assertFalse(self.waits("cat > f <<'EOF' && echo fix cache"))
+        self.holds("cat > f <<'EOF' && echo fix nx build", "cat > f && echo fix nx build")  # nothing to read: raw
+        self.assertFalse(self.waits("cat > f <<'EOF' && echo fix build"))
 
     def test_here_string_is_not_a_heredoc(self):
         self.passes("grep x <<< 'pnpm nx build web'", "pnpm nx build web")
@@ -604,13 +655,14 @@ class DataSkip(HookCase):
             self.assertTrue(self.waits("echo '%s' | %s" % (RUN, sink)), sink)
         self.assertTrue(self.waits("cat <<'EOF' | ssh host\n%s\nEOF" % RUN))
         self.assertTrue(self.waits("echo '%s' |& ssh host" % RUN))
-        for ok in ("echo '%s' | tee f" % RUN, "grep -rn nx docs/ | wc -l", "echo '%s' || echo failed" % RUN):  # control: data sinks
+        for ok in ("echo '%s' | tee f" % RUN, "grep -rn 'nx build' docs/ | wc -l", "echo '%s' || echo failed" % RUN):  # control: data sinks
             self.assertFalse(self.waits(ok), ok)
 
     def test_leading_assignment_makes_a_piece_raw(self):
-        for cmd in ("GIT_EDITOR='%s' git commit" % RUN, "PAGER='%s' git log" % RUN, "CI=1 grep -rn nx docs/"):
+        for cmd in ("GIT_EDITOR='%s' git commit" % RUN, "PAGER='%s' git log" % RUN, "CI=1 grep -rn 'nx build' docs/"):
             self.assertTrue(self.waits(cmd), cmd)
         self.assertFalse(self.waits("git commit -m x"))  # control: the same program without the variable
+        self.assertFalse(self.waits("grep -rn 'nx build' docs/"))  # control: the same piece without the assignment
 
     def test_command_is_data_only_with_v(self):
         self.holds("command pnpm nx build web", "command -v pnpm")
@@ -631,9 +683,10 @@ class DataSkip(HookCase):
     def test_executor_scan_reads_shell_words(self):
         for cmd in ('git commit -m "bump node for nx cache"', "echo 'run python3 and nx'", 'git commit -m "use bash and nx"'):
             self.assertFalse(self.waits(cmd), cmd)  # a quoted multi-word argument is one word
-        for cmd in ('echo "bash" nx', "echo bash nx", "echo python3 nx", "echo --shell=bash nx", "echo /usr/bin/node nx",
-                    "cat <<'EOF' | \"bash\"\n%s\nEOF" % RUN):
+        for cmd in ('echo "bash" nx build', "echo bash nx build", "echo python3 nx build", "echo --shell=bash nx build",
+                    "echo /usr/bin/node nx build", "cat <<'EOF' | \"bash\"\n%s\nEOF" % RUN):
             self.assertTrue(self.waits(cmd), cmd)  # a quoted single word is still a word
+        self.assertFalse(self.waits("echo nx build"))  # control: no executor word, so the piece is data
 
     # --- a file the call writes and then uses ---------------------------------------------------------------------
     def test_written_file_run_waits(self):
@@ -908,7 +961,7 @@ class DataSkip(HookCase):
     def test_keep_raw_rule_on_a_data_piece(self):
         # each sits on a data-list piece, so only the keep-raw rule stops the drop
         for cmd in ("echo don't run nx build", "echo $'a\\'b nx build'", "echo %spnpm nx build web%s" % (BT, BT),
-                    "cat <<'EOF'\nfix nx cache"):
+                    "cat <<'EOF'\nfix nx build"):
             self.assertTrue(self.waits(cmd), cmd)
         self.assertFalse(self.waits("echo it is fine"))  # control
 
@@ -1278,7 +1331,8 @@ class ScopeCheckAfterWrite(HookCase):
     link (the later piece names the folder the file went into). `orch-notify` reads there, so those two subcommands are
     data; `send` copies a file the call wrote and stays linked, and every other program naming the folder still waits."""
 
-    A_BODY = "# Scope of the effort. Generic text only,\nkeywords: nx, cache, remote cache, nx cloud\nnow: the Nx Cloud remote cache"
+    # the body names a listed target after nx, so a kept body line holds the lane (a bare `nx cloud` would read free)
+    A_BODY = "# Scope of the effort. Generic text only,\nkeywords: nx, cache, remote cache, nx build\nnow: the Nx Cloud remote cache"
 
     def setUp(self):
         super().setUp()
@@ -1357,6 +1411,18 @@ class Ignore(HookCase):
         super().setUp()
         self.on(nx_wait_ignore=self.IGN)
         self.env["STUB_WAIT"] = "held"
+        # `check` is off the default list: listing it makes `run tools:check` a run that would wait, so a pass is the ignore's
+        self.env["ORCH_NX_LANE_TARGETS"] = "check"
+
+    def test_the_ignored_run_holds_without_the_ignore(self):
+        def names(**extra):
+            env = dict(os.environ, PATH=os.path.join(CORE, "bin") + os.pathsep + os.environ["PATH"])
+            env.pop("ORCH_NX_LANE_TARGETS", None)
+            env.update(extra)
+            return subprocess.run([REAL_LANE, "names-nx"], input="pnpm exec nx run tools:check -- 7", capture_output=True,
+                                  text=True, env=env).returncode
+        self.assertEqual(names(ORCH_NX_LANE_TARGETS=self.env["ORCH_NX_LANE_TARGETS"]), 0)
+        self.assertEqual(names(), 1, "control: off the list it reads free")
 
     def test_matcher_drops_matching_pieces_only(self):
         parts = ["pnpm exec nx run tools:check -- 7", "pnpm nx build", "ls"]

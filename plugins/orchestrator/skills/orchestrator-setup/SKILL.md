@@ -250,9 +250,11 @@ rules for every write above hold for each of these writes.
    for the team defaults the person wants different, and `- <key>: <value>` lines before the first heading for per-repo
    personal-only keys (a local skill path, the merge hand-over). On the teammate path, report `skills.named_missing` and
    `skills.named_user_only` first. Lines already in the global policy are not repeated in the personal file. The lane
-   count is per machine (settings `env`), not this file. A repo's lane item may name a recommended `nx_wait_ignore`
-   value (the `orchestrator-nx` option for light targets such as `nx run tools:check`): the person sets it with
-   `/plugin configure`, and the item says only uncached, dependency-free, short targets belong in it.
+   count is per machine (settings `env`), not this file. A repo's lane item may name recommended extra targets for the
+   Nx lane (heavy targets off its default list, such as `e2e`): the person adds them to `ORCH_NX_LANE_TARGETS` in
+   their user `settings.json` `env`. It may also name a recommended `nx_wait_ignore` value (the `orchestrator-nx`
+   option for light targets such as `nx run tools:lint`): the person sets it with `/plugin configure`, and the item
+   says only uncached, dependency-free, short targets belong in it.
 6. **Write each file:** `orch-settings-merge plan write-profile <draft>`, show the exact diff, wait for a yes, apply with
    the fingerprint; the same for `write-profile-local`. A refusal is final for that file (rule 3): say why. If the
    target is ignored, the refusal prints the `.gitignore` lines that un-ignore only the profile; the person adds them.

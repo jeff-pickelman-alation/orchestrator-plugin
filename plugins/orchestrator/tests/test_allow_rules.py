@@ -598,7 +598,7 @@ class ClassificationGuardTests(unittest.TestCase):
 
     def test_the_subcommand_reader_sees_a_planted_extra(self):
         with open(glob.glob(os.path.join(PLUGINS, "*", "bin", "orch-nx-lane"))[0], encoding="utf-8") as fh:
-            text = fh.read().replace("busy | wait | run | names-nx)", "busy | wait | run | names-nx | exec)", 1)
+            text = fh.read().replace("busy | wait | run | names-nx | filter)", "busy | wait | run | names-nx | filter | exec)", 1)
         import tempfile
         with tempfile.NamedTemporaryFile("w", suffix="-orch-nx-lane", delete=False) as fh:
             fh.write(text)

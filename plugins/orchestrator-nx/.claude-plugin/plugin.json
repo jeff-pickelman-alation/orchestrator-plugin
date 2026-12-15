@@ -31,7 +31,7 @@
     "nx_wait_ignore": {
       "type": "string",
       "title": "Ignored commands (regex)",
-      "description": "An extended regular expression over a command piece, for example nx([.]js)? run tools:check( |$) (the lane sees the child as nx.js). A Bash call whose every Nx-naming piece matches it does not wait for the lane, and a running Nx process whose argv matches it is not counted as a holder by the hook's wait. WARNING: anything listed bypasses the lane. List only uncached, dependency-free, short targets; a heavy target brings back the memory contention the lane prevents. End a word with ( |$), not \\b (the lane's awk has no \\b), and anchor with care: the text is a command piece in the hook and a process argv in the lane. A manual orch-nx-lane busy or wait does not read this setting; pass --exclude-regex. Empty means none. An invalid regex is not applied and the hook says so.",
+      "description": "An extended regular expression over a command piece, for example nx([.]js)? run tools:lint( |$) (the lane sees the child as nx.js). A Bash call whose every piece that holds the lane matches it does not wait for the lane, and a running Nx process whose argv matches it is not counted as a holder by the hook's wait. WARNING: anything listed bypasses the lane. List only uncached, dependency-free, short targets; a heavy target brings back the memory contention the lane prevents. End a word with ( |$), not \\b (the lane's awk has no \\b), and anchor with care: the text is a command piece in the hook and a process argv in the lane. A manual orch-nx-lane busy or wait does not read this setting; pass --exclude-regex. Empty means none. An invalid regex is not applied and the hook says so.",
       "default": ""
     }
   }

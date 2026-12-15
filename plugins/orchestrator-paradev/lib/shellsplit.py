@@ -23,9 +23,8 @@ ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # pair, so it opens nothing.
 HEAD = r"\s*([^\s()`;&|<>'\"]+)"
 SUB_HEAD = re.compile(r"\$\(" + HEAD + r"|[<>]\(" + HEAD + r"|`" + HEAD + r"[^`]*`")
-# A wrapper runs its payload: `bash -c "<payload>"`, `ssh host <payload>`, `( <payload> )`. The excludes of `names-nx` end a
-# word at a blank or the end of the line, so a dev server closed by the wrapper's own quote or bracket (`... web:serve"`)
-# is not excluded; unwrapping gives the payload typed on its own, which the excludes read as they read any bare command.
+# A wrapper runs its payload: `bash -c "<payload>"`, `ssh host <payload>`, `( <payload> )`. Unwrapping gives the payload
+# typed on its own, judged as any bare command is.
 SHELLS = frozenset(("bash", "sh", "zsh"))
 SHELL_ARG_OPTS = frozenset(("-o", "+o", "-O", "+O"))
 SHELL_FLAGS = frozenset(("--login", "--noprofile", "--norc", "--posix"))

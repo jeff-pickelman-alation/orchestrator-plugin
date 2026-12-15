@@ -64,12 +64,12 @@ class Table(RepoCase):
         rows = nx_wrapper_rows.ROWS
         self.assertEqual(len(rows), 163)
         self.assertEqual(len({r[0] for r in rows}), 163)
-        self.assertGreater(sum(1 for r in rows if r[4]), 100)  # wait controls: builds, guard rows, the known miss
+        self.assertGreater(sum(1 for r in rows if r[4]), 100)  # wait controls: builds, guard rows, the false waits
         self.assertGreater(sum(1 for r in rows if not r[4]), 25)  # the logged dev-server lines and the rest of the class
-        self.assertGreater(sum(1 for r in rows if r[6] and not r[4]), 20)  # rows whose decision the rule changes
-        # a wait the line did not have without the rule is only ever one the bare form has: the rule adds waits, never a wait for nothing
-        self.assertEqual([r[0] for r in rows if r[4] and not r[6] and not r[5]], [])
-        self.assertEqual([r[0] for r in rows if r[4] and not r[6]], ["120 s-bash-bare-redirect"])
+        # the allow-list reads a wrapper's quoted payload as written, so the unwrap decides only where a payload's
+        # Nx words are data: an echo, and a run already under the lane
+        self.assertEqual([r[0] for r in rows if r[6] and not r[4]], ["038 48:payload-echo-only", "094 atk:laned"])
+        self.assertEqual([r[0] for r in rows if r[4] and not r[6]], [])  # the rule adds no wait
 
     def test_the_logged_lines_stop_waiting_and_the_builds_beside_them_do_not(self):
         cwd = self.cwds["plain"]
@@ -80,27 +80,26 @@ class Table(RepoCase):
                      'bash -c "%s && %s"' % (BUILD, SERVE)):  # controls
             self.assertTrue(decides(line, cwd), line)
 
-    def test_the_known_miss_is_the_one_false_wait(self):
-        # a wrapper nested in a `cd` list stays decided as written: a wait its bare form does not have, the safe side
-        misses = [r for r in nx_wrapper_rows.ROWS if r[0].endswith("KNOWN-MISS")]
-        self.assertEqual(len(misses), 1)
-        _label, cwd, line, bare, waits, bare_waits, _head = misses[0]
-        self.assertEqual((waits, bare_waits), (True, False))
-        self.assertTrue(decides(line, self.cwds[cwd]))
-        self.assertFalse(decides(bare, self.cwds[cwd]))
+    def test_the_false_waits_are_the_quoted_redirect_targets(self):
+        # a quoted `>(...)` or `"nx build web"` after a redirection is a file name, read as an Nx run: the safe side
+        false_waits = [r for r in nx_wrapper_rows.ROWS if r[4] and not r[5]]
+        self.assertEqual([r[0] for r in false_waits], ["077 atk:redir-procsub", "099 atk:group-trail"])
+        for _label, cwd, line, bare, _w, _bw, _head in false_waits:
+            self.assertTrue(decides(line, self.cwds[cwd]), line)
+            self.assertFalse(decides(bare, self.cwds[cwd]), bare)
 
-    def test_every_documented_bare_miss_stops_waiting_inside_a_wrapper(self):
-        # the class: a build the excludes hide when typed bare is hidden in a wrapper too, and a bare build still waits
+    def test_a_listed_target_holds_in_every_wrapper_and_an_off_list_run_in_none(self):
+        # one listed target holds the whole run, wherever the off-list words sit; a run naming none is free wrapped or bare
         cwd = self.cwds["plain"]
-        misses = ["pnpm nx run-many -t build --exclude web:serve", "pnpm nx e2e web-e2e --devServerTarget web:serve",
-                  "pnpm nx test nx serve", "pnpm nx run-many -t serve -t lint"]
-        for bare in misses:
-            self.assertFalse(decides(bare, cwd), bare)
-            for wrapped in ('bash -c "%s"' % bare, "(%s)" % bare, "sh -c '%s'" % bare, 'ssh host "%s"' % bare):
-                self.assertFalse(decides(wrapped, cwd), wrapped)
-        for build in (BUILD, "pnpm nx run-many -t build"):  # controls
-            for wrapped in (build, 'bash -c "%s"' % build, "(%s)" % build, 'ssh host "%s"' % build):
-                self.assertTrue(decides(wrapped, cwd), wrapped)
+        mixed = ["pnpm nx run-many -t build --exclude web:serve", "pnpm nx test nx serve",
+                 "pnpm nx run-many -t serve -t lint", "pnpm nx build web --configuration a:serve"]
+        free = [SERVE, "pnpm nx e2e web-e2e --devServerTarget web:serve", "pnpm nx mcp", "pnpm nx migrate nx@latest"]
+        for bare in mixed + [BUILD, "pnpm nx run-many -t build"]:
+            for line in (bare, 'bash -c "%s"' % bare, "(%s)" % bare, "sh -c '%s'" % bare, 'ssh host "%s"' % bare):
+                self.assertTrue(decides(line, cwd), line)
+        for bare in free:
+            for line in (bare, 'bash -c "%s"' % bare, "(%s)" % bare, "sh -c '%s'" % bare, 'ssh host "%s"' % bare):
+                self.assertFalse(decides(line, cwd), line)
 
 
 class Unwrap(unittest.TestCase):
@@ -256,8 +255,10 @@ class Hook(HookCase, RepoCase):
         shim = os.path.join(self.root, "lib", "nxmatch.py")
         with open(shim, "a") as fh:
             fh.write("\n\ndef unwrap(line, cwd=None, depth=0):\n    raise RuntimeError('planted')\n")
-        self.assertEqual(self.run_hook('bash -c "%s"' % BUILD).returncode, 2)
-        self.assertEqual(self.run_hook('bash -c "%s"' % SERVE).returncode, 2)  # decided as written: a wait, never a crash or a pass
+        self.assertEqual(self.run_hook('bash -c "%s"' % BUILD).returncode, 2)  # a wait, which a crash (exit 0) cannot give
+        served = self.run_hook('bash -c "%s"' % SERVE)  # decided as written: the payload names no listed target
+        self.assertEqual(served.returncode, 0)
+        self.assertNotIn("Traceback", served.stderr)
 
 
 if __name__ == "__main__":

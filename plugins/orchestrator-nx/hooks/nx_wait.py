@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in Nx wait hook: a Bash call that runs Nx waits for the Nx lane to clear before it starts.
+"""Opt-in Nx wait hook: a Bash call that holds the Nx lane waits for it to clear before it starts.
 
 A PreToolUse hook on Bash. Reads the hook's stdin JSON. It waits, it never locks: it calls `orch-nx-lane wait`.
 
@@ -13,7 +13,8 @@ A PreToolUse hook on Bash. Reads the hook's stdin JSON. It waits, it never locks
   hook-internal error (lane tool missing, bad regex, bad stdin)   -> allow, with a `systemMessage` note
 
 The splitting and data decisions live in this plugin's lib/nxmatch.py (found beside hooks/ under CLAUDE_PLUGIN_ROOT).
-Which text "names nx" is decided by `orch-nx-lane names-nx` (one definition, in that script); this hook only splits the
+Which text holds the lane is decided by `orch-nx-lane names-nx` (one rule, lib/nxtargets.py: a run holds when one of its
+targets is on the lane's list, or cannot be read); this hook only splits the
 command into pieces at `&&`, `||`, `;`, `|`, `&` and newlines, drops the lane-wrapped ones, and drops text that is data:
 a piece whose program is on a short list of programs whose arguments are data (`cat`, `echo`, `grep`, `git commit`...),
 heredoc bodies owned by such a program, and the `$(cat <<'EOF' ... EOF)` commit-message idiom. Kept text goes to
@@ -29,7 +30,7 @@ is waited for when it starts, not while it runs. Platform facts this relies on (
 hook): exit 2 blocks, any other failure and a timeout let the call run, and a plugin's bin/ is NOT on a hook's PATH.
 
 `nx_wait_ignore` (an extended regex) is the opposite of the extra match: the lines it matches, after the cut into parts,
-are dropped from both tests, so a call whose every nx-naming part matches does not wait, and the same regex goes to
+are dropped from both tests, so a call whose every part that holds the lane matches does not wait, and the same regex goes to
 `orch-nx-lane wait --exclude-regex` so a running process that matches is not a holder. A regex grep or the lane rejects
 is not applied: the call waits with no ignore and a note says so.
 
@@ -125,7 +126,8 @@ def lane_env():
         env = dict(os.environ)
         core = core_bin()
         if core:
-            env["PATH"] = core + os.pathsep + env.get("PATH", "")
+            # no empty entry when PATH is unset: an empty entry is the working folder
+            env["PATH"] = core + (os.pathsep + env["PATH"] if env.get("PATH") else "")
         _LANE_ENV.append(env)
     return _LANE_ENV[0]
 
@@ -151,27 +153,31 @@ def core_bin():
 
 def run(argv, text=None, timeout=None):
     try:
-        return subprocess.run(argv, input=text, capture_output=True, text=True, env=lane_env(), timeout=timeout)
+        # errors="replace": the lane's output is data of any bytes; a strict decode would crash the hook, not fail open.
+        return subprocess.run(argv, input=text, capture_output=True, text=True, errors="replace", env=lane_env(),
+                              timeout=timeout)
     except (OSError, subprocess.SubprocessError) as exc:
         raise Note("could not run %s: %s" % (os.path.basename(argv[0]), exc))
 
 
 def relevant(lane, kept, every, extra, cwd=None, ignore=""):
-    """Does the call run Nx and need the lane? `ignore` (a regex) drops the lines it matches from both tests, after the
-    lines are cut into the parts they hold, so an ignored run beside another run still waits for the other."""
+    """Does the call hold the Nx lane (a listed target, or one that cannot be read)? Returns why, or "" when it does not.
+    `ignore` (a regex) drops the lines it matches from both tests, after the lines are cut into the parts they hold, so
+    an ignored run beside another run still waits for the other."""
     if kept:
         res = run([lane, "names-nx"], "\n".join(nxmatch.drop_ignored(nxmatch.name_lines(kept, cwd), ignore)))
         if res.returncode == 0:
-            return True
+            first = res.stdout.strip().splitlines()[0] if res.stdout.strip() else ""
+            return first.rsplit("# holds: ", 1)[-1] if "# holds: " in first else "it runs Nx"
         if res.returncode != 1:
             raise Note("orch-nx-lane names-nx failed (exit %d): %s" % (res.returncode, res.stderr.strip()[:200]))
     if extra:
         res = run(["grep", "-Eq", "--", extra], "\n".join(nxmatch.drop_ignored(every, ignore)))
         if res.returncode == 0:
-            return True
+            return "it matches nx_wait_extra_match"
         if res.returncode != 1:
             raise Note("the extra match is not a valid extended regex: %s" % extra)
-    return False
+    return ""
 
 
 def final_holders(stderr):
@@ -219,7 +225,8 @@ def main():
         except ValueError as exc:
             NOTES.append("nx_wait_ignore is not a valid extended regex (%s), so it was not applied" % str(exc)[:120])
             ignore = ""
-    if not relevant(lane, kept, every, extra, cwd, ignore):
+    because = relevant(lane, kept, every, extra, cwd, ignore)
+    if not because:
         return 0
     wait = [lane, "wait", "--timeout", str(secs)]
     res = run(wait + ["--exclude-regex", ignore] if ignore else wait)
@@ -228,14 +235,19 @@ def main():
         res = run(wait)
     if res.returncode == 0:
         return 0
+    if res.returncode == 124 and "held by:" not in res.stderr:
+        # no probe ever found a holder: the wait ran out on a failed check, and a hook's own failure never blocks a call
+        last = res.stderr.strip().splitlines()[-1][:200] if res.stderr.strip() else "no output"
+        raise Note("the Nx lane check failed for the whole wait (%s)" % last)
     if res.returncode == 124:
         sys.stderr.write(
-            "nx wait hook: the Nx lane stayed busy for %ds, so this Bash call was not started.\n%s\n%s"
+            "nx wait hook: the Nx lane stayed busy for %ds, so this Bash call was not started (it holds the lane: %s).\n"
+            "%s\n%s"
             "If this call does not run Nx and its text only mentions it, the hook misread it: put the text in a file with the "
             "Write tool, or move the line that names Nx out of this call.\n"
             "Retry it through the lane, which queues behind the holder: `orch-nx-lane run -- <your command>`. "
             "To see who holds the lane: `orch-nx-lane busy`; if a holder is not really using it, "
-            "`orch-nx-lane busy --exclude <substring of its argv>`.\n" % (secs, final_holders(res.stderr), raw_line(why))
+            "`orch-nx-lane busy --exclude <substring of its argv>`.\n" % (secs, because, final_holders(res.stderr), raw_line(why))
         )
         for note in NOTES:
             sys.stderr.write("nx wait hook: %s.\n" % note)

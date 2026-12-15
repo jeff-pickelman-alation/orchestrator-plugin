@@ -196,22 +196,30 @@ holding the current token can claim an item, and a report written under `reseati
 
 ## Presets
 
-- `orchestrator-nx`: `orch-nx-lane busy|wait|run`. One Nx invocation at a time across every worktree on the machine, by
-  default. A bigger machine can raise that: set `ORCH_NX_LANE_SLOTS` (a whole number from 1 to 64, default 1) in
+- `orchestrator-nx`: `orch-nx-lane busy|wait|run`. One heavy Nx run at a time across every worktree on the machine, by
+  default. A run holds the lane only when one of its targets is on the list: `build`, `format`, `lint`, `test`,
+  `typecheck` (and `<target>:<x>` or `<target>-<x>` names such as `format:check` or `build-storybook`), plus the names
+  in `ORCH_NX_LANE_TARGETS` (`settings.json`'s `env` block, separated by commas or blanks; it only adds). A run whose
+  targets cannot be read (`affected` with no `-t`, `nx $T web`, `nx exec`) holds, and so does `nx reset`; dev
+  servers, storybook, `nx watch`, `nx graph`/`show`/`mcp` and other off-list targets run free, except while a server's
+  own dependency build runs.
+  A bigger machine can raise the count: set `ORCH_NX_LANE_SLOTS` (a whole number from 1 to 64, default 1) in
   `settings.json`'s `env` block and restart the sessions. One job is a launcher and its nx child together; more slots
   need more memory, and the wait hook follows the same count.
-  A `git commit` whose hooks run Nx is a lane user too. `busy` prints each process it matched, with its argv and
-  working directory, so a false holder gets an `--exclude` instead of a wait.
-  It also ships an **opt-in wait hook**, off by default (`nx_wait_enabled`): with it on, a Bash call that runs Nx waits
-  up to `nx_wait_seconds` (default 60, capped 10 s below the hook's 90 s timeout) for the lane to clear, then is blocked with the holders named and the advice to
+  A `git commit` whose hooks run Nx is a lane user too. `busy` prints each process that holds, with its argv, the
+  reason it holds and its working directory, so a false holder gets an `--exclude` instead of a wait.
+  It also ships an **opt-in wait hook**, off by default (`nx_wait_enabled`): with it on, a Bash call that holds the
+  lane waits up to `nx_wait_seconds` (default 60, capped 10 s below the hook's 90 s timeout) for the lane to clear, then is blocked with the holders named and the advice to
   retry through `orch-nx-lane run`. `nx_wait_extra_match` (a regex, empty by default, e.g. `^git (commit|push)`) adds
   commands whose hooks run Nx. `nx_wait_ignore` (a regex over a command piece, empty by default) does the opposite for
-  light targets: a call whose every Nx piece matches does not wait, and the hook tells the lane not to count a running
+  light targets: a call whose every piece that holds the lane matches does not wait, and the hook tells the lane not to count a running
   process that matches. Anything listed bypasses the lane, so only uncached, dependency-free, short targets belong
   there; a manual `orch-nx-lane busy`/`wait` does not read it (the `nx-lane` skill has the pattern rules).
   A call whose Nx mentions are all data (a commit message, a heredoc that writes a file, a `grep`) is not waited for; a call it cannot parse, or that hands text to a program off its short data list, waits. Limits: it reads the command text only (package
   scripts, script files the call does not write and other sessions are not seen), two waiters can both start, and a
-  background call is waited for at its start only.
+  background call is waited for at its start only. A wait whose lane check never once succeeded allows the call with a
+  note (the hook's own failure never blocks). `orch-nx-lane run -- <cmd>` runs a command that is exactly one Nx
+  invocation reading free (a dev server) at once, without the lock; any other command takes the lock.
 - `orchestrator-paradev`: the adapter and self-re-seat above.
 - `orchestrator-superpowers`: maps roles (debugging, TDD, planning, brainstorming, code review, plan execution) to the
   `superpowers` skills. Without it the core uses your project's own skills or asks you.
@@ -273,10 +281,12 @@ orchestrator from the continuation file; any item left under `claimed/` from the
 reconciliation. The old session never reclaims `online` itself.
 
 **The Nx lane reads busy and will not clear.** Run `orch-nx-lane busy`: it names every holder. If one is not really
-using the lane, add `--exclude <substring of its argv>` rather than waiting. Known limits, all documented in the
-`nx-lane` skill: a node process that renames its title is not seen; a lock directory shared across users is not
-supported; the lane tracks a command's pid, not its process tree, so after killing a run check `busy` before starting
-another; and a few builds started outside the lane are hidden as dev servers (`nx test nx serve`).
+using the lane, add `--exclude <substring of its argv>` rather than waiting; each holder line says why it holds. A run
+whose targets cannot be read holds until it ends, and so does a watcher on a listed name (`nx test web --watch`, a
+`build-*` or `test-*` target): exclude it or rename the target. Known limits, all documented in the `nx-lane` skill: a
+node process that renames its title is not seen; a lock directory shared across users is not supported; the lane
+tracks a command's pid, not its process tree, so after killing a run check `busy` before starting another; and a
+server that depends on a build (`nx preview web`) does not wait before it starts: it holds once that build runs.
 
 **Plugin environment and the Bash tool.** Do not rely on `CLAUDE_PLUGIN_*` variables reaching commands the Bash tool
 runs. Pass what a command needs as a flag (`--bound-minutes`, `--data-dir`).

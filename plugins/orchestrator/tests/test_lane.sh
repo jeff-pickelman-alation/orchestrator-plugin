@@ -147,9 +147,10 @@ nx "9001 1 /usr/local/bin/node /w/node_modules/.bin/nx serve web" "9002 1 /usr/l
 nxlane busy >/dev/null 2>&1
 expect "an excluded serve does not hide a real holder" 0 $?
 
-# The preset's `serve` excludes match whole words: each end must meet whitespace, a `:` or the end of the argv, so a
-# project called serve-utils or my-serve, or a repo under a directory called serve, is still a lane user. Read by the
-# fake pid, which is the only line in the table, so a real node process on this machine cannot decide the case.
+# The allow-list: a run holds when one of its targets is listed (build, format, lint, test, typecheck), whatever the
+# project or a path is called, and a dev server of any name reads free. The rows put the word serve where a project, a
+# path, a configuration or a target goes, beside argvs that do not run nx. Read by the fake pid, which is the only
+# line in the table, so a real node process on this machine cannot decide the case.
 listed() { # listed <label> <table line>: the fake pid 9001 is printed by busy
     nx "$2"
     contains "$1" "$(nxlane busy 2>&1)" "9001 "
@@ -190,17 +191,15 @@ hidden "still excluded: the nx daemon" "9001 1 $N/nx/src/daemon/server/start.js"
 hidden "still excluded: nx-mcp" "9001 1 $N/.bin/nx-mcp"
 hidden "still excluded: the nx-mcp package" "9001 1 $N/nx-mcp/dist/index.js"
 hidden "still excluded: nx mcp" "9001 1 $N/.bin/nx mcp"
-# `/` `=` `,` `.` join a word, as they did before whole-word excludes, so these stay listed
-listed "unchanged: --target=serve" "9001 1 $N/.bin/nx run-many --target=serve"
+hidden "allow-list: --target=serve names no listed target" "9001 1 $N/.bin/nx run-many --target=serve"
+listed "control: --target=lint is listed" "9001 1 $N/.bin/nx run-many --target=lint"
 hidden "not nx: the npm serve package" "9001 1 /usr/local/bin/node /usr/local/lib/node_modules/serve/build/main.js"
 # an extra --exclude a user passes stays a plain substring, as busy's advice says
 nx "9001 1 $N/.bin/nx build some-holder"
 lacks "a user's --exclude is a substring" "$(nxlane busy --exclude holder 2>&1)" "9001 "
 contains "control: without it some-holder is listed" "$(nxlane busy 2>&1)" "9001 "
 
-# `serve` is a dev server only where it is the command or the target: right after the script or after nx/vite/run
-# (`nx serve web`, `npm run serve`), a target after `:` (`nx run web:serve`), or the one target of `-t`. As a project
-# name, a configuration or one of several targets it is a lane user.
+# A listed target holds wherever `serve` also appears: as a project name, a configuration or another of several targets.
 listed "a project called serve: nx build serve" "9001 1 $N/.bin/nx build serve"
 listed "a project called serve: nx build serve --prod" "9001 1 $N/.bin/nx build serve --prod"
 listed "a project called serve: nx run serve:build" "9001 1 $N/.bin/nx run serve:build"
@@ -220,7 +219,7 @@ hidden "still excluded: nx run-many -t serve -p web" "9001 1 $N/.bin/nx run-many
 hidden "still excluded: nx run-many --targets serve" "9001 1 $N/.bin/nx run-many --targets serve"
 hidden "still excluded: nx run @org/web:serve" "9001 1 $N/.bin/nx run @org/web:serve"
 listed "an option's value ending in :serve is not a target" "9001 1 $N/.bin/nx build app --config=x:serve"
-# the daemon and MCP excludes name the program, not a fragment anywhere in the argv
+# the daemon and nx-mcp name no nx word; a project or path called nx-mcp does not stop a build holding
 listed "a build in a repo under nx-mcp-playground" "9001 1 /usr/local/bin/node /code/nx-mcp-playground/node_modules/.bin/nx build app"
 listed "a project called nx-mcp-server" "9001 1 $N/.bin/nx build nx-mcp-server"
 listed "a project called nx-mcp" "9001 1 $N/.bin/nx build nx-mcp"
@@ -231,21 +230,20 @@ hidden "still excluded: the nx daemon under pnpm" "9001 1 /usr/local/bin/node /w
 hidden "still excluded: nx-mcp from the npx cache" "9001 1 /usr/local/bin/node /h/.npm/_npx/9c5993e98c3546e3/node_modules/.bin/nx-mcp"
 hidden "still excluded: nx-mcp with arguments" "9001 1 $N/.bin/nx-mcp /w --transport sse"
 hidden "nx mcp through nx.js" "9001 1 $N/nx/bin/nx.js mcp"
-# Nx's read-only commands build the project graph and start no task workers, so a holder that runs one is not a lane user
-# (a script that names no nx can spawn them, and other sessions' waits would count it). Only when every nx word in the
-# argv is followed by a read-only word: any other nx use in the same argv keeps the holder listed.
+# Nx's own commands (show, graph, report, --version) name no listed target, so they read free; every nx word in the argv
+# starts a run that is judged, so a listed target anywhere in it keeps the holder listed.
 hidden "read-only: nx dep-graph (an alias of graph)" "9001 1 $N/.bin/nx dep-graph"
 hidden "read-only: two read-only commands in one argv" "9001 1 /usr/local/bin/node /w/run.js nx show projects; nx graph --file=g.json"
 listed "a task after a read-only command in one argv" "9001 1 /usr/local/bin/node /w/run.js nx show projects; nx build web"
 listed "a read-only command after a task in one argv" "9001 1 /usr/local/bin/node /w/run.js nx build web; nx show projects"
-listed "a read-only command with an extra nx word" "9001 1 $N/.bin/nx show projects nx"
-listed "--version is the only argument it exempts" "9001 1 $N/.bin/nx --version --foo"
-listed "a version word that is a path ending in nx" "9001 1 $N/.bin/nx show projects --out=dist/nx"
-# a task glued to a shell boundary is not an nx word to the match, so it must not pass as a plain word of a read-only argv
+hidden "allow-list: a trailing bare nx runs nothing" "9001 1 $N/.bin/nx show projects nx"
+hidden "allow-list: options alone run nothing" "9001 1 $N/.bin/nx --version --foo"
+hidden "allow-list: an option value ending in nx is not a run" "9001 1 $N/.bin/nx show projects --out=dist/nx"
+# a task glued to a shell boundary or quoted is still a run of its own
 listed "a task glued after a read-only command: ;nx build" "9001 1 /usr/local/bin/node /w/run.js nx show projects;nx build web"
 listed "a task glued in a substitution: \$(nx build)" "9001 1 /usr/local/bin/node /w/run.js nx show projects \$(nx build web)"
 listed "a task glued in a quote: \"nx build" "9001 1 /usr/local/bin/node /w/run.js nx show projects; sh -c \"nx build web\""
-listed "another spelling of the program after a read-only command: nx.cmd" "9001 1 /usr/local/bin/node /w/run.js nx show projects; nx.cmd build web"
+hidden "allow-list: a Windows shim (nx.cmd) is not run here" "9001 1 /usr/local/bin/node /w/run.js nx show projects; nx.cmd build web"
 hidden "read-only with a redirection" "9001 1 $N/.bin/nx show projects 2>&1"
 hidden "read-only: nx show projects" "9001 1 $N/.bin/nx show projects"
 hidden "read-only: nx show projects --affected" "9001 1 $N/.bin/nx show projects --affected --json"
@@ -256,15 +254,16 @@ hidden "read-only: nx report" "9001 1 $N/.bin/nx report"
 hidden "read-only: nx --version" "9001 1 $N/.bin/nx --version"
 hidden "read-only: nx@<version> show" "9001 1 /usr/local/bin/node /h/.npm/_npx/9c5993e98c3546e3/node_modules/.bin/nx@20.3.0 show projects"
 listed "a task named show: nx run show:build" "9001 1 $N/.bin/nx run show:build"
-listed "a target named show: nx run web:show" "9001 1 $N/.bin/nx run web:show"
+hidden "allow-list: a target named show is off the list" "9001 1 $N/.bin/nx run web:show"
 listed "a project named graph: nx build graph" "9001 1 $N/.bin/nx build graph"
 listed "a project named show: nx build show" "9001 1 $N/.bin/nx build show"
-listed "nx run-many -t show is a task run" "9001 1 $N/.bin/nx run-many -t show"
-listed "nx affected -t graph is a task run" "9001 1 $N/.bin/nx affected -t graph"
+hidden "allow-list: nx run-many -t show is off the list" "9001 1 $N/.bin/nx run-many -t show"
+hidden "allow-list: nx affected -t graph is off the list" "9001 1 $N/.bin/nx affected -t graph"
 listed "nx build --version is a task run" "9001 1 $N/.bin/nx build --version"
 listed "a project called show-utils" "9001 1 $N/.bin/nx build show-utils"
-listed "a command called graphql" "9001 1 $N/.bin/nx graphql app"
-listed "an option before the command is not read: nx --verbose show projects" "9001 1 $N/.bin/nx --verbose show projects"
+hidden "allow-list: a target called graphql is off the list" "9001 1 $N/.bin/nx graphql app"
+hidden "allow-list: an option before a free command" "9001 1 $N/.bin/nx --verbose show projects"
+listed "control: an option before a listed target" "9001 1 $N/.bin/nx --verbose build web"
 nx "9001 1 $N/.bin/nx show projects" "9002 1 $N/.bin/nx build app"
 nxlane busy >/dev/null 2>&1
 expect "an excluded read-only command does not hide a real holder" 0 $?
@@ -354,14 +353,25 @@ OUT=$(nxlane busy 2>&1); RC=$?
 expect "control: an nx run among them makes the lane busy" 0 "$RC"
 contains "control: the nx run is listed" "$OUT" "9001 "
 lacks "control: the long-lived holders are still not listed" "$OUT" "91"
-# documented limits, pinned: what nx starts is not matched on its own (the nx process is alive for the whole run), so
-# an orphaned worker that outlives it is not seen; and a long-lived node process naming nx holds the lane
+# documented limit, pinned: what nx starts is not matched on its own (the nx process is alive for the whole run), so an
+# orphaned worker that outlives it is not seen
 hidden "limit: a task's own worker is not seen on its own" "9001 1 node /w/node_modules/jest-worker/build/workers/processChild.js"
-listed "limit: nx watch holds the lane" "9001 1 node /w/node_modules/.bin/nx watch --all -- echo changed"
-listed "limit: a tool given a path ending in /nx holds the lane" "9001 1 node /w/tool.js --root /w/packages/nx"
-listed "limit: a tool given a word nx holds the lane" "9001 1 node /w/eslint --cache --rule nx"
-listed "limit: a dev server under another target name holds the lane" "9001 1 node /w/node_modules/.bin/nx dev web"
-listed "limit: a dev server with an option before serve holds the lane" "9001 1 node /w/node_modules/.bin/nx --verbose serve web"
+# long-lived runs that name no listed target read free
+hidden "allow-list: nx watch is free" "9001 1 node /w/node_modules/.bin/nx watch --all -- echo changed"
+hidden "allow-list: a tool given a path ending in /nx is free" "9001 1 node /w/tool.js --root /w/packages/nx"
+hidden "allow-list: a tool given a word nx is free" "9001 1 node /w/eslint --cache --rule nx"
+hidden "allow-list: a dev server under another target name is free" "9001 1 node /w/node_modules/.bin/nx dev web"
+hidden "allow-list: a dev server with an option before serve is free" "9001 1 node /w/node_modules/.bin/nx --verbose serve web"
+hidden "allow-list: a Vite project's inferred preview is free" "9001 1 node /w/node_modules/.bin/nx preview web"
+hidden "allow-list: storybook is free" "9001 1 node /w/node_modules/.bin/nx storybook ui"
+listed "dash names: build-storybook holds" "9001 1 node /w/node_modules/.bin/nx build-storybook ui"
+nx "9001 1 node /w/node_modules/.bin/nx e2e web"
+hidden_check "allow-list: e2e is off the default list"
+OUT=$(ORCH_NX_LANE_TARGETS=e2e nxlane busy 2>&1)
+contains "the setting adds a target: e2e holds" "$OUT" "9001 "
+contains "busy says why it holds" "$OUT" "target e2e"
+nx "9001 1 node /w/node_modules/.bin/nx affected"
+contains "fail safe: affected with no -t holds" "$(nxlane busy 2>&1)" "cannot be read"
 # `serve` after a word other than nx no longer hides an nx build (`vite` and `run` served non-nx processes only)
 listed "nx test vite serve is a lane user" "9001 1 $N/.bin/nx test vite serve"
 listed "nx test run serve is a lane user" "9001 1 $N/.bin/nx test run serve"
@@ -705,6 +715,82 @@ else
     echo "NOTE: --port live listener not run: needs lsof and python3"
 fi
 
+# --- --filter <name>: a named judge from the core's own table decides which --match processes count -----------------
+# `nx` runs `orch-nx-lane filter` found on PATH; a stub there answers as STUB_FILTER says and keeps what it was given.
+mkdir -p "$TMP/stubjudge"
+cat > "$TMP/stubjudge/orch-nx-lane" <<STUBEOF
+#!/bin/sh
+[ "\$1" = filter ] || exit 2
+cat > "$TMP/judge-in"
+case \${STUB_FILTER:-} in
+    keep9001) echo "9001 holds: target build" ;;
+    exit3) echo "stub judge broke" >&2; exit 3 ;;
+    stranger) echo "4242" ;;
+    all) awk '{ print \$1 }' "$TMP/judge-in" ;;
+esac
+exit 0
+STUBEOF
+chmod +x "$TMP/stubjudge/orch-nx-lane"
+judged() { ORCH_LANE_TEST_PROC="$TMP/proc" PATH="$TMP/stubjudge:$TMP/psbin:$PATH" sh "$LANE" "$@"; }
+listen
+nx "9001 1 /usr/local/bin/node /w/a.js" "9002 1 /usr/local/bin/node /w/b.js"
+OUT=$(judged busy --match node 2>&1); RC=$?
+expect "--filter control: with no judge both node processes hold" 0 "$RC"
+contains "--filter control: 9002 is listed with no judge" "$OUT" "9002 "
+OUT=$(STUB_FILTER=keep9001 judged busy --match node --filter nx 2>&1); RC=$?
+expect "--filter: a pid the judge prints holds" 0 "$RC"
+contains "--filter: the kept pid is listed" "$OUT" "9001 "
+contains "--filter: its note follows the argv" "$OUT" "/w/a.js  (holds: target build)"
+lacks "--filter: a pid the judge does not print is not listed" "$OUT" "9002 "
+contains "--filter: the judge reads <pid> <argv> lines" "$(cat "$TMP/judge-in")" "9002 /usr/local/bin/node /w/b.js"
+STUB_FILTER=none judged busy --match node --filter nx >/dev/null 2>&1
+expect "--filter: nothing printed reads free" 1 $?
+OUT=$(STUB_FILTER=exit3 judged busy --match node --filter nx 2>&1); RC=$?
+expect "--filter: a judge that exits above 1 reads busy (fail closed)" 0 "$RC"
+contains "--filter: the failed check is named" "$OUT" "the --filter check failed"
+OUT=$(STUB_FILTER=stranger judged busy --match node --filter nx 2>&1); RC=$?
+expect "--filter: a printed pid it was not given reads busy" 0 "$RC"
+contains "--filter: the stranger pid is a failed check" "$OUT" "the --filter check failed"
+STUB_FILTER=exit3 judged wait --match node --filter nx --timeout 1 >/dev/null 2>&1
+expect "--filter: wait on a failing judge times out, never reads free" 124 $?
+STUB_FILTER=all judged busy --match node --filter nx --filter nx >/dev/null 2>&1
+expect "--filter: the same name twice is accepted" 0 $?
+OUT=$(STUB_FILTER=keep9001 judged busy --match node --filter nx --slots 2 2>&1); RC=$?
+expect "--filter with --slots: only the kept process is a job" 1 "$RC"
+contains "--filter with --slots: the count is of the kept set" "$OUT" "slots: 1 of 2 in use"
+STUB_FILTER=all judged busy --match node --filter nx --slots 2 >/dev/null 2>&1
+expect "--filter with --slots control: both kept are two jobs" 0 $?
+nx "9001 1 /usr/local/bin/node /w/a.js" "9101 1 /usr/bin/devsrv --listen 5555"
+listen "5555 9101"
+STUB_FILTER=none judged busy --match node --filter nx --port 5555 >/dev/null 2>&1
+expect "--filter: a --port listener is not passed to the judge" 0 $?
+lacks "--filter: the judge was not given the listener" "$(cat "$TMP/judge-in")" "9101"
+listen
+one_line_usage_core() { # a usage error: exit 2, one stderr line
+    judged "$@" >"$TMP/uo" 2>"$TMP/ue"; RC=$?
+    expect "--filter $2: exit 2" 2 "$RC"
+    CASES=$((CASES + 1)); [ "$(wc -l < "$TMP/ue" | tr -d ' ')" = 1 ] || fail "--filter $2: stderr is not one line"
+}
+# planted violations of the closed table: a caller's string is never run
+rm -f "$TMP/judge-in"
+one_line_usage_core busy --filter evil --match node
+one_line_usage_core busy --filter 'sh -c x' --match node
+one_line_usage_core busy --filter "$TMP/stubjudge/orch-nx-lane" --match node
+CASES=$((CASES + 1)); [ ! -e "$TMP/judge-in" ] || fail "--filter: a refused name still ran a judge"
+judged busy --filter nx >/dev/null 2>&1
+expect "--filter needs --match" 2 $?
+contains "orch-lane help names --filter <name>" "$(sh "$LANE" --help 2>&1)" "--filter <name>"
+# the real judge reads an argv that is not UTF-8 (a path byte): judged, not a failed check
+printf '9001 1 /usr/local/bin/node /w/node_modules/.bin/nx build caf\377\n' > "$TMP/ps-table"
+: > "$TMP/ps-comm"
+OUT=$(nxlane busy 2>&1); RC=$?
+expect "--filter nx: a non-UTF-8 argv is judged" 0 "$RC"
+contains "--filter nx: it holds by its target" "$OUT" "target build"
+lacks "--filter nx: it is not a failed check" "$OUT" "check failed"
+printf '9001 1 /usr/local/bin/node /w/node_modules/.bin/nx serve caf\377\n' > "$TMP/ps-table"
+nxlane busy >/dev/null 2>&1
+expect "--filter nx: a non-UTF-8 dev server reads free" 1 $?
+
 # --- the nx lane on a real node process (skipped without node) ---------------------------------------------------
 if command -v node >/dev/null 2>&1; then
     LIVEWS="$TMP/livews"
@@ -723,6 +809,44 @@ if command -v node >/dev/null 2>&1; then
     contains "live: it is named with its worktree" "$OUT" "cwd $LIVEWS"
     lacks "live: a node process running the daemon's start.js is not listed" "$OUT" "$DPID "
     kill "$NXPID" "$DPID" 2>/dev/null; wait "$NXPID" "$DPID" 2>/dev/null
+    # a server target's hidden build: `nx preview web` reads free, and holds while a child runs a listed Nx task (Nx
+    # sets NX_TASK_TARGET_TARGET on each task process); once that child exits, only the server runs and the lane is free
+    mkdir -p "$LIVEWS/node_modules/.bin"
+    # The child task writes its pid to the marker (argv[4]) once it runs, so its environment is set by then; the test
+    # waits on that marker and on the child's exit, never on a fixed sleep.
+    cat > "$LIVEWS/node_modules/.bin/nx" <<'JSEOF'
+var spawn = require("child_process").spawn;
+var env = Object.assign({}, process.env, {NX_TASK_TARGET_PROJECT: "web", NX_TASK_TARGET_TARGET: process.argv[3]});
+var task = "require('fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(function () {}, 30000)";
+spawn(process.execPath, ["-e", task, process.argv[4]], {env: env, stdio: "ignore"});
+setTimeout(function () {}, 30000);
+JSEOF
+    # live_task <target> <marker>: start `nx preview <target>` whose child runs task <target>; sets PVPID and CPID once
+    # the child has written the marker (CPID empty if it never does within 10 s)
+    live_task() {
+        rm -f "$2"
+        ( cd "$LIVEWS" && exec node "$LIVEWS/node_modules/.bin/nx" preview "$1" "$2" ) >/dev/null 2>&1 &
+        PVPID=$!
+        PIDS="$PIDS $PVPID"
+        n=0; while [ "$n" -lt 100 ] && [ ! -s "$2" ]; do sleep 0.1; n=$((n + 1)); done
+        CPID=$(cat "$2" 2>/dev/null)
+        PIDS="$PIDS $CPID"
+    }
+    live_task build "$LIVEWS/task1.pid"
+    expect "live: the task child started within 10 s" yes "$([ -n "$CPID" ] && echo yes || echo no)"
+    OUT=$(sh "$NXLANE" busy 2>&1)
+    contains "live: a free-reading run holds while its child runs a listed task" "$OUT" "$PVPID "
+    contains "live: the note names the listed task, in fixed text" "$OUT" "running a listed task: build (pid $CPID)"
+    [ -z "$CPID" ] || kill "$CPID" 2>/dev/null
+    n=0; while [ "$n" -lt 100 ] && [ -n "$CPID" ] && kill -0 "$CPID" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done
+    OUT=$(sh "$NXLANE" busy 2>&1)
+    lacks "live: once the task child exits, the server alone is free" "$OUT" "$PVPID "
+    kill "$PVPID" 2>/dev/null; wait "$PVPID" 2>/dev/null
+    live_task preview "$LIVEWS/task2.pid"
+    expect "live control: the off-list task child started within 10 s" yes "$([ -n "$CPID" ] && echo yes || echo no)"
+    lacks "live control: a child running an off-list task does not hold" "$(sh "$NXLANE" busy 2>&1)" "$PVPID "
+    [ -z "$CPID" ] || kill "$CPID" 2>/dev/null
+    kill "$PVPID" 2>/dev/null; wait "$PVPID" 2>/dev/null
 else
     skip "the nx lane on a real node process: no node on this machine"
 fi
@@ -880,6 +1004,10 @@ CASES=$((CASES + 1))
 IGN='nx([.]js)? run tools:check( |$)'
 nx "9001 1 /usr/local/bin/node /w/node_modules/.bin/nx run tools:check" "9002 9001 /usr/local/bin/node /w/node_modules/nx/bin/nx.js run tools:check"
 nxlane busy >/dev/null 2>&1
+expect "ignore: check is off the default list, so the run is free with no pattern" 1 $?
+# `check` (and `checkall`) listed: the runs hold, so a free read below is the pattern's doing
+export ORCH_NX_LANE_TARGETS="check checkall"
+nxlane busy >/dev/null 2>&1
 expect "ignore: an uncached check run alone holds the lane without the pattern (control)" 0 $?
 nxlane busy --exclude-regex "$IGN" >/dev/null 2>&1
 expect "ignore: --exclude-regex drops an ignored holder, launcher and child" 1 $?
@@ -895,6 +1023,7 @@ lacks "ignore: the ignored holder is not named" "$OUT" "tools:check"
 nx "9004 1 /usr/local/bin/node /w/node_modules/.bin/nx run tools:checkall"
 nxlane busy --exclude-regex "$IGN" >/dev/null 2>&1
 expect "ignore: a longer target name is not ignored by a pattern that ends the word" 0 $?
+unset ORCH_NX_LANE_TARGETS
 
 # --- orch-nx-lane run uses one lane for the machine ---------------------------------------------------------------
 nx "9001 1 /bin/zsh -l"
@@ -909,6 +1038,33 @@ nx "9001 1 /usr/local/bin/node /w/node_modules/.bin/nx build app"
 nxlane run --timeout 1 -- sh -c 'echo should-not-run' >"$TMP/nx.out" 2>&1
 expect "orch-nx-lane run waits for a busy lane" 124 $?
 lacks "busy nx lane did not run" "$(cat "$TMP/nx.out")" "should-not-run"
+# run skips the lock only when the command IS one Nx invocation that reads free; the lane is busy here, so a command that
+# takes the lock times out (124) and one that skips it runs at once
+mkdir -p "$TMP/fakenx"
+printf '#!/bin/sh\necho "fake-nx-ran $*"\n' > "$TMP/fakenx/nx"
+chmod +x "$TMP/fakenx/nx"
+fnx() { ORCH_LANE_TEST_PROC="$TMP/proc" PATH="$TMP/fakenx:$TMP/psbin:$PATH" sh "$NXLANE" "$@"; }
+for cmd in "nx serve web" "nx preview web" "nx --verbose dev web" "nx run web:serve:development"; do
+    # shellcheck disable=SC2086 # the command's words are split on purpose
+    OUT=$(fnx run --timeout 1 -- $cmd 2>&1); RC=$?
+    expect "run without the lock: $cmd" 0 "$RC"
+    contains "run without the lock: $cmd ran" "$OUT" "fake-nx-ran"
+    contains "run without the lock: $cmd says so" "$OUT" "without the lane"
+done
+for cmd in "nx build web" "nx affected" "nx run-many -t serve,lint" "nx exec -- tsc" "echo nx serve web" \
+    "sh -c nx_serve_web" "nx serve web;x" "nx serve \$P"; do
+    # shellcheck disable=SC2086 # the command's words are split on purpose
+    OUT=$(fnx run --timeout 1 -- $cmd 2>&1); RC=$?
+    expect "run takes the lock: $cmd" 124 "$RC"
+    lacks "run takes the lock: $cmd did not run" "$OUT" "fake-nx-ran"
+done
+# a script that names nx in its arguments is not one Nx invocation, so it takes the lock
+OUT=$(fnx run --timeout 1 -- sh -c 'nx serve web' 2>&1); RC=$?
+expect "run takes the lock: a shell running nx" 124 "$RC"
+# called by a relative path from another folder, it still finds its own judge (its bin/ is made absolute)
+OUT=$(cd "$HERE/../../orchestrator-nx" && ORCH_LANE_TEST_PROC="$TMP/proc" PATH="$TMP/psbin:$PATH" sh ./bin/orch-nx-lane busy 2>&1); RC=$?
+expect "a relative path: the lane is busy with the build" 0 "$RC"
+contains "a relative path: the holder is judged" "$OUT" "holds: target build"
 
 # --- headline probe: timeout and poll handling ---------------------------------------------------------------------
 # bounded <secs> <cmd...>: run cmd; kill it and return 99 if it is still running after <secs> (so a hang fails a test, not the suite)
@@ -1619,7 +1775,7 @@ for sub in "wait --timeout 2" "run --timeout 2 -- true"; do
     contains "nx_slots_env_bad: '$sub' names the variable" "$OUT" "ORCH_NX_LANE_SLOTS"
 done
 # names-nx is the hook's matcher and takes no slot count: a bad value must not break it
-echo "pnpm nx build" | ORCH_NX_LANE_SLOTS=two sh "$NXLANE" names-nx
+echo "pnpm nx build" | ORCH_NX_LANE_SLOTS=two sh "$NXLANE" names-nx >/dev/null
 expect "nx_slots_env: names-nx ignores the variable" 0 $?
 # a real run under the nx preset takes one of the slots (two runs overlap at 2, not at the default)
 nx "9010 1 /bin/zsh -l"
@@ -1689,13 +1845,16 @@ lacks "the skill does not say an idle dev server never holds the lane" "$SKILLTE
 contains "the skill names the multi-target form that holds the lane" "$SKILLTEXT" "-t serve,lint"
 contains "the nx help names the multi-target form that holds the lane" "$(sh "$NXLANE" --help 2>&1)" "-t serve,lint"
 contains "the skill says a failed process check reads busy" "$SKILLTEXT" "process check fails"
-# the excludes read words, not Nx's parse: the docs do not claim more, and they name the builds that are hidden
+# the allow-list: both docs name the list, the setting that adds to it, the dash names, the fail-safe and the hidden build
 NXHELP=$(sh "$NXLANE" --help 2>&1 | tr '\n' ' ' | tr -s ' ')
 for doc in "$NXHELP" "$SKILLTEXT"; do
     lacks "the nx docs do not claim no exclude matches anywhere in the argv" "$doc" "never a fragment anywhere"
-    contains "the nx docs name a build hidden by a word nx before serve" "$doc" "nx test nx serve"
-    contains "the nx docs name a build hidden by an option value after a space" "$doc" "--configuration a:serve"
-    contains "the nx docs name a build hidden by a second -t" "$doc" "-t serve -t lint"
+    contains "the nx docs name the list" "$doc" "build, format, lint, test and typecheck"
+    contains "the nx docs name the setting that adds to it" "$doc" "ORCH_NX_LANE_TARGETS"
+    contains "the nx docs say a dash name holds" "$doc" "build-storybook"
+    contains "the nx docs name the fail-safe" "$doc" "cannot be read"
+    contains "the nx docs name the hidden build's signal" "$doc" "NX_TASK_TARGET_TARGET"
+    contains "the nx docs name the watch-mode limit" "$doc" "watch mode"
 done
 
 # the positive match: both docs say what counts, and the limits match it
@@ -1703,8 +1862,7 @@ contains "orch-lane help names --match-regex" "$(sh "$LANE" --help 2>&1)" "--mat
 for doc in "$NXHELP" "$(printf '%s' "$SKILLTEXT" | tr -d '`')"; do
     contains "the nx docs say only an argv naming nx counts" "$doc" "argv names nx"
     contains "the nx docs name the orphaned-worker limit" "$doc" "outlives its nx process"
-    contains "the nx docs name a long-lived nx command that holds the lane" "$doc" "nx watch"
-    contains "the nx docs name a dev server the excludes do not read" "$doc" "nx --verbose serve web"
+    contains "the nx docs name nx watch (free: it runs no listed target itself)" "$doc" "nx watch"
     contains "the nx docs say the holder is named by its cwd" "$doc" "cwd"
     lacks "the nx docs drop the vite/run limit" "$doc" "or run before"
     lacks "the nx docs drop the daemon/nx-mcp path limit" "$doc" "path passed as an argument"

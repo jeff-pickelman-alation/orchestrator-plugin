@@ -1,6 +1,7 @@
 #!/bin/sh
 # orch-lane busy|wait|run [<lane>] [--match <name>] [--match-regex <ERE>]... [--port <n>]... [--exclude <argv-substring>]...
-#           [--exclude-word <text>]... [--exclude-regex <ERE>]... [--slots <n>] [--timeout <s>] [-- <cmd...>]
+#           [--exclude-word <text>]... [--exclude-regex <ERE>]... [--filter <name>] [--slots <n>] [--timeout <s>]
+#           [-- <cmd...>]
 #
 # A lane is a machine-wide resource that one user may hold at a time (a build tool and its daemon, a fixed port).
 #
@@ -36,6 +37,14 @@
 #                     `nx run web:serve`, not `nx build serve-utils` or a path like /code/serve/...). Repeatable.
 # --exclude-regex <e> the same, for any argv the extended regular expression <e> matches (awk syntax, read as bytes).
 #                     An invalid one is a usage error. Repeatable.
+# --filter <name>     a named judge of the --match processes left after every test above. The name picks a fixed program
+#                     from this script's own table, never a command the caller writes: `nx` runs `orch-nx-lane filter`
+#                     (the Nx preset; found on PATH). Any other name is a usage error. The program reads the processes
+#                     as "<pid> <argv>" lines on stdin and prints one line per process that counts: "<pid>", or
+#                     "<pid> <note>", and the note is shown after that holder's argv in parentheses. Only the pids it
+#                     prints count. Exit 0 or 1 is its answer; any other exit, or a printed pid it was not given, is a
+#                     failed check (the lane reads as busy). Needs --match; --port listeners are not passed to it. It
+#                     has no time bound of its own: a hung judge holds `wait` past --timeout.
 # --slots <n>         how many jobs the lane holds at once: a whole number from 1 to 64, default 1 (anything else is a
 #                     usage error). The lane reads busy at <n> JOBS, and a job is a matched process with no matched
 #                     ancestor, so a launcher and the child it starts are one job. A listener on a --port is one more
@@ -100,6 +109,7 @@ WORDS=""
 REGEXES=""
 POSITIVES=""
 PORTS=""
+FILTER=""
 SLOTS=1
 NL='
 '
@@ -114,6 +124,13 @@ while [ $# -gt 0 ]; do
             LANE_RE=$2 LC_ALL=C awk 'BEGIN { if ("" ~ ENVIRON["LANE_RE"]) n = 1 }' >/dev/null 2>&1 ||
                 { echo "orch-lane: $1 is not a valid regular expression: $2" >&2; exit 2; }
             if [ "$1" = --match-regex ]; then POSITIVES="$POSITIVES$2$NL"; HAVE_POSITIVE=1; else REGEXES="$REGEXES$2$NL"; fi
+            shift ;;
+        --filter) [ $# -ge 2 ] || usage "--filter needs a name (nx)"
+            # the closed table: a name maps to a fixed program, so a caller's text never becomes a command that runs
+            case $2 in
+                nx) FILTER=orch-nx-lane ;;
+                *) usage "--filter takes a name from its table (nx), not: $2" ;;
+            esac
             shift ;;
         --timeout) [ $# -ge 2 ] || usage "--timeout needs whole seconds"; TIMEOUT=$2; HAVE_TIMEOUT=1; shift ;;
         --port) [ $# -ge 2 ] || usage "--port needs a TCP port from 1 to 65535"
@@ -135,6 +152,8 @@ done
 
 # --match-regex narrows --match; alone it would match nothing, and a lane that can never be busy is no lane
 if [ -n "${HAVE_POSITIVE:-}" ] && [ -z "$MATCH" ]; then echo "orch-lane: --match-regex needs --match" >&2; exit 2; fi
+# --filter judges the --match processes, so without --match it has nothing to judge
+if [ -n "$FILTER" ] && [ -z "$MATCH" ]; then echo "orch-lane: --filter needs --match" >&2; exit 2; fi
 
 LOCK_ROOT=${ORCH_LANE_DIR:-/tmp/orch-lanes-$(id -u)}
 POLL=${ORCH_LANE_POLL:-2}
@@ -212,10 +231,41 @@ matches() {
 # The shared scan. $1 is empty to match by --match, else the listeners of --port ("<pid> <port>" lines): then a process
 # is a candidate when its pid is listed, and the same self, ancestor and exclude rules apply.
 scan() {
+    if [ -n "$FILTER" ] && [ -z "$1" ]; then filtered_scan; return $?; fi
+    snapshot | scan_awk "$1" "$SLOTS" "" ""
+}
+
+# The two ps listings the scan reads: the command names, a marker, then each process's pid, parent pid and argv.
+snapshot() {
     { ps -ww -A -o pid=,comm= || echo "--orch-lane-ps-failed--"; echo "--orch-lane-argv--"
-        ps -ww -A -o pid=,ppid=,args= || echo "--orch-lane-ps-failed--"; } |
+        ps -ww -A -o pid=,ppid=,args= || echo "--orch-lane-ps-failed--"; }
+}
+
+# The scan with --filter: one snapshot, read twice. Pass 1 lists the --match processes that pass every other test; the
+# filter program reads them as "<pid> <argv>" lines and prints the ones that count, each as "<pid>" or "<pid> <note>".
+# Pass 2 keeps only those (with the note after the argv) and counts the jobs. The filter's exit 0 or 1 is an answer;
+# any other exit, or a printed pid it was not given, is a failed check (5), which callers read as busy.
+filtered_scan() {
+    snap=$(snapshot)
+    cands=$(printf '%s\n' "$snap" | scan_awk "" 1 "" "")
+    crc=$?
+    [ "$crc" -le 1 ] || return "$crc"
+    if [ "$crc" = 1 ]; then
+        [ "$SLOTS" -le 1 ] || echo "#jobs 0"
+        return 1
+    fi
+    kept=$(printf '%s\n' "$cands" | "$FILTER" filter)
+    krc=$?
+    [ "$krc" -le 1 ] || return 5
+    printf '%s\n' "$snap" | scan_awk "" "$SLOTS" 1 "$kept"
+}
+
+# The awk over a snapshot: $1 the listeners (as scan), $2 the slot count, $3 non-empty when $4 holds the filter's
+# output, whose pids alone may count.
+scan_awk() {
         LC_ALL=C LANE_MATCH=$MATCH LANE_EXCLUDES=$EXCLUDES LANE_WORDS=$WORDS LANE_REGEXES=$REGEXES \
-        LANE_POSITIVES=$POSITIVES LANE_HAVE_POSITIVE=${HAVE_POSITIVE:-} LANE_SELF=$$ LANE_SLOTS=$SLOTS LANE_LISTENERS=$1 LANE_MATCHED=${MATCHED_PIDS:-} awk '
+        LANE_POSITIVES=$POSITIVES LANE_HAVE_POSITIVE=${HAVE_POSITIVE:-} LANE_SELF=$$ LANE_SLOTS=$2 LANE_LISTENERS=$1 \
+        LANE_MATCHED=${MATCHED_PIDS:-} LANE_FILTERED=$3 LANE_KEPT=$4 awk '
         function base(s) { sub(/.*\//, "", s); return s }
         # a word edge: the end of the argv, a space, a tab or a `:`. Compared as strings, never by regex: substr can cut
         # a multibyte character, and a regex match on the piece aborts the macOS awk.
@@ -260,6 +310,15 @@ scan() {
                 if (lp[1] in portof) portof[lp[1]] = portof[lp[1]] ", " lp[2]
                 else portof[lp[1]] = lp[2]
             }
+            # what the filter printed: "<pid>" or "<pid> <note>" per process that counts (blank lines carry nothing)
+            filtered = ENVIRON["LANE_FILTERED"] != ""
+            nk = split(ENVIRON["LANE_KEPT"], kl, "\n")
+            for (i = 1; i <= nk; i++) {
+                if (kl[i] !~ /[^ \t]/) continue
+                kp = kl[i]; sub(/^[ \t]+/, "", kp); kn = kp
+                sub(/[ \t].*/, "", kp); sub(/^[^ \t]+[ \t]*/, "", kn)
+                keep[kp] = 1; note[kp] = kn
+            }
             found = 0
             for (i = 1; i <= n; i++) {
                 id = ids[i]
@@ -279,10 +338,17 @@ scan() {
                 for (k = 1; k <= nwd; k++) if (wd[k] != "" && has_word(argv[id], wd[k])) drop = 1
                 for (k = 1; k <= nre; k++) if (re[k] != "" && argv[id] ~ re[k]) drop = 1
                 if (drop) continue
+                if (filtered) {
+                    cand[id] = 1
+                    if (!(id in keep)) continue
+                }
                 if (listening) print id, argv[id] "  (listening on port " portof[id] ")"
+                else if (filtered && note[id] != "") print id, argv[id] "  (" note[id] ")"
                 else print id, argv[id]
                 found = 1; hit_ids[++nh] = id; is_hit[id] = 1
             }
+            # a pid the filter printed that it was not given: the filter is not answering about this scan
+            if (filtered) for (k in keep) if (!(k in cand)) exit 5
             if (listening) {
                 # a listener is a job of its own unless it, or an ancestor of it, is a matched process or another
                 # listener: a launcher and the child it starts are one job. A last line `#listenjobs <n>` says how many.
@@ -403,6 +469,8 @@ check_failed() {
     [ -n "$CHECK_SAID" ] && return 0
     if [ "$1" = 4 ]; then
         echo "orch-lane: the port check failed (--port needs lsof, and it is missing or failed); the lane reads as busy until it works" >&2
+    elif [ "$1" = 5 ]; then
+        echo "orch-lane: the --filter check failed (\`$FILTER filter\` exited above 1, or printed a pid it was not given); the lane reads as busy until it works (\`$FILTER busy\` shows its error)" >&2
     else
         echo "orch-lane: the process check failed (exit $1); the lane reads as busy until it works (run \`orch-lane busy\` with the same options to see the error)" >&2
     fi

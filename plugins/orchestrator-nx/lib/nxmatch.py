@@ -13,6 +13,7 @@ import shlex
 import subprocess
 
 import aliasname
+from nxtargets import ASSIGN  # a shell assignment word: one definition for both readers
 
 # a lane run at command position: optional `(`, optional VAR=value words, optional path, then `orch-nx-lane run`
 WRAPPED = re.compile(r"^\s*\(?\s*([A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(\S*/)?(orch?-nx-lane|orch?-lane)\s+run(\s|$)")
@@ -67,7 +68,6 @@ BACKTICK = chr(96)
 DELIM = re.compile(r"<<(-?)[ \t]*((?:'[^'\n]*'|\"[^\"\n]*\"|\\.|[^\s'\"\\;|&()<>])+)")
 IDIOM_HEAD = re.compile(r"^\$\(cat[ \t]+$")
 IDIOM_TAIL = re.compile(r"[ \t\r\n]*\)")
-ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # Programs whose arguments are data: they print, list, copy or search, and never start the program they are given.
 DATA = frozenset("cat tee echo printf grep rg ls cd pwd mkdir touch cp mv rm head tail wc sort uniq diff jq gh which type "
                  "orch-inbox orch-questions orch-workspace-mark orch-continuation-lint orch-resume-pointer "
@@ -565,23 +565,24 @@ BARE_NX = re.compile(r"(?:^|[\s/\"'=])nx(?:@\S*|[.]js)?$")
 
 def usable(part):
     """A cut part worth handing on: not one that opens a substitution it does not close (it could name Nx and lose the
-    `serve` word that excludes a dev server), and not one that ends in a bare nx (a regex or a sentence that has `nx`
+    words that say which target runs), and not one that ends in a bare nx (a regex or a sentence that has `nx`
     before a separator)."""
     part = part.strip()
     return bool(part) and len(OPENING.findall(part)) <= part.count(")") and part.count(BACKTICK) % 2 == 0 \
         and not BARE_NX.search(part)
 
 
-# A wrapper runs its payload: `bash -c "<payload>"`, `ssh host <payload>`, `( <payload> )`. The excludes of `names-nx` end a
-# word at a blank or the end of the line, so a dev server closed by the wrapper's own quote or bracket (`... web:serve"`)
-# is not excluded; unwrapping gives the payload typed on its own, which the excludes read as they read any bare command.
+# A wrapper runs its payload: `bash -c "<payload>"`, `ssh host <payload>`, `( <payload> )`. Unwrapping gives the payload
+# typed on its own, judged as any bare command is: its data pieces are skipped (`bash -c "echo nx build"` runs no build),
+# and its runs are read by `names-nx`.
 SHELLS = frozenset(("bash", "sh", "zsh"))
 SHELL_ARG_OPTS = frozenset(("-o", "+o", "-O", "+O"))
 SHELL_FLAGS = frozenset(("--login", "--noprofile", "--norc", "--posix"))
 SSH_VALUE_LETTERS = frozenset("BbcDEeFIiJLlmOoPpQRSWw")  # OpenSSH's option letters that take a value
 REDIRECT = re.compile(r"^(\d*|&)(>>?|<|>&|<&|>\||&>>?)(.*)$")
 UNWRAP_DEPTH = 4
-# a word nx as `names-nx` reads one, anywhere in the text
+# a word nx anywhere in a dropped word, read more broadly than `nxtargets.is_nx` judges one word (`-oX=nx`, a
+# store path `nx@1/x`): a dropped word it matches keeps the wrapper whole, judged as written
 NX_WORD = re.compile(r"(?:^|[\s/\"'=])nx(?:@\S*|[.]js)?(?=\s|$)")
 RUNS_HERE = re.compile(r"\$\(|`|<\(|>\(")
 
@@ -761,9 +762,9 @@ def unwrap(line, cwd=None, depth=0):
 
 def name_lines(kept, cwd=None):
     """The lines handed to `names-nx`: the kept lines, a copy of each with the blanks put in, and the parts of both cut at
-    `CUT`. All go, because a blank or a cut can also create an exclude match (`(nx serve`) that would drop a line holding
-    a real run; with the originals present every copy and part only ever adds a wait. The parts let a build sit beside a
-    dev server in one quoted string (the excludes drop a whole line). A failure making a set leaves the rest.
+    `CUT`. All go: `names-nx` holds when any line holds, so with the originals present every copy and part only ever adds
+    a wait. The parts let `nx_wait_ignore` drop an ignored run inside one quoted string while a build beside it still
+    waits. A failure making a set leaves the rest.
 
     A wrapper line (`unwrap`) is first replaced by its payload's lines, but only when it is the call's one kept piece: the
     outer call can run what a payload prints or writes (`bash -c "echo nx build" | sh`), and then the payload is not judged
