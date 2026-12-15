@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.10.8 (2026-12-15)
+
+### Fixes
+
+- add a security-setup guide and correct the unattended-seat permission advice ([df58489](https://github.com/ryan-mcginty/orchestrator-plugin/commit/df58489c8da64f443af1fbfda5fdc1b8601beaa7))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.10.7...v3.10.8
+
 ## 3.10.7 (2026-12-15)
 
 ### Fixes
