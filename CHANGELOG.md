@@ -2,6 +2,15 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.10.6 (2026-12-15)
+
+### Fixes
+
+- end a brainstorm seat on its stop report, add cancel, document it ([7ff74b4](https://github.com/ryan-mcginty/orchestrator-plugin/commit/7ff74b49ae36f4f76c8d1c0e15cb811017a23683))
+- stop the re-seat gate refusing a branch named for a shell and a failed-update notice ([d854177](https://github.com/ryan-mcginty/orchestrator-plugin/commit/d85417762a3bbce3ed78c31683dbbf216ac6dd2a))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.10.5...v3.10.6
+
 ## 3.10.5 (2026-12-14)
 
 ### Fixes
