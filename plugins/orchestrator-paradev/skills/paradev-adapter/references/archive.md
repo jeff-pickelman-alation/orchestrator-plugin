@@ -21,8 +21,9 @@ A seat with no PR (a review seat, a brainstorm seat): conditions 1 and the PR-he
 <worktree> rev-parse HEAD` must also equal the `base=` on its roster row (it commits nothing). A brainstorm seat's `git status --porcelain --ignored` equals the baseline file written at its start; on a
 difference in the `--ignored` listing alone, read each new entry and copy out any only copy first.
 
-A seat whose roster row has `cache-ttl=` gets its setting reset first, `orch-cache-ttl set --path <worktree> --ttl unset
---dir <records> --seat <name>`: the archive deletes the worktree, but a worktree kept for the partner would stay on 1h.
+A seat whose roster row says `cache-ttl=1h` is reset first, as `orchestrator` § A seat's prompt-cache TTL says (plan,
+show the partner, yes, apply): the archive deletes the worktree, but a worktree kept for the partner would stay on 1h.
+When this archive deletes the folder, skip the reset.
 
 Then `orch-close --dir <records> --token <yours> --archive <workspace id>`, as a background task when the worktree
 holds large dependency trees: it deletes the folder, and a large delete blocks your session for its whole run. It

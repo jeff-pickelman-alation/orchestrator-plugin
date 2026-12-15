@@ -667,12 +667,16 @@ What `orch-cache-ttl` rests on, from runs on Claude Code 2.1.346 (a haiku sessio
   worktree, with the seat's next three requests all 1h.
 - Documented, not tested: `FORCE_PROMPT_CACHING_5M` and managed settings outrank the file, so a seat under either shows
   5m writes in `orch-cache-ttl check`; the per-bucket environment variables; a subagent's `cacheTtl` frontmatter.
-- `idleCompaction` is documented to fire only for an interactive session on a 1h TTL at 200K or more context after about
-  an hour idle. It was not observed to fire in a run of 71 idle minutes at 100K context, and no run showed a compaction,
-  so nothing here shows whether the plugin's `PreCompact` hold stops it. The command leaves it alone unless asked
-  (`--idle-compaction off`), and `orchestrator-setup` treats the sibling `autoCompactEnabled` as the person's call.
-- Not probed: what `ENABLE_PROMPT_CACHING_1H` does when a settings file also names a TTL, so the command only names the
-  variable in a `note:` when it is set.
+- `idleCompaction` needs Claude Code 2.1.290 or later (per the Claude Code docs, not checked here; `docs/reference.md`
+  says the same) and is documented to fire only for an interactive session on a 1h TTL at 200K or more context after
+  about an hour idle. It was not observed to fire in a run of 71 idle minutes at 100K context, and no run showed a
+  compaction, so nothing here shows whether the plugin's `PreCompact` hold stops it. The command leaves it alone unless
+  asked (`--idle-compaction off`, only with `--ttl 1h`), and `orchestrator-setup` treats the sibling
+  `autoCompactEnabled` as the person's call.
+- Not probed: what `ENABLE_PROMPT_CACHING_1H` does when a settings file also names a TTL. Per the Claude Code docs'
+  precedence (not retested) a bucket setting outranks it, so the command names it in a `note:` for an `unset` bucket
+  only, when it is truthy (`1`, `true`, `yes`, `on`); and names `FORCE_PROMPT_CACHING_5M`, which the docs say overrides
+  the file, for a `1h` request when it is truthy.
 - The transcript layout `check` reads (`projects/<working folder, every non-alphanumeric character a dash>/<session>.jsonl`,
   with subagents under `<session>/subagents/`) was read from this version's files; a folder name past 200 characters is
   matched by its first 200, which was not observed.
