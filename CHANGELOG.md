@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.10.7 (2026-12-15)
+
+### Fixes
+
+- hold the Nx lane only for build, test, lint, typecheck and format runs ([6e59de1](https://github.com/ryan-mcginty/orchestrator-plugin/commit/6e59de1edc2395251dddf09285bfa696d217d6f4))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.10.6...v3.10.7
+
 ## 3.10.6 (2026-12-15)
 
 ### Fixes
