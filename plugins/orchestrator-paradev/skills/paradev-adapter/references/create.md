@@ -75,11 +75,12 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    `ListAgents` (`This session is <name> [<ref>]`). Record `<name> [<ref>]` from its first message, or from
    `ListAgents` yourself.
 
-**Cache TTL (after step 5 leaves the session standing).** For a seat whose wake gaps call for the 1h TTL (the
+**Cache TTL (after step 5 leaves the session standing).** When the partner has chosen the 1h TTL for the seat (the
 `orchestrator` skill's seat-model rule on cache TTL), run `orch-cache-ttl set --path <new worktree> --ttl 1h --dir <records>
---seat <name>`. The seat's first turn is already written at the default 5m, its next turn picks the setting up
-(`docs/platform-notes.md` § Prompt-cache TTL), and a re-seat in the same worktree keeps it. The command records
-`cache-ttl=` on the seat's row.
+--seat <name>` (`--plan` first shows the change). The seat's first turn is already written at the default 5m, its next
+turn picks the setting up (`docs/platform-notes.md` § Prompt-cache TTL), and a re-seat in the same worktree keeps it.
+The command records `cache-ttl=` on the seat's row. The setting lives in the folder and outlasts the seat: reset it
+at close-out (`archive.md`).
 
 A session started this way runs in whatever permission mode your partner's defaults give it. **The plugin never sets
 a permission mode,** and neither do you. Messages between sessions of different permission-mode classes are held

@@ -669,7 +669,10 @@ What `orch-cache-ttl` rests on, from runs on Claude Code 2.1.346 (a haiku sessio
   5m writes in `orch-cache-ttl check`; the per-bucket environment variables; a subagent's `cacheTtl` frontmatter.
 - `idleCompaction` is documented to fire only for an interactive session on a 1h TTL at 200K or more context after about
   an hour idle. It was not observed to fire in a run of 71 idle minutes at 100K context, and no run showed a compaction,
-  so nothing here shows whether the plugin's `PreCompact` hold stops it. The command only turns it off for a 1h seat.
+  so nothing here shows whether the plugin's `PreCompact` hold stops it. The command leaves it alone unless asked
+  (`--idle-compaction off`), and `orchestrator-setup` treats the sibling `autoCompactEnabled` as the person's call.
+- Not probed: what `ENABLE_PROMPT_CACHING_1H` does when a settings file also names a TTL, so the command only names the
+  variable in a `note:` when it is set.
 - The transcript layout `check` reads (`projects/<working folder, every non-alphanumeric character a dash>/<session>.jsonl`,
   with subagents under `<session>/subagents/`) was read from this version's files; a folder name past 200 characters is
   matched by its first 200, which was not observed.

@@ -548,14 +548,22 @@ The policy file names the model ID for each tier. Without it: top tier `opus`, m
   Record the **tier and the reason** about the work, not an ID: the ID is resolved from the policy at launch, and
   when a recorded ID and the policy disagree, the policy wins.
 - **Name the models of a seat's own subagents in the dispatch;** unnamed, they inherit the seat's tier.
-- **Choose the seat's prompt-cache TTL the same way, by its wake gaps.** The cache lives 5 minutes by default, so a seat
-  that sleeps longer than that re-writes its whole context on every wake. Give a seat whose gaps run over 5 minutes
-  and under an hour the 1h TTL (cron pollers, seats waiting on the partner or on CI, you between doorbells):
-  `orch-cache-ttl set --path <worktree> --ttl 1h --dir <records> --seat <name>` right after the workspace exists (the
-  first turn is written at the default); your own folder takes the same command without `--dir` and `--seat`, since
-  you hold an `orchestrator` row, not a `seat` row. Leave the default for a seat in continuous work. It takes effect
-  on the seat's next turn and a re-seat in the same worktree keeps it. `orch-cache-ttl check --path <worktree>` shows what a session wrote; a 1h seat
-  shows `write_5m=0`. A 1h setting also turns idle compaction off.
+- **A seat's prompt-cache TTL is a cost question, so ask the partner** unless the personal policy's `billing` line already
+  settles it. The cache lives 5 minutes by default, so a seat that sleeps longer than that re-writes its whole context on
+  every wake, and a 1h TTL pays a higher price per write. Whether that pays depends on how the person is billed (cached
+  token pricing differs between a subscription, usage credits and the first-party API, and the usage-credit and
+  first-party API cases are untested here). Input to the question: a seat whose gaps run over 5 minutes and under an
+  hour (cron pollers, seats waiting on the partner or on CI, you between doorbells) is the case 1h helps; a seat in
+  continuous work gains nothing. On a yes, run `orch-cache-ttl set --path <worktree> --ttl 1h --dir <records> --seat
+  <name> --plan` and show the partner the plan the first time, or whenever they have not already approved the effect;
+  then run it without `--plan` right after the workspace exists (the first turn is written at the default). Your own
+  folder takes the same command without `--dir` and `--seat`, since you hold an `orchestrator` row, not a `seat` row.
+  The setting lives in the folder, so it reaches every session started there (the person's own, `claude -p`,
+  subagents) and survives the seat's retirement: **reset it when you retire or close the seat**, `orch-cache-ttl set
+  --path <worktree> --ttl unset --dir <records> --seat <name>`, and for your own folder (often the partner's main
+  checkout) tell the partner it was set and reset it at close-out. It takes effect on the seat's next turn and a re-seat
+  in the same worktree keeps it. `orch-cache-ttl check --path <worktree>` shows what a session wrote; a 1h seat shows
+  `write_5m=0`. Idle compaction is left alone unless the partner asks for `--idle-compaction off`.
 
 ## Skill-driven work
 
@@ -923,7 +931,8 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
      if the forge advanced the branch past your head, fetch and check that every local commit is in the PR's head).
   5. No process the seat started is still running in the worktree (a dev server, a watcher, a test run): the archive
      deletes the folder under it.
-- **Drop the closed-out workspace from the roster:** `orch-roster retire`. A stale entry is mistaken for a live seat.
+- **Drop the closed-out workspace from the roster:** `orch-roster retire`. A stale entry is mistaken for a live seat. A
+  seat whose row has `cache-ttl=` gets its setting reset first (`orch-cache-ttl set ... --ttl unset`, § The seat's model).
 
 ## Writing the record
 

@@ -19,7 +19,8 @@ While `online`, in this order:
    says why when it keeps it. Report any other effort branch; never delete it.
 2. **The roster is empty,** every seat closed out by the slice rules (`orchestrator` § One workspace per slice),
    except seats your partner names to keep. Name each kept seat in the final report and say its watcher is now your
-   partner's to read: no orchestrator will.
+   partner's to read: no orchestrator will. A folder you set to 1h with `orch-cache-ttl` (your own, or a kept seat's)
+   is reset with `--ttl unset`, or named in the report as still on 1h.
 3. **Durable records re-read:** close any state that decays (project memory, hand-over notes that read as live).
 4. **Every parked item** ruled, filed, or put to your partner now.
 5. **Your own workspace's only copies.** The slice conditions "the PR has merged" and "`git status --porcelain` is
