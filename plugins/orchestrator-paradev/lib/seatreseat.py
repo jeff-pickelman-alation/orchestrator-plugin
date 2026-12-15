@@ -406,7 +406,7 @@ def landed(ctx, lines):
     one sits between the two rules."""
     if screens.is_running_wide(lines):
         return "running"
-    rules = [i for i, l in enumerate(lines) if screens.is_rule(l)]
+    rules = [i for i in range(len(lines)) if screens.top_rule_at(lines, i)]
     if len(rules) >= 2 and screens.path_line(lines[:rules[-2]], ctx.paths) is not None:
         return "path on screen"
     return None

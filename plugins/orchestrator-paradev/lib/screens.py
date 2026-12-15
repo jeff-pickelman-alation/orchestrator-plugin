@@ -9,6 +9,10 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
     <blank lines>
     [ONE recap block: `※ recap: <text>` and its word-wrap lines, if any]   <- Claude Code draws it once idle
     <blank lines>
+    [ONE `⏺ Background shell command didn't finish before the previous session ended` line, first, right after the done
+     line or the recap (a resumed session's own line; the sentence is from Claude Code's binary, its position a peer's
+     report; after any other block it reads `other`)]
+    <blank lines>
     [ONE feedback-survey block: `⏺ How is Claude doing this session?[ (optional)]` and, on the next line, its
      `<digit>: <Word>` options]                                            <- Claude Code's survey, one capture
     <blank lines>
@@ -17,9 +21,10 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
                                               <- right-aligned harness notices; the usage-credits line is the exact
                                                  `Now using usage credits` after at least 20 spaces (a narrower pane
                                                  reads `other`)
-    <rule line>
+    <top rule: a plain rule, or a titled one (`──── <session title> (Branch) ─`, a named or branched session: a run of
+     `─`, the title, a closing run of `─`, as wide as the bottom rule; a titled line of another width is text)>
     ❯<prompt text, possibly empty>
-    <rule line>
+    <bottom rule: always plain>
     <footer lines, none naming a shell, a task or `to manage` outside its `⎇ <branch>` segment (a branch named
      `fix/shell-prompts` is not a shell); a line that is exactly `/tasks to see subagents`, with
      no count, is not counted on the hand-over path once the done-line check holds, and keeps the footer busy on
@@ -74,8 +79,19 @@ read as a spinner.
 import os
 import re
 import time
+import unicodedata
 
 RULE_CHARS = set("─  ")
+# The input box's TOP rule can carry the session's title inline (a named or branched session): a run of `─`, one space,
+# the title (`<title> (Branch)`), one space, and a closing run of `─`, as wide as the bottom rule (REAL capture, v2.1.348:
+# 39 `─`, the title, one `─`, 150 columns). Only the top rule is seen titled, so only the top rule is read that way
+# (`is_top_rule`); the bottom rule stays plain. The line starts at column 0 with a run of at least 3 `─` (the capture's
+# is 39; how a narrower pane or a longer title shortens it is not captured, so the floor is low and the width check below
+# carries the weight), holds at least 10 `─` in all (the plain rule's floor) and is as wide as the bottom rule, so prose
+# with a few `─` is not a rule. A title with an emoji or a joiner is measured per code point, which can differ from the
+# columns the harness pads to: such a title reads as no box (a refusal, never an accept) until a capture settles it. A title is text the harness drew, never a structure glyph or a
+# spinner's `esc to interrupt`.
+TITLED_RULE = re.compile(r"^─{3,} (?P<title>[^\s─].*) ─+\s*$")
 FINISHED_LINE = re.compile(r"^\s*✻ \S+ for (?P<dur>\d+[hms](?: \d+[hms]){0,2})"
                            r"(?: · done (?P<time>(?P<h>\d{1,2}):(?P<m>\d{2})(?: ?(?P<ap>[AP]M))?))?\s*$")
 DURATION_PART = re.compile(r"(\d+)([hms])")
@@ -128,6 +144,8 @@ USAGE_CREDITS_LINE = re.compile(r"^ {20,}Now using usage credits\s*$")
 # as USAGE_CREDITS_LINE.
 AUTO_COMPACT_HINT = re.compile(r"^ {20,}(?:\d{1,3}% until auto-compact|auto-compact next)\s*$")
 STRUCTURE_GLYPHS = "❯⏺✻⎿※"
+ESC_INTERRUPT = "esc to interrupt"
+TITLE_REFUSED = re.compile("[%s]|%s" % (STRUCTURE_GLYPHS, ESC_INTERRUPT))
 RECAP_CAP = 440
 WINDOW_MINUTES = 5
 MAX_STAMP_AGE = 12 * 3600
@@ -155,6 +173,12 @@ HARNESS_ECHO = re.compile(r"^\s*› Message from @\S")
 HARNESS_IDLE_NOTICE = re.compile(r"^\s*∷ .*asked to be told when this session is next idle(?P<dash>\s+—)?\s*$")
 IDLE_NOTICE_WRAP = re.compile(r"^\s+it will get one automated status notice\b")
 IDLE_NOTICE_WRAP_MORE = 2
+# The line Claude Code draws when a resumed session had a background shell command running when the previous process
+# exited. The sentence is a fixed literal in Claude Code 2.1.348 (found in its binary, no interpolation; its sibling
+# sentences for workflows and agents are other strings and are not accepted) and its screen position (after the done line,
+# before the `new task?` hint, over an idle box) is a peer's report, not a capture held here. Matched whole, on the glyph
+# and the sentence only: any other `⏺` text is the agent's.
+RESTORED_LINE = re.compile(r"^⏺ Background shell command didn't finish before the previous session ended\s*$")
 MESSAGE_AFTER_TURN = "a message arrived after the last turn; its turn may not have started"
 
 
@@ -205,7 +229,39 @@ def is_blank(line):
 
 
 def is_rule(line):
+    """A plain rule: at least ten `─` and nothing but `─` and spaces. The input box's bottom rule, and its top rule when
+    the session has no title."""
     return line.count("─") >= 10 and set(line) <= RULE_CHARS
+
+
+def display_width(line):
+    """The columns `line` takes on the screen: wide and fullwidth characters count two; combining marks, format characters
+    (a zero-width joiner, a variation selector) and emoji skin-tone modifiers none."""
+    return sum(0 if unicodedata.category(c) in ("Mn", "Me", "Cf") or "\U0001f3fb" <= c <= "\U0001f3ff"
+               else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in line)
+
+
+def is_top_rule(line, bottom):
+    """True when `line` can be the input box's top rule over the plain rule `bottom`: a plain rule, or a titled one as
+    wide as `bottom` (a titled line of another width is text, so a short line of prose cannot stand in for the rule)."""
+    if is_rule(line):
+        return True
+    found = TITLED_RULE.match(line)
+    return (found is not None and line.count("─") >= 10 and is_rule(bottom) and not TITLE_REFUSED.search(found.group("title"))
+            and display_width(line.rstrip()) == display_width(bottom.rstrip()))
+
+
+def top_rule_at(lines, i):
+    """True when `lines[i]` is an input box's top rule: a plain rule, or a titled one with a plain rule of its width two
+    lines below (the prompt row between)."""
+    return is_rule(lines[i]) or (i + 2 < len(lines) and is_top_rule(lines[i], lines[i + 2]))
+
+
+def box_width(lines, end):
+    """The width of the input box whose top rule is `lines[end]`, from its plain rule; 0 when there is no such rule."""
+    if end < len(lines) and is_rule(lines[end]):
+        return len(lines[end])
+    return len(lines[end + 2]) if end + 2 < len(lines) and top_rule_at(lines, end) else 0
 
 
 def lines_of(text):
@@ -225,7 +281,7 @@ def last_rule(lines):
 def is_running(lines):
     rule = last_rule(lines)
     footer = lines[rule + 1:] if rule is not None else lines[-3:]
-    if any("esc to interrupt" in line for line in footer):
+    if any(ESC_INTERRUPT in line for line in footer):
         return True
     return any(SPINNER.match(line) for line in lines[-15:])
 
@@ -241,7 +297,7 @@ def above_box(lines):
     end = len(lines)
     if rule is not None:
         for i in range(rule - 1, max(-1, rule - 1 - BOX_ROWS_MAX), -1):
-            if is_rule(lines[i]):
+            if is_top_rule(lines[i], lines[rule]):
                 if lines[i + 1].startswith("❯"):
                     end = i
                 break
@@ -291,7 +347,7 @@ def footer_reason(lines, hint_ok=False, agents_ok=False):
     keeps the footer busy unless `hint_ok`: only the hand-over path passes that, and only after `done_line_reason`
     holds (`Reader.hand_over`), because the hint alone does not prove nothing runs."""
     footer = [line for line in lines if not is_blank(line) and not (hint_ok and TASKS_HINT.match(line))]
-    if any("esc to interrupt" in line for line in footer):
+    if any(ESC_INTERRUPT in line for line in footer):
         return "the footer says esc to interrupt: a turn is running"
     if len(footer) > FOOTER_MAX:
         return "more than %d lines after the input box" % FOOTER_MAX
@@ -313,7 +369,7 @@ def idle_tail(lines, hint_ok=False, agents_ok=False):
     if r is None or r < 2:
         return None, None, NO_BOX
     prompt = lines[r - 1]
-    if not prompt.startswith("❯") or not is_rule(lines[r - 2]):
+    if not prompt.startswith("❯") or not is_top_rule(lines[r - 2], lines[r]):
         return None, None, NO_BOX
     if PROMPT_NUMBERED.match(prompt):
         return None, None, "the `❯` row is a numbered choice, not the input box"
@@ -444,12 +500,17 @@ def is_tail_notice(line):
 
 
 def skip_survey_and_notice(lines, i, end):
-    """The index after an optional idle-compaction block (`skip_idle_compaction`), the optional feedback-survey pair
+    """The index after an optional restored-session line (`RESTORED_LINE`, first), an optional idle-compaction block
+    (`skip_idle_compaction`), the optional feedback-survey pair
     and the optional notice line, usage-credits line and auto-compact hint line (each at most once, in any order) that may
     follow the done
     line (and a recap block), with the blank lines around them, and any number of `HARNESS_IDLE_NOTICE` lines between
     them; `classify` and `done_line_reason` share it, so the strict and
     the degraded path accept the same tail."""
+    while i < end and is_blank(lines[i]):
+        i += 1
+    if i < end and RESTORED_LINE.match(lines[i]):  # at most once, first: directly after the done line or the recap
+        i = skip_harness(lines, i + 1, end)
     i = skip_harness(lines, i, end)
     i = skip_idle_compaction(lines, i, end)
     if i + 1 < end and SURVEY_QUESTION.match(lines[i]) and SURVEY_OPTIONS.match(lines[i + 1]):
@@ -486,14 +547,14 @@ def done_line_reason(lines, paths, end, recap=False):
 
 def after_done(lines, d, end, recap=False):
     """None when the lines between the done line `lines[d]` and `end` are only blank lines, a recap block (with
-    `recap`), one idle-compaction block, one feedback-survey pair, then one notice line, one usage-credits line and one auto-compact hint line in any order,
+    `recap`), one restored-session line, one idle-compaction block, one feedback-survey pair, then one notice line, one usage-credits line and one auto-compact hint line in any order,
     and wrapped idle-subscription notices between them: the lines Claude Code
     draws on its own after a turn ends. Else why not."""
     i = d + 1
     while i < end and is_blank(lines[i]):
         i += 1
     if recap and i < end and RECAP_LINE.match(lines[i]):
-        width = len(lines[end]) if end < len(lines) and is_rule(lines[end]) else 0
+        width = box_width(lines, end)
         i = recap_block_end(lines, i, end, width)
         if i is None:
             return "a recap block that breaks a wrap rule"
@@ -535,7 +596,7 @@ def done_tail(lines, end, recap=False):
 def last_bullet(lines, end):
     """The last `⏺` line above `end`, stripped, or None: what the last turn said last, for a report."""
     for i in range(end - 1, -1, -1):
-        if lines[i].lstrip().startswith("⏺"):
+        if lines[i].lstrip().startswith("⏺") and not RESTORED_LINE.match(lines[i]) and not SURVEY_QUESTION.match(lines[i]):
             return lines[i].strip()
     return None
 
@@ -655,7 +716,7 @@ def recap_block_end(lines, i, end, width):
     j = i + 1
     while j < end:
         line = lines[j]
-        if (is_blank(line) or is_tail_notice(line)
+        if (is_blank(line) or is_tail_notice(line) or RESTORED_LINE.match(line)
                 or SURVEY_QUESTION.match(line) or COMPACT_BULLET.match(line)):
             break
         stripped = line.lstrip()
@@ -690,11 +751,11 @@ def classify(text, continuation, since, no_since="no hand-over time on the addre
     if p is None or lines[p].lstrip().startswith("❯"):
         return "other", None, "no continuation path line"
     end = p + 1
-    while end < len(lines) and not is_rule(lines[end]):
+    while end < len(lines) and not top_rule_at(lines, end):
         end += 1
     if end >= len(lines):
         return "other", None, "no rule line after the path"
-    width = len(lines[end])
+    width = box_width(lines, end)
     i = p + 1
     while i < end and is_blank(lines[i]):
         i += 1

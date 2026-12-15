@@ -144,6 +144,16 @@ def session(tid, exited=False, title="a title"):
             "title": title, "customTitle": None}
 
 
+PLAIN150 = "─" * 150
+TITLED150 = "─" * 39 + " Review the draft (Branch) " + "─" * 84   # the capture's shape: 39 `─`, a title, a closing run, 150 wide
+RESTORED = "⏺ Background shell command didn't finish before the previous session ended"
+
+
+def titled_box(text, top=TITLED150):
+    """`text` (a fixture with 120-wide rules) with its box drawn 150 wide, the top rule `top`."""
+    return text.replace("─" * 120, PLAIN150).replace(PLAIN150, top, 1)
+
+
 class OwnCase(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
@@ -404,6 +414,23 @@ class OwnCase(unittest.TestCase):
                  "  head, then running the checks and reporting ready.")
         self.setUp_reset()
         self.assert_class(self.region_screen([recap, self.right(failed)]), "finished")
+
+    def test_a_titled_top_rule_and_the_restored_line_read_finished_on_the_strict_path(self):
+        self.assert_class(titled_box(self.region_screen([])), "finished")
+        self.setUp_reset()
+        self.assert_class(titled_box(self.region_screen([RESTORED, self.right(self.NOTICE_TASK)])), "finished")
+
+    def test_a_titled_bottom_rule_or_a_short_titled_line_reads_other_on_the_strict_path(self):
+        plain = titled_box(self.region_screen([]), PLAIN150)
+        bottom = plain[:plain.rindex(PLAIN150)] + TITLED150 + plain[plain.rindex(PLAIN150) + 150:]
+        self.assert_other_text(bottom)
+        self.setUp_reset()
+        self.assert_other_text(titled_box(self.region_screen([]), "─" * 39 + " Review the draft (Branch) ─"))
+
+    def test_the_restored_line_after_another_block_or_twice_reads_other(self):
+        for region in ([RESTORED, RESTORED], ["  ⎿  Referenced file x", "", "∷ Compacted while idle", RESTORED]):
+            self.setUp_reset()
+            self.assert_other_text(self.region_screen(region))
 
     def test_extra_text_on_the_done_line_is_other(self):
         text = self.screen("finished.txt").replace("done 6:39 AM", "done 6:39 AM · 1 shell still running")
@@ -2143,6 +2170,31 @@ class OwnCase(unittest.TestCase):
         self.hand_world(reads={PREV: [text]})
         block = self.assert_hand_closes(self.out(self.hand()))
         self.assertTrue(block[0].endswith(": finished"), block)  # not `running`
+
+    def test_a_titled_top_rule_and_the_restored_line_are_closable_by_hand_over(self):
+        for text in (titled_box(self.region_screen([])), self.region_screen([RESTORED]),
+                     titled_box(self.region_screen([RESTORED, self.right(self.NOTICE_TASK)]))):
+            text = text.replace(self.cont, "/elsewhere/OTHER.md")  # the strict path finds no path line: the hand-over path judges
+            self.hand_world(reads={PREV: [text, text]})
+            block = self.assert_hand_closes(self.out(self.hand()))
+            self.assertTrue(block[0].endswith(": finished"), block)
+            self.setUp_reset()
+
+    def test_the_restored_line_is_closable_on_the_degraded_box(self):
+        text = self.screen("finished-degraded-box.txt")
+        done = "✻ Crunched for 1m 28s · done 7:14 AM\n"
+        self.assertIn(done, text)
+        self.degraded_world(text.replace(done, done + RESTORED + "\n"))
+        self.assert_hand_closes_degraded(self.out(self.hand()))
+        self.setUp_reset()
+        self.degraded_world(text.replace(done, done + "⏺ I ran the build\n"))
+        self.assert_degraded_refuses("unrecognised line")
+
+    def test_a_titled_box_beside_a_real_spinner_still_reads_running_by_hand_over(self):
+        text = titled_box(self.region_screen([], fin="✻ Crunching… (17m 39s)"))
+        self.hand_world(reads={PREV: [text]})
+        block = self.pred_lines(self.out(self.hand()), PREV)
+        self.assertTrue(block[0].endswith(": running"), block)
 
     def test_usage_credits_line_beside_a_real_spinner_still_reads_running(self):
         """Control: the same screen with one spinner-shaped line is `running`, so the test above is not vacuous."""

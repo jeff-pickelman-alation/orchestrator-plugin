@@ -54,6 +54,12 @@ prints the flags) holds every step.
   joined to the other notices). The footer rule ignores only the status line's `⎇ <branch>` token: a branch named for a
   shell is idle, and every other shell, task or monitor word still refuses. A hint beside a joined notice row, a weekly-limit line or an effort line is
   refused until a capture backs it.
+- **A titled top rule and a restored session's line** need no flag. The input box's top rule may carry the session's
+  title inline (`──── <title> (Branch) ─`, a real capture); it counts when it is as wide as the plain bottom rule and
+  its title holds no `❯`, `⏺`, `✻`, `⎿`, `※` or `esc to interrupt`; a titled bottom rule is refused. A title with an emoji or a joiner is measured per code point and may read as no box (no capture settles how the harness pads it): focus the pane, or pass the by-hand steps. The one line
+  `⏺ Background shell command didn't finish before the previous session ended` (a session resumed after an app restart; the
+  sentence is from Claude Code's binary, its position a peer's report) is skipped right after the done line or the recap,
+  once; any other `⏺` text there, the line twice or with extra words still refuses.
 - **Prompt row text.** The read cannot tell the harness's suggested next prompt from a draft your partner is typing
   (both show as `❯ <text>`), so the command passes the row on the turn, never on its text. It prints the text on
   `gate:` and `closed:`, and saves it to `<records>/seat-reseat/` before the close. **The printed text is the check:**
