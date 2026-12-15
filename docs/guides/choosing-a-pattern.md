@@ -54,7 +54,8 @@ shows itself as the work comes in.
   `orchestrator` § Merging and readiness; `carrying-a-pr` § Merge queue.
 
 Habits that apply to every pattern (the dispatch template, read-back, close-out, context discipline, spend) are in
-[Habits](habits.md).
+[Habits](habits.md). What a session's credential can reach, and the gates in front of a release, are in
+[A security setup](security-setup.md).
 
 ## Before you start
 

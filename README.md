@@ -71,6 +71,7 @@ Each guide is a walk-through of one way of working, with what the plugin does ma
 - [Several orchestrators on one machine](docs/guides/several-orchestrators.md): what efforts share, and how one hands a finding to another.
 - [A brainstorm seat](docs/guides/brainstorm-seat.md): a separate session that holds a long design conversation with you, and what comes back from it.
 - [Habits](docs/guides/habits.md): the dispatch template, read-back, close-out, context discipline and spend.
+- [A security setup](docs/guides/security-setup.md): a scoped agent token, git over HTTPS, a gate on releases, and what none of it protects against.
 
 The details behind this page (what each hook stores, writing a repo profile, adapters and presets, troubleshooting,
 development) are in [`docs/reference.md`](docs/reference.md).
@@ -188,8 +189,8 @@ claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugi
 ```
 
 Both forms install that release (checked with Claude Code 2.1.341), and `claude plugin marketplace update` keeps the
-ref you added rather than moving to another one (the `#stable` form follows `stable` the same way). A tag can still be moved by the repository owner until a tag
-ruleset protects it; a full commit SHA cannot move. Pin to the SHA when that matters.
+ref you added rather than moving to another one (the `#stable` form follows `stable` the same way). A tag can be moved by whoever may edit its ruleset, if one
+protects tags; a full commit SHA cannot move. Pin to the SHA when that matters.
 
 ### Updating
 
@@ -281,7 +282,7 @@ same answers reports "no change". It:
    every restart, so each seat asks again; the listing ends that read prompt and writes still ask), the plugin's own
    everyday commands (not those that close or re-seat a session, run a program, point a project's next session at a file, change who holds the address (`orch-boot` included), message another effort or answer a migration notice, nor the two `hook-sync` commands only hooks run), and a read-only Paradev list, both in
    `permissions.allow`. It writes no `permissions.ask` entry (Claude Code honours one even when permissions are bypassed) and removes those earlier versions wrote, with their `gh` reads: no allow rule can admit a `gh` read and refuse one that names another host, so `gh` reads ask outside bypass. A rule covers the plain call: a call holding a `$?`, `$(...)` or `${...}`, a `bash -c` or a `bash <file>` still asks.
-   Each merges into what is there. Run it again after an update that adds commands. **An unattended seat needs bypass or auto mode:** the allow rules end the plugin's own prompts in an attended session, but a project's own commands, a script run and a write outside the working folders and the records folder still ask;
+   Each merges into what is there. Run it again after an update that adds commands. **An unattended seat needs bypass or auto mode:** the allow rules end the plugin's own prompts in an attended session, but a project's own commands, a script run and a write outside the working folders and the records folder still ask. Bypass (`--dangerously-skip-permissions`) runs seats with no stalls, but Anthropic documents it for isolated environments only, and a fine-grained token does not replace that isolation; auto mode plus `/orc-settings` is the alternative, with friction of its own. The trade-offs are in [A security setup](docs/guides/security-setup.md#permission-modes);
 5. asks for the soft seam threshold, suggesting 200000 with the trade-off, and gives you the `claude plugin configure`
    command to apply it. Setup writes no threshold itself.
 
