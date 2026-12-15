@@ -106,7 +106,8 @@ def _covered_version(data_dir, ident, settings_path, default):
             value = json.load(fh).get("latest")
     except (OSError, ValueError, AttributeError):
         return default
-    return value if isinstance(value, int) and not isinstance(value, bool) else default
+    count = config.count_or_none(value)
+    return default if count is None else count
 
 
 def _dropped_after(group, key, entries, version):

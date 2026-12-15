@@ -160,7 +160,7 @@ def _normalise(prior):
     out["turn"] = prior["turn"] if prior.get("turn") in ("open", "closed") else "closed"
     for key in ("pid", "background_tasks", "session_crons"):
         value = prior.get(key)
-        if isinstance(value, int) and not isinstance(value, bool):
+        if config.count_or_none(value) is not None:
             out[key] = value
     crons = prior.get("cron_prompts")
     if isinstance(crons, list):

@@ -151,11 +151,6 @@ def _newest_mtime(path):
     return newest
 
 
-def count_or_none(value):
-    """`value` when it is an int (a bool is not), else None."""
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
 def activity_of(st, now):
     """{"kind", "text", "quiet_s", "quiet_unknown", "idle_since", "turn_s"} from the chosen state file."""
     at = prwatchstate.epoch_or_none(st.get("at"))
@@ -485,7 +480,7 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
     flags = sorted(set(flags))
 
     parts = [name, "activity=" + act["text"]]
-    bg, crons = (count_or_none(st.get("background_tasks")), count_or_none(st.get("session_crons"))) if st else (None, None)
+    bg, crons = (config.count_or_none(st.get("background_tasks")), config.count_or_none(st.get("session_crons"))) if st else (None, None)
     if bg or crons:
         parts.append("bg=%d crons=%d" % (bg or 0, crons or 0))
     parts += ["proc=" + proc_text, "session=" + session, "report=" + report_text]
