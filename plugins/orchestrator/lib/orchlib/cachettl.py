@@ -10,7 +10,9 @@ bucket here.
 counting each request once (a streamed message is logged more than once under one `message.id` and `requestId`).
 A 1h seat shows `write_5m=0`; a managed setting or `FORCE_PROMPT_CACHING_5M` that overrides the file shows as 5m writes.
 """
+import contextlib
 import glob
+import hashlib
 import json
 import os
 import re
@@ -35,71 +37,169 @@ def _folder(path, env):
     return os.path.abspath(path)
 
 
+class Partial(Exception):
+    """The settings file was written and a later step (the exclude line, the roster row) was not. `lines` are what the
+    run did print-worthy before the failure; a re-run reconciles."""
+
+    def __init__(self, lines, message):
+        Exception.__init__(self, message)
+        self.lines = lines
+
+
 def wider_scope_notes(env, folder, main, sub):
-    """`note:` lines for a bucket asked for 5m whose key a wider settings file (the user's, or the folder's committed
-    `.claude/settings.json`) sets to 1h: removing the local key leaves that value in force."""
+    """`note:` lines for a bucket asked for `unset` whose key a wider settings file (the user's, or the folder's
+    committed `.claude/settings.json`) sets to 1h, and for any request below 1h while `ENABLE_PROMPT_CACHING_1H` is set
+    in `env`: removing the local key leaves those in force. A `5m` request is written out and needs neither."""
     out = []
     for label, path in (("your user settings.json", settingsmerge.user_settings_path(env)),
                         ("the folder's .claude/settings.json", os.path.join(folder, ".claude", "settings.json"))):
         data = config.load_json_object(path) or {}
         for bucket, ttl, key in (("main", main, "promptCacheTtl"), ("subagents", sub, "subagentPromptCacheTtl")):
-            if ttl == "5m" and data.get(key) == "1h":
+            if ttl == "unset" and data.get(key) == "1h":
                 out.append("note: %s sets %s=1h, so the %s bucket stays on 1h here" % (label, key, bucket))
+    if env.get("ENABLE_PROMPT_CACHING_1H") and (main != "1h" or sub != "1h"):
+        out.append("note: ENABLE_PROMPT_CACHING_1H is set in this command's environment (a seat's own may differ) and "
+                   "may keep 1h writes whatever the file says; run `check` after the seat's next turn")
     return out
 
 
 def roster_value(main, sub):
-    """What `cache-ttl=` records: the main TTL, with the subagents' when it differs."""
+    """What `cache-ttl=` records: the main value, with the subagents' when it differs."""
     return main if main == sub else "%s,subagents=%s" % (main, sub)
 
 
-def _require_seat(records, seat):
-    if (roster.read(records) or roster.Roster()).seat(seat) is None:
+def _seat_row(records, seat):
+    row = (roster.read(records) or roster.Roster()).seat(seat)
+    if row is None:
         raise roster.EditRefused("no seat named %r" % seat)
+    return row
+
+
+def _record_dry_run(records, seat, value):
+    """The roster edit `_record` will make, applied to a copy in memory: whatever would refuse it refuses now."""
+    r = roster.read(records) or roster.Roster()
+    roster.set_seat(r, seat, {"cache-ttl": value})
+    roster.check_edit(r)
 
 
 def _record(records, seat, value):
-    """Set `cache-ttl=` on the seat's row under the records lock; roster.EditRefused when there is no such seat."""
-    with address.locked(records):
-        r = roster.read(records) or roster.Roster()
-        roster.set_seat(r, seat, {"cache-ttl": value})
-        roster.check_edit(r)
-        roster.write_locked(records, r)
+    """Set `cache-ttl=` on the seat's row; the caller holds the records lock."""
+    r = roster.read(records) or roster.Roster()
+    roster.set_seat(r, seat, {"cache-ttl": value})
+    roster.check_edit(r)
+    roster.write_locked(records, r)
 
 
-def set_ttl(env, path, ttl, subagents=None, records=None, seat=None):
-    """Apply `ttl` (and `subagents`, default the same) to the folder at `path`. Returns the lines to print. The
+def _backup_dir(env, folder):
+    """A backup folder of this worktree's own, so one worktree's old settings never sit among another's."""
+    real = os.path.realpath(folder)
+    tag = "%s-%s" % (re.sub(r"[^A-Za-z0-9]", "-", os.path.basename(real))[:40],
+                     hashlib.sha256(real.encode("utf-8", "surrogateescape")).hexdigest()[:10])
+    return os.path.join(config.config_dir(env), "orchestrator-backups", "cache-ttl", tag)
+
+
+def _resolve_path(path, records, seat):
+    """(path, notes): `path` as given, or the seat row's `worktree=` when there is none; a `--path` that is not that
+    worktree is refused, so the roster never records a TTL for another folder."""
+    notes = []
+    if records is None:
+        return path, notes
+    worktree = _seat_row(records, seat).get("worktree")
+    if not worktree:
+        if not path:
+            raise address.BadInput("seat %r has no worktree= on its row: give --path" % seat)
+        notes.append("note: seat %s has no worktree= on its row, so --path was not checked against it" % seat)
+    elif not path:
+        path = worktree
+    elif os.path.realpath(path) != os.path.realpath(worktree):
+        raise address.BadInput("--path %s is not seat %s's worktree %s" % (path, seat, worktree))
+    return path, notes
+
+
+def set_ttl(env, path, ttl, subagents=None, records=None, seat=None, idle_compaction=None, plan=False):
+    """Apply `ttl` (and `subagents`, default the same) to the folder at `path`. Returns the lines to print; with `plan`
+    it writes nothing (no settings, exclude or roster) and returns the diff and the other steps it would take. The
     write's backup of the old file goes under the Claude config dir, never beside the target, where it would show in
     the work tree's `git status`. Raises address.BadInput for a bad value or folder, settingsmerge.Refused for a file
-    or repo it will not touch, settingsmerge.WriteFailed, and roster.EditRefused when `seat` has no row: that is
-    checked before the settings are written, and a seat retired during the run can still leave the file changed with
-    this error, so a re-run after fixing the roster reconciles the two."""
+    or repo it will not touch, settingsmerge.WriteFailed, and roster.EditRefused when `seat` has no row. Everything
+    that can be known to fail (the target's identity, the exclude file, the roster edit) is checked before the settings
+    are written; a failure after it is a `Partial` that still carries the printed lines, and a re-run reconciles."""
     main = _ttl(ttl, "--ttl")
     sub = _ttl(subagents, "--subagents") if subagents is not None else main
+    if idle_compaction not in (None, "off"):
+        raise address.BadInput("--idle-compaction must be off, got %r" % idle_compaction)
     if (records is None) != (seat is None):
         raise address.BadInput("--dir and --seat go together")
+    path, lines = _resolve_path(path, records, seat)
     folder = _folder(path, env)
-    if records is not None:
-        _require_seat(records, seat)
-    (target, old, new), = settingsmerge.plan_cache_ttl(folder, main, sub)
+    (target, old, new), = settingsmerge.plan_cache_ttl(folder, main, sub, idle_compaction == "off")
+    if os.path.realpath(target) != os.path.join(os.path.realpath(folder), settingsmerge.LOCAL_SETTINGS_REL):
+        raise settingsmerge.Refused("%s resolves to %s, outside this folder's own %s; nothing was changed" % (
+            target, os.path.realpath(target), settingsmerge.LOCAL_SETTINGS_REL))
+    managed = settingsmerge.managed_paths(None)
+    settingsmerge.refuse_managed([(target, old, new)], managed)
     # a settings file that will exist is ignored whether or not this run changes it, so a run after a failed exclude
     # write repairs the work tree; the plan may refuse (a tracked file), so it comes before any write
     ignore = settingsmerge.plan_local_settings_ignore(folder) if new is not None else None
-    lines = []
-    if old != new:
-        backups = os.path.join(config.config_dir(env), "orchestrator-backups", "cache-ttl")
-        settingsmerge.apply_edit(target, old, new, settingsmerge.verify_json(new), managed=[], backup_dir=backups)
-        lines.append("wrote %s: main=%s subagents=%s (5m is Claude Code's default, so its keys are removed)" % (
-            settingsmerge.LOCAL_SETTINGS_REL, main, sub))
-    else:
-        lines.append("unchanged %s" % settingsmerge.LOCAL_SETTINGS_REL)
     if ignore is not None:
-        settingsmerge.add_exclude_line(*ignore)  # after the write, so a failed write leaves the exclude file alone
-    lines.extend(wider_scope_notes(env, folder, main, sub))
-    if records is not None:
-        _record(records, seat, roster_value(main, sub))
-        lines.append("roster: %s cache-ttl=%s" % (seat, roster_value(main, sub)))
+        settingsmerge.check_exclude_writable(ignore[0])
+    value = roster_value(main, sub)
+    locking = address.locked(records) if records is not None else contextlib.nullcontext()
+    with locking:
+        if records is not None:
+            _record_dry_run(records, seat, value)
+        notes = _notes(env, folder, main, sub, idle_compaction, old, target)
+        if plan:
+            return lines + _plan_lines(target, old, new, ignore, seat, value) + notes
+        lines.extend(notes)
+        if old != new:
+            backup = settingsmerge.apply_edit(target, old, new, settingsmerge.verify_json(new), managed=managed,
+                                              backup_dir=_backup_dir(env, folder))
+            lines.insert(0, "wrote %s: main=%s subagents=%s" % (target, main, sub))
+            if backup:
+                lines.insert(1, "backup: %s" % backup)
+        else:
+            lines.insert(0, "unchanged %s" % target)
+        failed = []
+        if ignore is not None:
+            try:
+                if settingsmerge.add_exclude_line(*ignore):
+                    lines.append("git exclude: added %s to %s" % (ignore[1], ignore[0]))
+            except settingsmerge.WriteFailed as exc:
+                failed.append(("exclude", exc))
+        if records is not None:
+            try:
+                _record(records, seat, value)
+                lines.append("roster: %s cache-ttl=%s" % (seat, value))
+            except (roster.EditRefused, roster.RosterError, OSError) as exc:
+                failed.append(("roster", exc))
+    if failed:
+        raise Partial(lines, "settings written; %s not: %s" % (
+            "/".join(name for name, _ in failed), "; ".join(str(exc) for _, exc in failed)))
     return lines
+
+
+def _notes(env, folder, main, sub, idle_compaction, old, target):
+    out = wider_scope_notes(env, folder, main, sub)
+    held = settingsmerge.parse_settings(target, old).get("idleCompaction")
+    if main == "unset" and idle_compaction is None and held is False:
+        out.append("note: idleCompaction=false stays in the file: this command cannot tell whether it or you wrote it; "
+                   "remove it by hand if you want idle compaction back")
+    return out
+
+
+def _plan_lines(target, old, new, ignore, seat, value):
+    out = ["plan (nothing is written):"]
+    if old == new:
+        out.append("settings: no change to %s" % target)
+    else:
+        out.append("settings: %s" % target)
+        out.extend(settingsmerge.diff(target, old, new).splitlines())
+    if ignore is not None:
+        out.append("git exclude: %s would get the line %s (when it is not already there)" % ignore)
+    if seat is not None:
+        out.append("roster: %s cache-ttl=%s" % (seat, value))
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------- check

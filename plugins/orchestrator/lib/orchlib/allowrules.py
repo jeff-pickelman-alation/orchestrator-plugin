@@ -69,10 +69,7 @@ PLUGIN_RISKY = ("boot", "cache-ttl", "close", "reseat", "seat-reseat", "lane run
 # moves a waiting entry on the session id in a payload on stdin, and that id is plain text in the address file, so a
 # forged payload would answer the partner's question: only hooks call them, by full path, and no rule governs a hook.
 
-# `cache-ttl set` writes a setting that changes what a session's next turns cost (and turns idle compaction off), and
-# `check` reads session transcripts; the command is listed whole, so both ask.
-
-# `cache-ttl set` writes a setting that changes what a session's next turns cost (and turns idle compaction off), and
+# `cache-ttl set` writes a setting that changes what a session's next turns cost, and
 # `check` reads session transcripts; the command is listed whole, so both ask.
 
 # The plugin list as v2 offered it, kept so a re-run removes what v3 no longer allows.

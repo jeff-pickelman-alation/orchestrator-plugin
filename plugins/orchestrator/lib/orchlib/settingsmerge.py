@@ -600,28 +600,27 @@ def autocompact_override(env, cwd, managed_path, value):
 # ------------------------------------------------------------------------------------------------- cache TTL writes
 
 LOCAL_SETTINGS_REL = os.path.join(".claude", "settings.local.json")
-CACHE_TTLS = ("1h", "5m")
+CACHE_TTLS = ("1h", "5m", "unset")
 
 
-def plan_cache_ttl(folder, main, sub):
+def plan_cache_ttl(folder, main, sub, idle_off=False):
     """[(path, old, new)] for `orch-cache-ttl set`: the folder's `.claude/settings.local.json` with the prompt-cache
-    keys this tool owns set for a 1h bucket and removed for a 5m one (Claude Code's default), every other key kept in
-    place. `main` is the main conversation's TTL and `sub` the subagents'; `idleCompaction` is false exactly while the
-    main conversation is on 1h, the only TTL it fires on. A file with nothing to change comes back as old == new,
-    and a missing one is not created for a 5m request."""
+    keys this tool owns written as asked, every other key kept in place. `main` is the main conversation's TTL and
+    `sub` the subagents'; each is `1h`, `5m` (written out, so the local file outranks a wider file that says 1h) or
+    `unset` (the key removed, which leaves whatever a wider source says). `idle_off` writes `idleCompaction: false`;
+    without it `idleCompaction` is never touched, because the file cannot tell this command's value from the person's.
+    A file with nothing to change comes back as old == new, and a missing one is not created for an `unset` request."""
     path = os.path.join(folder, LOCAL_SETTINGS_REL)
     old = read_text(path)
     data = parse_settings(path, old)
     new = dict(data)
     for key, ttl in (("promptCacheTtl", main), ("subagentPromptCacheTtl", sub)):
-        if ttl == "1h":
-            new[key] = "1h"
-        else:
+        if ttl == "unset":
             new.pop(key, None)
-    if main == "1h":
+        else:
+            new[key] = ttl
+    if idle_off:
         new["idleCompaction"] = False
-    else:
-        new.pop("idleCompaction", None)
     if new == data:
         return [(path, old, old)]
     return [(path, old, render(new, old))]
@@ -658,14 +657,28 @@ def plan_local_settings_ignore(folder):
     return exclude, line
 
 
+def check_exclude_writable(exclude):
+    """Raise Refused when `add_exclude_line` would fail on `exclude` for a reason known before any write: a symlink
+    (`private.open_append` refuses it), a file that is not UTF-8, or a path that is a directory."""
+    if os.path.islink(exclude):
+        raise Refused("%s: a symlink is refused" % exclude)
+    if os.path.isdir(exclude):
+        raise Refused("%s is a directory" % exclude)
+    read_text(exclude)
+
+
 def add_exclude_line(exclude, line):
-    """Append `line` to the exclude file. Raises WriteFailed."""
+    """Append `line` to the exclude file unless it already holds that line; True when it was appended. Raises
+    WriteFailed."""
     try:
         private.make_dirs(os.path.dirname(exclude))
         text = read_text(exclude) or ""
+        if line in text.splitlines():
+            return False
         fd = private.open_append(exclude)
         with os.fdopen(fd, "a", encoding="utf-8", newline="") as fh:
             fh.write(("" if not text or text.endswith("\n") else "\n") + line + "\n")
+        return True
     except (OSError, Refused) as exc:
         raise WriteFailed("%s: %s" % (exclude, exc))
 

@@ -1,19 +1,27 @@
 #!/usr/bin/env python3
-"""orch-cache-ttl set --path <seat worktree> --ttl 1h|5m [--subagents 1h|5m] [--dir <records> --seat <name>]
+"""orch-cache-ttl set --ttl 1h|5m|unset [--path <seat worktree>] [--subagents 1h|5m|unset] [--idle-compaction off] [--plan]
+                    [--dir <records> --seat <name>]
 orch-cache-ttl check --path <folder> [--since <UTC time like 2026-12-14T10:00:00Z>]
 
 Choose a seat's prompt-cache TTL. A seat that wakes less often than the 5-minute default re-writes its whole context on
-every wake; a 1h TTL costs 1.6x per write but is paid back when the gaps run between 5 minutes and an hour.
+every wake; a 1h TTL costs more per write than a 5m one and is paid back when the gaps run between 5 minutes and an
+hour, so whether it pays depends on how the person is billed.
 
-  set     merges the keys into `<path>/.claude/settings.local.json`, keeping every other key. `--ttl 1h` sets
-          promptCacheTtl (the main conversation), subagentPromptCacheTtl (default: the same as --ttl) and
-          idleCompaction false; `--ttl 5m` removes the keys this command owns (Claude Code's defaults), a hand-set idleCompaction included.
-          `--subagents` sets the subagents' TTL on its own. A session in that folder switches on its next turn, and a
-          re-seat in the same worktree needs nothing. When git does not already ignore the file, one line goes into the
-          clone's `info/exclude`, so `git status` stays empty; a tracked file is refused. With --dir and --seat it also
-          records `cache-ttl=<value>` on the seat's roster row (the seat is checked before the settings are written; a seat
-          retired during the run can leave the file changed with exit 3, so a re-run reconciles). A `note:` line says
-          when a wider settings file still sets 1h for a bucket you set to 5m.
+  set     merges the keys into `<path>/.claude/settings.local.json`, keeping every other key. `--ttl 1h` or `5m` writes
+          promptCacheTtl (the main conversation) and subagentPromptCacheTtl (default: the same as --ttl) out, so the
+          local file outranks a wider one that says otherwise; `unset` removes the key this command writes and leaves
+          whatever a wider source says (a `note:` line names a wider file, or ENABLE_PROMPT_CACHING_1H, that may keep
+          1h). `--subagents` sets the subagents' value on its own. `--idle-compaction off` also writes idleCompaction
+          false; without it idleCompaction is never touched. A session in that folder switches on its next turn, and a
+          re-seat in the same worktree needs nothing. The setting lives in the folder, so it reaches every session
+          started there until it is reset. `--plan` writes nothing and prints the settings diff, the exclude line and
+          the roster change a real run would make. A real run prints the settings path, the backup path (under the
+          Claude config dir, one folder per worktree) and the exclude file and line when it adds one: when git does not
+          already ignore the file, one line goes into the clone's `info/exclude`; a tracked file is refused. With --dir
+          and --seat it also records `cache-ttl=<value>` on the seat's roster row, and --path defaults to that row's
+          worktree= and must be it when given. The exclude file, the seat and the roster edit are checked before the
+          settings are written; a failure after the write prints `settings written; ... not: <reason>` and exits 1, and a
+          re-run reconciles.
   check   read-only: tallies the newest session transcript of the folder (main conversation and subagents apart, each
           request counted once) and prints the 5m and 1h cache-write tokens per bucket, so a 1h seat shows write_5m=0
           and an override (managed settings, FORCE_PROMPT_CACHING_5M) shows as 5m writes. --since counts only
@@ -34,9 +42,11 @@ def build_parser():
     ap = cliargs.Parser(prog="orch-cache-ttl", allow_abbrev=False)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("set", allow_abbrev=False)
-    p.add_argument("--path", required=True)
+    p.add_argument("--path")
     p.add_argument("--ttl", required=True)
     p.add_argument("--subagents")
+    p.add_argument("--idle-compaction", dest="idle_compaction")
+    p.add_argument("--plan", action="store_true")
     p.add_argument("--dir")
     p.add_argument("--seat")
     p = sub.add_parser("check", allow_abbrev=False)
@@ -50,7 +60,10 @@ def main(argv=None):
     try:
         if args.cmd == "set":
             records = cliargs.records_dir(args.dir) if args.dir is not None else None
-            lines = cachettl.set_ttl(os.environ, args.path, args.ttl, args.subagents, records, args.seat)
+            if args.path is None and args.seat is None:
+                raise address.BadInput("--path is required without --seat")
+            lines = cachettl.set_ttl(os.environ, args.path, args.ttl, args.subagents, records, args.seat,
+                                     args.idle_compaction, args.plan)
             found = True
         else:
             lines, found = cachettl.check(os.environ, args.path, args.since)
@@ -60,6 +73,11 @@ def main(argv=None):
     except address.BadInput as exc:
         print("orch-cache-ttl: %s" % exc, file=sys.stderr)
         return 2
+    except cachettl.Partial as exc:
+        for line in exc.lines:
+            print(line)
+        print("orch-cache-ttl: %s" % exc, file=sys.stderr)
+        return 1
     except roster.EditRefused as exc:
         print("orch-cache-ttl: refused: %s" % exc, file=sys.stderr)
         return 3
