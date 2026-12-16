@@ -11,10 +11,14 @@ Only that hook output names a session: a SessionStart `sessionTitle` was not app
 """
 from __future__ import annotations
 
+import os
 import re
 
+from orchlib import private
+
 MARKER = "orch-session-title="
-_PATTERN = re.compile(r"\(" + re.escape(MARKER) + r"([^()\r\n]+)\)")
+# At the end of the prompt, as a launcher writes it: a copy of the text quoted mid-prompt is not one.
+_PATTERN = re.compile(r"\(" + re.escape(MARKER) + r"([^()\r\n]+)\)\s*\Z")
 MAX_TITLE = 80
 
 
@@ -38,25 +42,42 @@ def clean(title):
 
 
 def title_from_prompt(prompt):
-    """The title a prompt asks for: the last marker in it, cleaned; None when there is none or it is unusable."""
+    """The title a prompt asks for: its closing marker, cleaned; None when it has none or it is unusable."""
     if not isinstance(prompt, str):
         return None
-    found = _PATTERN.findall(prompt)
-    return clean(found[-1]) if found else None
+    found = _PATTERN.search(prompt)
+    return clean(found.group(1)) if found else None
 
 
-def hook_output(payload):
+def claim(data_dir, session):
+    """True once per session: the first call creates `<data dir>/titled/<session id>`. A hook-set title may not appear
+    as `session_title` on later prompts, so this, not the payload, keeps a prompt that quotes the marker from renaming
+    the session again. A session id or data dir the file cannot be named by claims nothing."""
+    if (not data_dir or not isinstance(session, str) or not session or len(session) > 64
+            or not re.fullmatch(r"[A-Za-z0-9-]+", session)):
+        return False
+    folder = os.path.join(data_dir, "titled")
+    try:
+        if not private.safe_dir(folder):
+            return False
+        private.write_new(os.path.join(folder, session), b"")
+    except OSError:  # FileExistsError: this session was titled before
+        return False
+    return True
+
+
+def hook_output(payload, data_dir=None):
     """The UserPromptSubmit hook's JSON object for `payload`, or None for no output.
 
     None whenever the payload names a title already (`session_title` is set by a person's `/rename` or `-n`, or by an
     earlier prompt's hook: either way it stays), when it is not a UserPromptSubmit payload, or when the prompt carries
-    no usable marker."""
+    no usable marker, and, with a `data_dir`, once the session has been titled before."""
     if not isinstance(payload, dict) or payload.get("hook_event_name") != "UserPromptSubmit":
         return None
     if payload.get("session_title"):
         return None
     title = title_from_prompt(payload.get("prompt"))
-    if title is None:
+    if title is None or (data_dir is not None and not claim(data_dir, payload.get("session_id"))):
         return None
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": title}}
 

@@ -2,14 +2,16 @@
 `session_title.py` hook."""
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
-from orchlib import sessiontitle  # noqa: E402
+from orchlib import sessiontitle
 
 HOOK = os.path.join(PLUGIN, "hooks", "session_title.py")
 GATE = os.path.join(PLUGIN, "hooks", "gate.sh")
@@ -45,9 +47,18 @@ class LibTests(unittest.TestCase):
         self.assertIsNone(sessiontitle.title_from_prompt("go (orch-session-title=)"))
         self.assertIsNone(sessiontitle.title_from_prompt(7))
 
-    def test_the_last_marker_wins(self):
-        prompt = "(orch-session-title=first) later (orch-session-title=second)"
-        self.assertEqual(sessiontitle.title_from_prompt(prompt), "second")
+    def test_only_a_closing_marker_counts(self):
+        quoted = "Here is the launch text: (orch-session-title=[orc] d) and more words after it"
+        self.assertIsNone(sessiontitle.title_from_prompt(quoted))
+        self.assertEqual(sessiontitle.title_from_prompt(quoted + " " + sessiontitle.marker("t") + "\n"), "t")
+
+    def test_a_session_is_titled_once(self):
+        with tempfile.TemporaryDirectory() as data:
+            payload = submit("go " + sessiontitle.marker("[orc] d"), session_id="s1")
+            self.assertIsNotNone(sessiontitle.hook_output(payload, data))
+            self.assertIsNone(sessiontitle.hook_output(payload, data))  # the same session's later prompt
+            self.assertIsNotNone(sessiontitle.hook_output(dict(payload, session_id="s2"), data))  # control: another one
+            self.assertIsNone(sessiontitle.hook_output(dict(payload, session_id="../x"), data))  # an id that names no file
 
     def test_resume_text_carries_the_rename_command(self):
         text = sessiontitle.resume_text("/r/eff", "[orc] d", "abc123")
@@ -57,16 +68,25 @@ class LibTests(unittest.TestCase):
 
 
 class HookTests(unittest.TestCase):
+    def setUp(self):
+        self.data = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.data, True)
+
     def run_hook(self, payload, via_gate=False):
         cmd = ["sh", GATE, "title", HOOK] if via_gate else [sys.executable, HOOK]
         raw = payload if isinstance(payload, str) else json.dumps(payload)
         return subprocess.run(cmd, input=raw, capture_output=True, text=True, timeout=30,
-                              env={"PATH": os.environ["PATH"]})
+                              env={"PATH": os.environ["PATH"], "CLAUDE_PLUGIN_DATA": self.data})
 
     def test_the_hook_prints_one_object_for_a_marked_prompt(self):
         proc = self.run_hook(submit("go " + sessiontitle.marker("[orc] d")))
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(json.loads(proc.stdout)["hookSpecificOutput"]["sessionTitle"], "[orc] d")
+
+    def test_the_hook_titles_a_session_once(self):
+        payload = submit("go " + sessiontitle.marker("[orc] d"), session_id="once")
+        self.assertIn("sessionTitle", self.run_hook(payload).stdout)
+        self.assertEqual(self.run_hook(payload).stdout, "")
 
     def test_the_gate_starts_python_only_for_the_marker(self):
         with_marker = self.run_hook(submit("go " + sessiontitle.marker("[orc] d")), via_gate=True)

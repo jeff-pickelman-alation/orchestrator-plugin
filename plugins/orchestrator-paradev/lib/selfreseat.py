@@ -4,6 +4,7 @@ raises `paradevws.Stop` with the exit code. The command's docstring is the contr
 """
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -120,15 +121,15 @@ MAX_TITLE = 80
 
 def session_title(domain):
     """The successor's session title, `[orc] <domain>` (`orcname.workspace_name`), or None for no `--domain`. Raises
-    Stop (bad input) for a domain the marker cannot carry: it is one line, `MAX_TITLE` characters at most, printable,
-    with no parenthesis (the marker's delimiters)."""
+    Stop (bad input) for a domain that would break the prompt's invariant (ASCII, no quote character, one line): it is
+    letters, digits, dot, dash, underscore and inner spaces, starting with a letter or digit, `MAX_TITLE` characters at
+    most in all."""
     if not domain:
         return None
-    title = orcname.workspace_name(domain.strip())
-    if (domain != domain.strip() or not domain.strip() or len(title) > MAX_TITLE or "(" in title or ")" in title
-            or not title.isprintable()):
-        raise Stop(EXIT_BAD, "--domain %r cannot name a session: one printable line of at most %d characters in all "
-                             "(with the `[orc] ` label), no parenthesis" % (domain, MAX_TITLE))
+    title = orcname.workspace_name(domain)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ -]*[A-Za-z0-9._-]|[A-Za-z0-9]", domain) or len(title) > MAX_TITLE:
+        raise Stop(EXIT_BAD, "--domain %r cannot name a session: letters, digits, `.`, `-`, `_` and inner spaces, "
+                             "at most %d characters with the `[orc] ` label" % (domain, MAX_TITLE))
     return title
 
 

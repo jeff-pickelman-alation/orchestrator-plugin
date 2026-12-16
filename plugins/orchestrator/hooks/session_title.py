@@ -19,7 +19,7 @@ MAX_STDIN = 1 << 20
 
 
 def main():
-    from orchlib import sessiontitle  # inside the wrapper: a missing lib/ must still exit 0
+    from orchlib import pointer, sessiontitle  # inside the wrapper: a missing lib/ must still exit 0
 
     try:
         raw = sys.stdin.read(MAX_STDIN + 1)
@@ -28,7 +28,8 @@ def main():
         payload = json.loads(raw or "{}")
     except (ValueError, OSError):
         return 0
-    out = sessiontitle.hook_output(payload)
+    data_dir = pointer.data_dir_for(None, os.environ, __file__)
+    out = sessiontitle.hook_output(payload, data_dir) if data_dir else None
     if out is not None:
         json.dump(out, sys.stdout)
         sys.stdout.flush()

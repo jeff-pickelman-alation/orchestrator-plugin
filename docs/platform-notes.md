@@ -292,7 +292,7 @@ Probed on Claude Code 2.1.350 with scratch sessions driven through a pty; a sess
 
 Probed with scratch workspaces and sessions (Claude Code 2.1.327, superset CLI 2.0.5):
 
-- A session's name is `<worktree folder name>-<2 random hex chars>`, unique among live sessions; it is not a sequence,
+- A session's name is `<worktree folder name>-<2 random hex chars>`, unique among live sessions until a title is set (a session titled `[orc] <domain>` can share it with another effort of the same domain); it is not a sequence,
   and no CLI result returns it. A session learns its own name and ref from the first line of `ListAgents`
   (`This session is <name> [<ref>]`). A ref survives `/rename`, but not a resume: `claude --resume <id>` keeps the
   session id and the title and gives a new ref (§ Session titles).

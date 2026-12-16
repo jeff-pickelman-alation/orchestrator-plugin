@@ -166,9 +166,10 @@ completed around it**.
    bare name names whoever holds it now (it can pass to a later session or be shared by two); a ref pins the session
    that wrote the address, and a stale one errors instead of reaching someone else. A resumed session keeps its name
    and gets a new ref, so the address's `<name> [<ref>]` can be one `ListAgents` no longer lists. **Then read
-   `ListAgents`: when exactly one live row has that exact name, send to the bare name** (the doorbell only points at
-   an inbox file, and the inbox's token rules guard what is acted on) and say so in the report. Two or more rows with
-   that name, or none: don't send; tell your human. The name changes when the
+   `ListAgents`: when the address you just re-read says `state: online` and exactly one live row has that exact name,
+   send to the bare name** (the doorbell only points at an inbox file, and the inbox's token rules guard what is acted
+   on) and say so in the report. Any other state, two or more rows with that name, or none: don't send; tell your
+   human. The name changes when the
    orchestrator is replaced, so an address read earlier can point at a closed session.
 3. **If the send fails, re-read the address and retry once.** If it fails again, leave the item where it is and stop:
    the orchestrator lists the inbox at every boundary and boot, so the item is processed when it comes back. Never

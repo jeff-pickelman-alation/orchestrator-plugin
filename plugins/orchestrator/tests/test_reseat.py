@@ -147,6 +147,7 @@ class SuccessorTitleTests(unittest.TestCase):
         from orchlib import sessiontitle
         title = selfreseat.session_title("my-effort")
         self.assertEqual(title, "[orc] my-effort")
+        self.assertEqual(selfreseat.session_title("orch plugin.dev_2"), "[orc] orch plugin.dev_2")  # a domain it accepts
         prompt = selfreseat.successor_prompt("/x/continuation.md", title)
         self.assertTrue(prompt.startswith("Read /x/continuation.md."), prompt)
         self.assertEqual(sessiontitle.title_from_prompt(prompt), "[orc] my-effort")
@@ -154,7 +155,7 @@ class SuccessorTitleTests(unittest.TestCase):
         self.assertTrue(prompt.isascii() and "'" not in prompt and '"' not in prompt, prompt)
 
     def test_a_domain_the_marker_cannot_carry_is_bad_input(self):
-        for bad in ("a(b", "a)b", "x" * 80, " d", "d\n", "a\x07b"):
+        for bad in ("a(b", "a)b", "x" * 80, " d", "d ", "d\n", "a\x07b", "it's", 'a"b', "a`b", "a$b", "caf\u00e9", "-x"):
             with self.assertRaises(selfreseat.Stop, msg=repr(bad)) as ctx:
                 selfreseat.session_title(bad)
             self.assertEqual(ctx.exception.code, selfreseat.EXIT_BAD)
