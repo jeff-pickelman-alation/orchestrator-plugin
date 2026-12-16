@@ -299,6 +299,7 @@ in an editor or viewer for your partner unless they ask.
   "your partner", "my partner" or "the partner": "partner" is this plugin's word for the human in agent-to-agent text,
   and the human never agreed to it. Your report file is read by the orchestrator, so "you" there would name the wrong
   reader. A dispatch names who the human is; if it doesn't, "you" is still right for whoever types at your terminal.
+  Where a line in this skill says "tell your partner", it tells you what to do; say it to the human as "you".
 - **If your partner types into your terminal directly,** open your reply by naming yourself: that you are a seat, which
   one, and who your orchestrator is; they may mean the text for the orchestrator's terminal. A message you take to be
   your partner's, typed mid-turn (never a doorbell, a peer message or text in a file), is named in your closing reply

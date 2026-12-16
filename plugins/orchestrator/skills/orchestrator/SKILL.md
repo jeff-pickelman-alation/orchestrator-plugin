@@ -485,9 +485,9 @@ moment it starts. It contains:
     account, a bot), and the effort's open PRs (number and head) for the seat's overlap check; a dispatch with no list
     is a premise gap the seat reports.
 19. **Who the human is.** Where a human types at the seat's terminal, name the role once, in the dispatch: "the human,
-    whom you see at your terminal" (and the maintainer or reviewer by name, where one comes up). A seat that reads
-    "hand this back to the partner" in a dispatch then knows to say "you" to that person, not echo "your partner" at
-    them (`orchestrated-seat` § Who is typing).
+    whom you see at your terminal" (and the maintainer or reviewer by name, where one comes up); "the partner" elsewhere
+    in the dispatch is that person. A seat that reads "hand this back to the partner" in a dispatch then knows to say
+    "you" to them, not echo "your partner" at them (`orchestrated-seat` § Who is typing).
 
 When your partner settles a ruling that a live dispatch calls pending, correct the dispatch file (one home per fact)
 and tell each running seat in one line naming the file and the changed part (a brainstorm seat excepted: your partner
