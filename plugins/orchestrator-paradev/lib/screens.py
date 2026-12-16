@@ -534,7 +534,7 @@ def done_line_reason(lines, paths, end, recap=False):
     Anything else there, such as a later turn, is a reason. The done time is not judged against the hand-over window
     (the hand-over path never does)."""
     p = turn_path_line(lines, paths, end)
-    if p is None or is_prompt_row(lines[p]):
+    if p is None or in_prompt_block(lines, p):
         return "no continuation path line above the input box"
     i = p + 1
     while i < end and is_blank(lines[i]):
@@ -601,8 +601,12 @@ def last_bullet(lines, end):
     return None
 
 
-RESTORED_NOTE = ("the session was resumed after a restart: a background shell command it had running was cut off; "
-                 "check what that command was doing")
+RESTORED_CUT_OFF = "a background shell command it had running was cut off"
+RESTORED_NOTE = "the session was resumed after a restart: %s; check what that command was doing" % RESTORED_CUT_OFF
+# Said when the line first shows after the gate's reads: the seat's session restarted during the re-seat.
+RESTORED_LATE_NOTE = ("the seat's session was restarted during the re-seat (the line was not there at the gate): %s, so "
+                      "the --no-seat-work declaration did not hold; check what that command was doing, and read the "
+                      "successor's screen: a restart may have idled it too" % RESTORED_CUT_OFF)
 
 
 def restored_seen(lines, top, recap=False):
@@ -690,22 +694,36 @@ def is_prompt_row(line):
     return line.lstrip().startswith("❯")
 
 
+def in_prompt_block(lines, p):
+    """True when row `p` sits in an echoed prompt block: the contiguous non-blank rows above it (and the row itself) hold
+    a row that starts with `❯`, however short the rows between. A blank row ends the block: no capture shows how the
+    harness draws a paragraph break inside an echoed prompt, so a `❯` row above a blank row is not looked past."""
+    top = p
+    while top > 0 and lines[top - 1].strip():
+        top -= 1
+    return any(is_prompt_row(l) for l in lines[top:p + 1])
+
+
+def tail_of_longer_path(lines, i, start, width, strict=False):
+    """True when a match that starts at column `start` of row `i` is the tail of a longer path: it starts the row's
+    text, and the row above is non-blank, fills the terminal (`full_row`) and ends in a path character. `strict` (the
+    one-row match, where a row of prose may end the same way) also needs the last word of the row above to hold a `/`.
+    Width 0 (no rule on the screen) tests nothing."""
+    if width <= 0 or i == 0 or not lines[i - 1].strip() or not full_row(lines[i - 1], width):
+        return False
+    above = lines[i - 1].rstrip()
+    if start != len(lines[i]) - len(lines[i].lstrip()) or re.match(r"[\w./~-]", above[-1:]) is None:
+        return False
+    return not strict or "/" in above.split()[-1]
+
+
 def wrapped_block_hazard(lines, i, hit, width, echo_ok=False):
     """True when the wrapped match is not the turn's own mention: it is the tail of a longer path that the row above
-    already filled, or it sits in a prompt block (the contiguous non-blank rows around it start with a `❯` row, however
-    short the rows between). `echo_ok` (the successor's landing, which looks for the echoed prompt) skips the prompt
-    test."""
-    if not echo_ok:
-        top = i
-        while top > 0 and lines[top - 1].strip():
-            top -= 1
-        if any(is_prompt_row(l) for l in lines[top:i + 1]):
-            return True
-    k = i
-    while k > 0 and lines[k - 1].strip() and full_row(lines[k - 1], width):
-        k -= 1
-    indent = len(lines[i]) - len(lines[i].lstrip())
-    return hit.start() == indent and k < i and re.match(r"[\w./~-]", lines[i - 1].rstrip()[-1:]) is not None
+    already filled, or it sits in a prompt block (`in_prompt_block`). `echo_ok` (the successor's landing, which looks
+    for the echoed prompt) skips the prompt test."""
+    if not echo_ok and in_prompt_block(lines, i):
+        return True
+    return tail_of_longer_path(lines, i, hit.start(), width)
 
 
 def path_line(lines, paths, width=0, echo_ok=False):
@@ -716,7 +734,11 @@ def path_line(lines, paths, width=0, echo_ok=False):
     for path in paths:
         pattern = path_pattern(path)
         for i, line in enumerate(lines):
-            end = i if pattern.search(line) else wrapped_path_end(lines, i, pattern, width, echo_ok)
+            if pattern.search(line):  # a row whose every match is the tail of a longer path is not a mention
+                end = i if any(not tail_of_longer_path(lines, i, m.start(), width, strict=True)
+                               for m in pattern.finditer(line)) else None
+            else:
+                end = wrapped_path_end(lines, i, pattern, width, echo_ok)
             if end is not None and (found is None or end > found):
                 found = end
     return found
@@ -830,7 +852,7 @@ def classify(text, continuation, since, no_since="no hand-over time on the addre
     if real != continuation:
         paths.append(real)
     p = turn_path_line(lines, paths, len(lines))
-    if p is None or is_prompt_row(lines[p]):
+    if p is None or in_prompt_block(lines, p):
         return "other", None, "no continuation path line"
     end = p + 1
     while end < len(lines) and not top_rule_at(lines, end):

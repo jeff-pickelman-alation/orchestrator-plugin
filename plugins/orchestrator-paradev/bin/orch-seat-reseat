@@ -41,12 +41,13 @@ It is false while a subagent runs (the same segment shows), and the footer clear
 the alternative. The reason and the dropped segment are printed on the `gate:` line, saved with the prompt row, and must
 match on every read. The model check is `orch-reseat`'s (`lib/launcher.py`).
 
-Output: verdict lines on stdout (`gate:`, `restored:` (only when the seat's session was resumed by a restart), `lint:`, `model check:`, `launched:`, `banner:`, `landed:`, `prompt row
+Output: verdict lines on stdout (`gate:`, `restored:` (only when the seat's session was resumed by a restart; a second wording ("restarted during the re-seat"), before `closed:`, when the line first shows after the gate), `lint:`, `model check:`, `launched:`, `banner:`, `landed:`, `prompt row
 saved:`, `closed:`, `dead pane`, `shown:`, `re-seated:`); a refusal or failure is one line on stderr,
 `orch-seat-reseat: <why>`.
 
 Exit codes:
-  0  re-seated: the successor is live, shown and on the row; the predecessor is closed.
+  0  re-seated: the successor is live, shown and on the row; the predecessor is closed. A `restored:` line that says the
+     session "was restarted during the re-seat": read the successor's screen first.
   2  bad input, a command missing, a model the launcher refuses, a check that could not be made or that started a
      session (the line names it): nothing done.
   3  the gate refused, or `dispatched` could not be written: nothing launched.

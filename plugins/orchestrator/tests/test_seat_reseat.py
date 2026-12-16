@@ -1794,6 +1794,98 @@ class CaptureShapeWrappedPathTests(ScreensWrappedPathTests):
         self.assertEqual(self.dry(self.screen_with(rows)).returncode, 0)
 
 
+class ScreensOneRowPathTests(SeatReseatCase):
+    """The continuation path drawn on one row gets the same two refusals the wrapped match has: not inside an echoed
+    prompt block, not the tail of a longer path. Screens are synthetic (neutral text)."""
+
+    def screen_with(self, rows):
+        return self.screen("finished.txt").replace("  " + self.cont, "\n".join(rows))
+
+    def test_a_plain_one_row_path_still_passes(self):
+        self.assertEqual(self.dry(self.screen("finished.txt")).returncode, 0)
+        self.assertEqual(self.dry(self.screen_with(["  see the path below:", "  " + self.cont])).returncode, 0)
+
+    def test_a_prompt_row_directly_above_the_one_row_path_is_not_the_turns_path(self):
+        """Planted violation: the echoed prompt's own row sits directly above the path."""
+        text = self.screen_with(["❯ Please read", "  " + self.cont])
+        self.assert_refused(self.dry(text), EXIT_REFUSED, "continuation path")
+
+    def test_a_short_wrapped_prompt_row_between_the_prompt_and_the_one_row_path_is_refused(self):
+        text = self.screen_with(["❯ Please finish and then read", "  the continuation file at", "  " + self.cont])
+        self.assert_refused(self.dry(text), EXIT_REFUSED, "continuation path")
+
+    def test_a_prompt_row_above_a_blank_row_does_not_reach_the_path(self):
+        """KNOWN GAP: the block ends at a blank row (no capture shows a paragraph break inside an echoed prompt, so none
+        is stepped over). This pins the unchanged reading, not a wanted one."""
+        text = self.screen_with(["❯ Please read the file below", "", "  " + self.cont])
+        self.assertEqual(self.dry(text).returncode, 0)
+
+    def test_the_one_row_path_as_the_tail_of_a_longer_path_is_refused(self):
+        """Planted violation: the row above fills the terminal and ends in a path character."""
+        for above in ("  /" + "p" * 117, "  some words then a path /" + "p" * 94):
+            with self.subTest(above=above[:20]):
+                self.assertEqual(len(above), 120)
+                self.assert_refused(self.dry(self.screen_with([above, "  " + self.cont])), EXIT_REFUSED,
+                                    "continuation path")
+
+    def test_a_full_prose_row_above_the_one_row_path_is_not_a_tail(self):
+        """A full row of prose ending in a letter (or `:`) is how a long paragraph runs into a path on the next row."""
+        for last in ("o", ":"):
+            above = ("  " + "word " * 40)[:119] + last
+            with self.subTest(last=last):
+                self.assertEqual(len(above), 120)
+                self.assertEqual(self.dry(self.screen_with([above, "  " + self.cont])).returncode, 0)
+
+    def test_a_row_with_a_mention_of_its_own_beside_a_tail_is_still_a_mention(self):
+        above = "  /" + "p" * 117
+        text = self.screen_with([above, "  %s (again: %s)" % (self.cont, self.cont)])
+        self.assertEqual(self.dry(text).returncode, 0)
+
+    def test_a_one_row_echo_under_a_full_row_still_lands(self):
+        import types
+        import seatreseat
+        ctx = types.SimpleNamespace(paths=[self.cont])
+        lines = screens.lines_of("\n".join(["  " + "w" * 118, "❯ Read " + self.cont, "", DONE, RULE, "❯ ", RULE]))
+        self.assertEqual(seatreseat.landed(ctx, lines), "path on screen")
+
+    def test_the_tail_helper(self):
+        full = "  /" + "p" * 117
+        self.assertTrue(screens.tail_of_longer_path([full, "  /x"], 1, 2, 120, strict=True))
+        self.assertFalse(screens.tail_of_longer_path([full, "  see /x"], 1, 6, 120, strict=True))
+        self.assertFalse(screens.tail_of_longer_path([full, "  /x"], 1, 2, 0, strict=True))
+        prose = "  " + "w" * 118
+        self.assertTrue(screens.tail_of_longer_path([prose, "  /x"], 1, 2, 120))  # the wrapped match's wider test
+        self.assertFalse(screens.tail_of_longer_path([prose, "  /x"], 1, 2, 120, strict=True))
+
+    def test_a_full_row_that_does_not_end_in_a_path_character_is_not_a_tail(self):
+        above = "  " + "words " * 19 + "end."
+        self.assertEqual(len(above), 120)
+        self.assertEqual(self.dry(self.screen_with([above, "  " + self.cont])).returncode, 0)
+
+    def test_the_landing_check_keeps_a_one_row_echo_and_refuses_a_one_row_tail(self):
+        import types
+        import seatreseat
+        ctx = types.SimpleNamespace(paths=[self.cont])
+        tail = ["  /" + "p" * 117, "  " + self.cont, "", DONE, RULE, "❯ ", RULE]
+        echo = ["❯ Read " + self.cont, "", DONE, RULE, "❯ ", RULE]
+        self.assertEqual(seatreseat.landed(ctx, screens.lines_of("\n".join(echo))), "path on screen")
+        self.assertIsNone(seatreseat.landed(ctx, screens.lines_of("\n".join(tail))))
+
+    def test_the_shared_reading_refuses_both_for_orch_own_workspace_too(self):
+        """`classify` (`orch-own-workspace`'s `by: screen`) takes both refusals; a plain screen gets past the path test."""
+        for rows in (["❯ Please read", "  " + self.cont], ["  /" + "p" * 117, "  " + self.cont]):
+            _, _, why = screens.classify(self.screen_with(rows), self.cont, None)
+            self.assertEqual(why, "no continuation path line")
+        _, _, why = screens.classify(self.screen("finished.txt"), self.cont, None)
+        self.assertNotEqual(why, "no continuation path line")
+
+    def test_the_prompt_block_helper(self):
+        lines = ["❯ one", "  two", "  three", "", "  four", "⏺ five"]
+        self.assertTrue(screens.in_prompt_block(lines, 2))
+        self.assertFalse(screens.in_prompt_block(lines, 4))
+        self.assertFalse(screens.in_prompt_block(lines, 5))
+
+
 class RestoredLineNamedTests(SeatReseatCase):
     """The restored-session line is accepted, and the gate says so."""
 
@@ -1809,6 +1901,31 @@ class RestoredLineNamedTests(SeatReseatCase):
         proc = self.run_cmd()
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(len([l for l in proc.stdout.splitlines() if l.startswith("restored: ")]), 1, proc.stdout)
+
+    def test_a_restored_line_that_appears_between_the_gate_and_the_close_is_named(self):
+        plain, restored = self.screen("finished.txt"), self.after_done(RESTORED)
+        self.world(pred=[plain, plain, restored])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = proc.stdout.splitlines()
+        named = [i for i, l in enumerate(out) if l.startswith("restored: ")]
+        self.assertEqual(len(named), 1, proc.stdout)
+        self.assertLess(named[0], [i for i, l in enumerate(out) if l.startswith("closed: ")][0])
+        self.assertTrue(out[0].startswith("gate: ok"))
+        self.assertIn("restarted during the re-seat", out[named[0]])
+
+    def test_a_restored_line_at_the_gate_prints_the_gates_line_once(self):
+        restored = self.after_done(RESTORED)
+        self.world(pred=[restored] * 3)
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        named = [l for l in proc.stdout.splitlines() if l.startswith("restored: ")]
+        self.assertEqual(len(named), 1, proc.stdout)
+        self.assertNotIn("during the re-seat", named[0])
+
+    def test_a_restored_line_between_the_gates_own_reads_still_refuses(self):
+        self.world(pred=[self.screen("finished.txt"), self.after_done(RESTORED)])
+        self.assert_refused(self.run_cmd("--dry-run"), EXIT_REFUSED, "changed between two reads")
 
     def test_no_restored_line_prints_none(self):
         proc = self.dry(self.screen("finished.txt"))

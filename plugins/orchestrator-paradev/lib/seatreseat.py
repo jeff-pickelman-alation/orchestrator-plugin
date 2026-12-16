@@ -704,6 +704,8 @@ def reseat(ctx, gated, warns, check_line, read):
 
     # Close the predecessor only when the gate's judgement still holds on a fresh read.
     now = pre_close(ctx, gated, read)
+    if now.restored and not gated.restored:
+        verdict("restored: %s" % screens.RESTORED_LATE_NOTE)
     try:
         saved = save_row(ctx, now)
     except OSError as exc:
