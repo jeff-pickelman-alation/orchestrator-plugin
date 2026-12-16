@@ -112,6 +112,18 @@ class MarkerTests(ActivationCase):
         self.assertTrue(activation.is_marked(self.data, SID))
         self.assertFalse(activation.is_marked(self.data, OTHER))
 
+    def test_prune_removes_old_titled_records_and_keeps_new_ones(self):
+        titled = os.path.join(self.data, "titled")
+        os.makedirs(titled)
+        old, new = os.path.join(titled, "old"), os.path.join(titled, "new")
+        for p in (old, new):
+            open(p, "w").close()
+        self.age(old, sessionstate.PRUNE_AFTER + 10)
+        self.age(new, 10)
+        activation.prune(self.data, NOW, set(), lambda o: "online")
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(new))
+
     def test_prune_removes_old_seam_files(self):
         seam = os.path.join(self.data, "seam")
         os.makedirs(seam)

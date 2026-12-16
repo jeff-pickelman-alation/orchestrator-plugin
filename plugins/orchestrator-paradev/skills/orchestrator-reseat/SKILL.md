@@ -88,7 +88,8 @@ orch-reseat --dir <records> --workspace <your workspace id> --agent <preset> --m
 ```
 
 `--domain` is the same domain you pass `orch-own-workspace`: the successor's session is titled `[orc] <domain>`, so
-`ListAgents` and seats see that name, not the continuation's path. Leave it off only when the effort has no domain.
+`ListAgents` and seats see that name, not the continuation's path. Leave it off only when the effort has no domain; a domain outside letters, digits, `.`, `-`, `_` and inner spaces gets a
+warning and no title, and the re-seat goes on.
 
 Pass the model by a name the launcher accepts (the one the policy names: no provider or region prefix, so not the id your
 own session reports if that carries one), so the successor runs on the model the next stretch needs, never on whatever

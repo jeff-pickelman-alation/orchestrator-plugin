@@ -17,15 +17,10 @@ import re
 from orchlib import private
 
 MARKER = "orch-session-title="
+DIR = "titled"  # per-session records of a title applied; `activation.prune` ages them
 # At the end of the prompt, as a launcher writes it: a copy of the text quoted mid-prompt is not one.
 _PATTERN = re.compile(r"\(" + re.escape(MARKER) + r"([^()\r\n]+)\)\s*\Z")
 MAX_TITLE = 80
-
-
-def marker(title):
-    """The prompt text a launcher appends, or "" when `title` is not one `clean` accepts."""
-    cleaned = clean(title)
-    return "(%s%s)" % (MARKER, cleaned) if cleaned else ""
 
 
 def clean(title):
@@ -56,7 +51,7 @@ def claim(data_dir, session):
     if (not data_dir or not isinstance(session, str) or not session or len(session) > 64
             or not re.fullmatch(r"[A-Za-z0-9-]+", session)):
         return False
-    folder = os.path.join(data_dir, "titled")
+    folder = os.path.join(data_dir, DIR)
     try:
         if not private.safe_dir(folder):
             return False

@@ -120,17 +120,19 @@ MAX_TITLE = 80
 
 
 def session_title(domain):
-    """The successor's session title, `[orc] <domain>` (`orcname.workspace_name`), or None for no `--domain`. Raises
-    Stop (bad input) for a domain that would break the prompt's invariant (ASCII, no quote character, one line): it is
-    letters, digits, dot, dash, underscore and inner spaces, starting with a letter or digit, `MAX_TITLE` characters at
-    most in all."""
+    """`(title, warning)`: the successor's session title, `[orc] <domain>` (`orcname.workspace_name`), or None, and why
+    there is none when a `--domain` was given. The prompt stays ASCII with no quote character, one line, so a domain
+    takes letters, digits, dot, dash, underscore and inner spaces, starting with a letter or digit, `MAX_TITLE`
+    characters at most with the label. Any other domain gets no title: the re-seat itself goes on, since a name is no
+    reason to stop one."""
     if not domain:
-        return None
+        return None, None
     title = orcname.workspace_name(domain)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ -]*[A-Za-z0-9._-]|[A-Za-z0-9]", domain) or len(title) > MAX_TITLE:
-        raise Stop(EXIT_BAD, "--domain %r cannot name a session: letters, digits, `.`, `-`, `_` and inner spaces, "
-                             "at most %d characters with the `[orc] ` label" % (domain, MAX_TITLE))
-    return title
+        return None, ("--domain %r cannot name a session (letters, digits, `.`, `-`, `_` and inner spaces, at most %d "
+                      "characters with the `[orc] ` label): the successor keeps the name Claude Code gives it"
+                      % (domain, MAX_TITLE))
+    return title, None
 
 
 def successor_prompt(continuation, title=None):
@@ -183,7 +185,10 @@ def reseat(args):
     interval = resolve_poll()
     call_timeout = resolve_call_timeout()
     check_budget(args)
-    prompt = successor_prompt(args.prompt_file, session_title(args.domain))
+    title, title_warning = session_title(args.domain)
+    if title_warning:
+        say("warning: " + title_warning)
+    prompt = successor_prompt(args.prompt_file, title)
     steps = plan(args, bound, terminal, prompt)
 
     if args.dry_run:

@@ -138,27 +138,31 @@ class SuccessorPromptTests(unittest.TestCase):
 class SuccessorTitleTests(unittest.TestCase):
     def test_no_domain_leaves_the_prompt_as_it_was(self):
         self.assertEqual(selfreseat.successor_prompt("/x/c.md", None), selfreseat.successor_prompt("/x/c.md"))
-        self.assertIsNone(selfreseat.session_title(None))
+        self.assertEqual(selfreseat.session_title(None), (None, None))
 
     def test_the_core_hook_reads_the_title_the_prompt_carries(self):
         """The contract between the plugins: what this prompt carries is what the core's UserPromptSubmit hook titles
-        the session."""
+        the session, and a title this side accepts is one the core accepts."""
         sys.path.insert(0, os.path.join(CORE, "lib"))
         from orchlib import sessiontitle
-        title = selfreseat.session_title("my-effort")
-        self.assertEqual(title, "[orc] my-effort")
-        self.assertEqual(selfreseat.session_title("orch plugin.dev_2"), "[orc] orch plugin.dev_2")  # a domain it accepts
+        title, warning = selfreseat.session_title("my-effort")
+        self.assertEqual((title, warning), ("[orc] my-effort", None))
         prompt = selfreseat.successor_prompt("/x/continuation.md", title)
         self.assertTrue(prompt.startswith("Read /x/continuation.md."), prompt)
         self.assertEqual(sessiontitle.title_from_prompt(prompt), "[orc] my-effort")
         self.assertEqual(selfreseat.TITLE_MARKER, sessiontitle.MARKER)
         self.assertTrue(prompt.isascii() and "'" not in prompt and '"' not in prompt, prompt)
+        for domain in ("orch plugin.dev_2", "a", "x" * (selfreseat.MAX_TITLE - len("[orc] ")), "a-b"):
+            accepted = selfreseat.session_title(domain)[0]
+            self.assertEqual(sessiontitle.clean(accepted), accepted, domain)  # control: it is accepted at all
+            self.assertEqual(sessiontitle.title_from_prompt(selfreseat.successor_prompt("/x", accepted)), accepted)
 
-    def test_a_domain_the_marker_cannot_carry_is_bad_input(self):
-        for bad in ("a(b", "a)b", "x" * 80, " d", "d ", "d\n", "a\x07b", "it's", 'a"b', "a`b", "a$b", "caf\u00e9", "-x"):
-            with self.assertRaises(selfreseat.Stop, msg=repr(bad)) as ctx:
-                selfreseat.session_title(bad)
-            self.assertEqual(ctx.exception.code, selfreseat.EXIT_BAD)
+    def test_a_domain_the_marker_cannot_carry_gets_no_title_and_a_warning(self):
+        for bad in ("a(b", "a)b", "x" * 80, " d", "d ", "d\n", "a\x07b", "it's", 'a"b', "a`b", "a$b", "caf\u00e9", "-x",
+                    "a/b"):
+            title, warning = selfreseat.session_title(bad)
+            self.assertIsNone(title, repr(bad))
+            self.assertIn("cannot name a session", warning, repr(bad))
 
 
 class ReseatCase(unittest.TestCase):

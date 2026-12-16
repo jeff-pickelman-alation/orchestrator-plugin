@@ -17,6 +17,10 @@ HOOK = os.path.join(PLUGIN, "hooks", "session_title.py")
 GATE = os.path.join(PLUGIN, "hooks", "gate.sh")
 
 
+def marker(title):
+    return "(%s%s)" % (sessiontitle.MARKER, title)
+
+
 def submit(prompt, **extra):
     payload = {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": prompt}
     payload.update(extra)
@@ -25,15 +29,15 @@ def submit(prompt, **extra):
 
 class LibTests(unittest.TestCase):
     def test_a_marker_round_trips_through_a_prompt(self):
-        prompt = "Read /x/continuation.md. Then go. " + sessiontitle.marker("[orc] my-effort")
+        prompt = "Read /x/continuation.md. Then go. " + marker("[orc] my-effort")
         self.assertEqual(sessiontitle.title_from_prompt(prompt), "[orc] my-effort")
 
     def test_the_title_is_the_hooks_session_title_output(self):
-        out = sessiontitle.hook_output(submit("go " + sessiontitle.marker("[orc] d")))
+        out = sessiontitle.hook_output(submit("go " + marker("[orc] d")))
         self.assertEqual(out, {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": "[orc] d"}})
 
     def test_a_title_already_set_is_never_replaced(self):
-        prompt = "go " + sessiontitle.marker("[orc] d")
+        prompt = "go " + marker("[orc] d")
         self.assertIsNotNone(sessiontitle.hook_output(submit(prompt)))  # control: the same prompt, no title yet
         self.assertIsNone(sessiontitle.hook_output(submit(prompt, session_title="renamed by hand")))
 
@@ -43,18 +47,18 @@ class LibTests(unittest.TestCase):
 
     def test_an_unusable_title_is_dropped(self):
         for bad in ("", "  ", "a(b", "a)b", "x" * 81, "a\x07b", None, 5):
-            self.assertEqual(sessiontitle.marker(bad), "", repr(bad))
+            self.assertIsNone(sessiontitle.clean(bad), repr(bad))
         self.assertIsNone(sessiontitle.title_from_prompt("go (orch-session-title=)"))
         self.assertIsNone(sessiontitle.title_from_prompt(7))
 
     def test_only_a_closing_marker_counts(self):
         quoted = "Here is the launch text: (orch-session-title=[orc] d) and more words after it"
         self.assertIsNone(sessiontitle.title_from_prompt(quoted))
-        self.assertEqual(sessiontitle.title_from_prompt(quoted + " " + sessiontitle.marker("t") + "\n"), "t")
+        self.assertEqual(sessiontitle.title_from_prompt(quoted + " " + marker("t") + "\n"), "t")
 
     def test_a_session_is_titled_once(self):
         with tempfile.TemporaryDirectory() as data:
-            payload = submit("go " + sessiontitle.marker("[orc] d"), session_id="s1")
+            payload = submit("go " + marker("[orc] d"), session_id="s1")
             self.assertIsNotNone(sessiontitle.hook_output(payload, data))
             self.assertIsNone(sessiontitle.hook_output(payload, data))  # the same session's later prompt
             self.assertIsNotNone(sessiontitle.hook_output(dict(payload, session_id="s2"), data))  # control: another one
@@ -79,17 +83,17 @@ class HookTests(unittest.TestCase):
                               env={"PATH": os.environ["PATH"], "CLAUDE_PLUGIN_DATA": self.data})
 
     def test_the_hook_prints_one_object_for_a_marked_prompt(self):
-        proc = self.run_hook(submit("go " + sessiontitle.marker("[orc] d")))
+        proc = self.run_hook(submit("go " + marker("[orc] d")))
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(json.loads(proc.stdout)["hookSpecificOutput"]["sessionTitle"], "[orc] d")
 
     def test_the_hook_titles_a_session_once(self):
-        payload = submit("go " + sessiontitle.marker("[orc] d"), session_id="once")
+        payload = submit("go " + marker("[orc] d"), session_id="once")
         self.assertIn("sessionTitle", self.run_hook(payload).stdout)
         self.assertEqual(self.run_hook(payload).stdout, "")
 
     def test_the_gate_starts_python_only_for_the_marker(self):
-        with_marker = self.run_hook(submit("go " + sessiontitle.marker("[orc] d")), via_gate=True)
+        with_marker = self.run_hook(submit("go " + marker("[orc] d")), via_gate=True)
         self.assertIn("sessionTitle", with_marker.stdout)  # control: the gate does start the hook
         without = self.run_hook(submit("Read x and follow it."), via_gate=True)
         self.assertEqual((without.returncode, without.stdout, without.stderr), (0, "", ""))
