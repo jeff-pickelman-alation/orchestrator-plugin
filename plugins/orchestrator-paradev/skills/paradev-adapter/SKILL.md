@@ -19,8 +19,8 @@ out) and the replacement protocol. Re-seating **yourself** is `orchestrator-rese
 
 Say "you" to the human, never "your partner": "partner" is the plugin's word for the human in agent-to-agent text
 (`orchestrator` § Surfacing a decision). A line here that says "tell your partner" tells you what to do; say it to the
-human as "you". A refusal's `partner: ! <command>` line is for you to read: show the human "type `! <command>` at the
-prompt".
+human as "you". A refusal's `partner: ! <command>` line is the human's to type: show them "type `! <command>` at the
+prompt", not the label.
 
 Every command here takes `--json` (on by default under an agent). Always pass `--local` to the `workspaces`, `agents`
 and `terminals` commands: a `workspaces create` without `--local` or `--host` makes a **cloud** workspace whenever the

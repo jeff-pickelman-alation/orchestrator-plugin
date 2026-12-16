@@ -114,7 +114,7 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
   is stale. When the default branch requires an approval your partner gives on the forge, the question asks for it, and
   the merge runs only after an approval of this head reads back (`gh pr view <N> --json reviewDecision,headRefOid`,
   a raw `gh` read that asks outside bypass, reads `APPROVED` at the question's head; not the reviews list; it reads
-  stale only where the repo keeps an approval across a push, which `carrying-a-pr` § The review channel says to read from the branch rules). Your own "Merge it" run checks the same digests.
+  stale only where the repo keeps an approval across a push, which `carrying-a-pr` § The review channel says to read from the branch rules). Your own "Orchestrator merges it" run checks the same digests.
   The PR link and head go in `--context` (disk) or the prose mirror (form), and no SHA in the question text. An unpinned
   merge can take a commit nobody reviewed. The options follow the policy's `merge` key. Delegated (b): "Orchestrator
   merges it (recommended)" (you run the pinned merge and verify) / "Merge by hand" / "Hold". Otherwise (a, or no
