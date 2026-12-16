@@ -116,9 +116,9 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
   a raw `gh` read that asks outside bypass, reads `APPROVED` at the question's head; not the reviews list; it reads
   stale only where the repo keeps an approval across a push, which `carrying-a-pr` § The review channel says to read from the branch rules). Your own "Merge it" run checks the same digests.
   The PR link and head go in `--context` (disk) or the prose mirror (form), and no SHA in the question text. An unpinned
-  merge can take a commit nobody reviewed. The options follow the policy's `merge` key. Delegated (b): "Merge it
-  (recommended)" (you run the pinned merge and verify) / "I'll merge it myself" / "Hold". Otherwise (a, or no
-  policy): "I'll merge it" / "Hold" (not now), and none in which you merge.
+  merge can take a commit nobody reviewed. The options follow the policy's `merge` key. Delegated (b): "Orchestrator
+  merges it (recommended)" (you run the pinned merge and verify) / "Merge by hand" / "Hold". Otherwise (a, or no
+  policy): "Merge by hand" / "Hold" (not now), and none in which you merge.
 - **Readiness is per repo, and so is the question.** Verify each PR against its own repo's bar; the question and the
   merge command name the repo (`--repo` for `gh`). If one PR must merge first, the option your partner runs says so;
   delegated, merge in that order. Either way, hand off a dependent PR only once the first reads merged.
@@ -128,7 +128,7 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
   answer naming the PR at the current head is the answer: record it on the open question, act, `acted`; one given
   before any question means ask none, record it, and act only as the policy allows (under (a) hand back the pinned
   command; only (b) runs the merge). A general or earlier-head "merge it" grants nothing for a later head. "Hold"
-  and "I'll merge it myself" are answers: record them under *Carried to the partner* with the head, `acted`, and
+  and "Merge by hand" are answers: record them under *Carried to the partner* with the head, `acted`, and
   don't re-ask on that head. Post-merge verification withdraws a hand-off question still open for that PR.
 - **After a merge, verify rather than assume:** the PR reads merged, and each ticket it should close reads closed.
   Merge output can look like failure, and a malformed closing keyword silently leaves tickets open. Also read the default branch's CI
@@ -191,6 +191,12 @@ reviewer). Never "your partner", "my partner" or "the partner": "partner" is thi
 agent-to-agent text, and the human never agreed to it. Dispatches, reports and continuations are read by agents and
 may keep it. Where a line in this skill says "tell your partner", it tells you what to do: say it to the human as
 "you".
+
+**Choices and recorded answers name the actor, with no pronoun.** "You" and "I" flip with the reader: a question is
+written from the asker's side and its answer is read from the picker's, so "a) You merge it / b) I merge it" cannot say
+who merges, and a recorded answer loses its speaker for the successor who reads it later. An option label, and any
+answer or note recorded on disk, names the actor by role or name ("Orchestrator merges it", "Merge by hand", "Maintainer
+reviews") or leaves the actor out ("Hold"). A question's own sentence can still say "you" for the human it is put to.
 
 **A decision that needs your partner is asked, not reported:** as the structured question form (the question tool,
 e.g. `AskUserQuestion`) or as a question on disk, whichever `orch-questions how` says, and either way it lands on
