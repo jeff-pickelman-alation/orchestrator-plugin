@@ -2,6 +2,15 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.10.11 (2026-12-16)
+
+### Fixes
+
+- refuse a one-row path inside an echoed prompt or as a longer path's tail, and name a late restored line ([8cfd67d](https://github.com/ryan-mcginty/orchestrator-plugin/commit/8cfd67d0cc5bfe24759f8265233d78d7a0bc6730))
+- say you to the human, and define partner where agents use it ([1c7f3ef](https://github.com/ryan-mcginty/orchestrator-plugin/commit/1c7f3efc140cd3ed41a2baca2de6bd8d0744ae77))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.10.10...v3.10.11
+
 ## 3.10.10 (2026-12-16)
 
 ### Fixes
