@@ -31,8 +31,9 @@ stopping at the first refusal:
      its pane (else `terminals close`) and re-lists: a second pane on it is closed, any other dead pane is printed.
   7. Writes `terminal=<successor> model=<m> successor=- session=pending` on the row, and `pane=-` in the same write
      when the row keeps a `pane=` (every printed by-hand command that moves `terminal=` carries `pane=-` too).
-  8. Shows the successor (focus its pane, else `panes new-tab` then focus). A row that keeps `pane=` then gets that
-     pane (a row without one gets none).
+  8. Shows the successor (focus its pane, else `panes new-tab` then focus; when new-tab reports no pane layout,
+     `workspaces open` first, then focus the pane that opens, else new-tab once more). A row that keeps `pane=`
+     then gets that pane (a row without one gets none).
 
 --accept-turn "<why>" is the orchestrator's assertion, after reading the screen, that the seat's last turn is its stop
 though it did not end on the continuation path; the reason is printed on the `gate:` line and saved. It never passes a

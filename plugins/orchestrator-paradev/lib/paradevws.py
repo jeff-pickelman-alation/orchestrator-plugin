@@ -174,6 +174,12 @@ def new_tab_cmd(workspace, tid):
     return ["superset", "panes", "new-tab", "--workspace", workspace, "--terminal", tid, "--json"]
 
 
+def open_cmd(workspace):
+    """The `workspaces open` call that opens `workspace` in the desktop app, which gives a never-opened workspace its
+    pane layout. It is a deep link, so it brings the app forward."""
+    return ["superset", "workspaces", "open", workspace, "--local", "--json"]
+
+
 def focus_cmd(workspace, pane):
     """The `panes focus` call that makes `pane` the active one."""
     return ["superset", "panes", "focus", "--workspace", workspace, "--pane", pane, "--json"]

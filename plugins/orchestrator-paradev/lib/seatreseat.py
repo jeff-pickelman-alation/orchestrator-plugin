@@ -704,6 +704,9 @@ def cleanup_panes(ctx, closed_pane):
 
 # ---------------------------------------------------------------- show and roster (exit 7)
 
+NO_LAYOUT = "no pane layout"  # the substring of `panes new-tab`'s error on a workspace the app never opened
+
+
 def show(ctx, listing):
     """Focus the successor's pane, opening one when none shows it. `listing` is the re-list after the close, or None
     when it failed: then this lists the panes itself, so a pane that already shows the successor is not doubled.
@@ -714,8 +717,19 @@ def show(ctx, listing):
             listing = paradevws.panes_listing(ctx.workspace)
         pane = paradevws.first_pane(listing, ctx.successor)
         if pane is None:
-            out = paradevws.json_of(paradevws.new_tab_cmd(ctx.workspace, ctx.successor), "superset panes new-tab")
-            pane = out.get("paneId") if isinstance(out, dict) else None
+            new_tab = paradevws.new_tab_cmd(ctx.workspace, ctx.successor)
+            try:
+                out = paradevws.json_of(new_tab, "superset panes new-tab")
+            except Stop as stop:
+                if NO_LAYOUT not in str(stop):
+                    raise
+                # A workspace the app never opened has no layout; opening it is a deep link that pulls the app
+                # forward, so it runs only on this error. Opening may itself put a pane on the terminal.
+                paradevws.json_of(paradevws.open_cmd(ctx.workspace), "superset workspaces open")
+                pane = paradevws.first_pane(paradevws.panes_listing(ctx.workspace), ctx.successor)
+                out = None if pane else paradevws.json_of(new_tab, "superset panes new-tab")
+            if pane is None:
+                pane = out.get("paneId") if isinstance(out, dict) else None
             if not pane:
                 raise Stop(EXIT_FOLLOWUP, "panes new-tab returned no paneId")
         focus = paradevws.focus_cmd(ctx.workspace, pane)

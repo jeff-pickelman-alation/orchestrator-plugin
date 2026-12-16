@@ -828,6 +828,8 @@ class OwnCase(unittest.TestCase):
                                                      "<paneId from its output> --json (check again before running "
                                                      "it" % (WS, OWN, WS)),
                                     after)
+                    self.assertIn("if new-tab reports no pane layout, run superset workspaces open %s --local --json "
+                                  "first" % WS, after)
                 elif count == 1:
                     self.assertFalse(after.startswith("  show it:") or after.startswith("  note:"), after)
                 else:

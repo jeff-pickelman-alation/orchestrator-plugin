@@ -165,7 +165,26 @@ STUB = textwrap.dedent(r'''
         end_terminal(gone)
         print(json.dumps({"paneId": opt("--pane"), "terminalId": gone}))
         sys.exit(0)
+    if op == "workspaces open":
+        # STUB_NOLAYOUT: a workspace the app never opened. Opening it gives it a layout, and STUB_OPEN_SHOWS (a
+        # terminal id) puts a pane on that terminal, as the app did when it opened a seat's workspace.
+        open(os.path.join(d, "opened"), "w").write("1")
+        shows = os.environ.get("STUB_OPEN_SHOWS")
+        if shows:
+            layout = load("panes.json")
+            layout["tabs"].append({"id": "tab-open", "title": None, "active": False, "activePaneId": "pane-opened",
+                                   "layout": {"type": "pane", "paneId": "pane-opened"},
+                                   "panes": [{"id": "pane-opened", "kind": "terminal", "title": None,
+                                              "terminalId": shows, "active": True, "terminalTitle": None,
+                                              "agent": None}]})
+            save("panes.json", layout)
+        print(json.dumps({"workspaceId": opt("--workspace") or args[2]}))
+        sys.exit(0)
     if op == "panes new-tab":
+        if os.environ.get("STUB_NOLAYOUT") == "1" and not os.path.exists(os.path.join(d, "opened")):
+            sys.stderr.write("This workspace has no pane layout in the desktop app yet. Open it there once, then "
+                             "retry.\n")
+            sys.exit(1)
         if fails(op):
             fail(op)
         layout = load("panes.json")
@@ -765,6 +784,7 @@ class RunTests(SeatReseatCase):
         self.assertIn("landed: yes (path on screen)", out)
         self.assertIn("closed: %s (pane %s)" % (PRED, PANE_PRED), out)
         self.assertIn("shown: pane pane-new-%s focused" % SUCC[-4:], out)
+        self.assertNotIn("workspaces open", self.ops())
         self.assertTrue(out[-1].startswith("re-seated: %s on %s (%s), continuation %s" % (SEAT, SUCC, MODEL, self.cont)))
         row = self.row()
         self.assertEqual((row["terminal"], row["model"], row["successor"], row["session"]),
@@ -1028,6 +1048,26 @@ class RunTests(SeatReseatCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertNotIn("panes new-tab succ", self.ops())
         self.assertIn("shown: pane pane-succ focused", proc.stdout)
+
+    def test_no_pane_layout_opens_the_workspace_then_focuses_its_pane(self):
+        proc = self.run_cmd(env={"STUB_NOLAYOUT": "1", "STUB_OPEN_SHOWS": SUCC})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ops = self.ops()
+        tail = ops[ops.index("roster terminal model successor session") + 1:]
+        self.assertEqual(tail, ["panes new-tab succ", "workspaces open", "panes list", "panes focus"])
+        self.assertIn("shown: pane pane-opened focused", proc.stdout)
+
+    def test_no_pane_layout_opens_then_tries_new_tab_once_more(self):
+        proc = self.run_cmd(env={"STUB_NOLAYOUT": "1"})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        ops = self.ops()
+        tail = ops[ops.index("roster terminal model successor session") + 1:]
+        self.assertEqual(tail, ["panes new-tab succ", "workspaces open", "panes list", "panes new-tab succ", "panes focus"])
+
+    def test_other_new_tab_failure_does_not_open(self):
+        proc = self.run_cmd(env={"STUB_FAIL": "panes new-tab"})
+        self.assertEqual(proc.returncode, EXIT_FOLLOWUP, proc.stderr)
+        self.assertNotIn("workspaces open", self.ops())
 
     def test_show_failure_exit_7(self):
         proc = self.run_cmd(env={"STUB_FAIL": "panes focus"})
