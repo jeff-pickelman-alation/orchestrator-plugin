@@ -15,6 +15,9 @@ This is the core's default PR skill: use it when the repo profile names no PR sk
 the forge specifics: the review channel (§ The review channel), the bot, the PR body format and the merge command.
 GitHub is the worked example throughout (§ GitHub commands); on another forge the same steps use its own API.
 
+When you hand the human a merge command or a hold at ready-to-merge, say "you" (or the maintainer's name for someone
+else), never "your partner": "partner" is this plugin's word for the human in agent-to-agent text.
+
 On GitHub, `orch-pr-watch` reads a PR as facts pinned to a head and is the watcher below. It works with no
 orchestrator: with no `--dir`, its state lives in the plugin data dir.
 

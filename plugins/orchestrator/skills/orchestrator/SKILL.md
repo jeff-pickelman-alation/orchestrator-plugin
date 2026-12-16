@@ -11,6 +11,9 @@ You hold state and judgement for an effort that is too big for one session. Work
 editing, testing and pushing. **Your context is the one resource the effort cannot refill**: a seat can be replaced
 mid-stream from its continuation, and you can only be replaced at a cost. Every tool call you make yourself spends it.
 
+In this plugin's skills, files and dispatches, **partner** is the human the orchestrator works with. Agent-to-agent
+files (dispatches, reports, continuations) may say "partner"; text the human reads does not (§ Surfacing a decision).
+
 This skill builds on `context-continuation` (the continuation discipline) and pairs with `orchestrated-seat` (what a
 seat does with your dispatch). Read `context-continuation` when you write, validate or resume from a
 continuation, and the sections of `orchestrated-seat` that a dispatch or this skill cites when you need them, not the
@@ -181,6 +184,8 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
   or re-request (on-demand), and feedback is the commonest reason to push again.
 
 ## Surfacing a decision
+
+**Speaking to the human.** In text addressed to the human (replies, closing summaries, questions, console output meant for them), say "you", or the person's name when it is someone else (the maintainer, a reviewer). Never "your partner", "my partner" or "the partner": "partner" is this plugin's word for the human in agent-to-agent text, and the human never agreed to it.
 
 **A decision that needs your partner is asked, not reported:** as the structured question form (the question tool,
 e.g. `AskUserQuestion`) or as a question on disk, whichever `orch-questions how` says, and either way it lands on
@@ -474,6 +479,10 @@ moment it starts. It contains:
     and head is on disk. Name your partner's forge login, and any additional logins that count as the effort's (a second
     account, a bot), and the effort's open PRs (number and head) for the seat's overlap check; a dispatch with no list
     is a premise gap the seat reports.
+19. **Who the human is.** Name the role once, in the dispatch: "the human, whom you see at your terminal" (and the
+    maintainer or reviewer by name, where one comes up). A seat that reads "hand this back to the partner" in a
+    dispatch then knows to say "you" to that person, not echo "your partner" at them (`orchestrated-seat` § Who is
+    typing).
 
 When your partner settles a ruling that a live dispatch calls pending, correct the dispatch file (one home per fact)
 and tell each running seat in one line naming the file and the changed part (a brainstorm seat excepted: your partner
