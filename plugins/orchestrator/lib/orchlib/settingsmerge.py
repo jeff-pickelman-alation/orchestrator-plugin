@@ -610,18 +610,19 @@ TTL_KEYS = ("promptCacheTtl", "subagentPromptCacheTtl")
 IDLE_KEY = "idleCompaction"
 
 
-def plan_cache_ttl(folder, main, sub, idle_off=False, prior=None):
+def plan_cache_ttl(folder, main, sub, idle_off=False, prior=None, idle_written=False):
     """[(path, old, new)] for `orch-cache-ttl apply`: the folder's `.claude/settings.local.json` with the prompt-cache
     keys this tool owns written as asked, every other key kept in place. `main` is the main conversation's TTL and
     `sub` the subagents'; each is `1h`, `5m` (written out, so the local file outranks a wider file that says 1h) or
     `unset`. `idle_off` writes `idleCompaction: false`; without it `idleCompaction` is never touched, except by a reset
-    that has a record.
+    whose record says an apply wrote it (`idle_written`).
 
     `prior` is the record of the keys' state before this tool first wrote the folder ({key: value} for the keys that
     were there; a key it lacks was absent), or None when there is none. With a record, `unset` puts a bucket's key back
-    as recorded; and a reset of both buckets also puts `idleCompaction` back, but only while the file still holds the
-    `false` this tool writes, so a value the person set since stays. With no record `unset` removes the key, which
-    leaves whatever a wider source says, and `idleCompaction` is never touched.
+    as recorded; and a reset of both buckets also puts `idleCompaction` back, but only when `idle_written` (the record
+    says an apply wrote the `false`) and the file still holds that `false`, so a value the person set since, or a
+    `false` the person set without such an apply, stays. With no record `unset` removes the key, which leaves whatever a
+    wider source says, and `idleCompaction` is never touched.
     A file with nothing to change comes back as old == new, and a missing one is not created for an `unset` request."""
     path = os.path.join(folder, LOCAL_SETTINGS_REL)
     old = read_text(path)
@@ -636,7 +637,7 @@ def plan_cache_ttl(folder, main, sub, idle_off=False, prior=None):
             new.pop(key, None)
     if idle_off:
         new[IDLE_KEY] = False
-    elif prior is not None and main == "unset" and sub == "unset" and new.get(IDLE_KEY) is False:
+    elif prior is not None and idle_written and main == "unset" and sub == "unset" and new.get(IDLE_KEY) is False:
         if IDLE_KEY in prior:
             new[IDLE_KEY] = prior[IDLE_KEY]
         else:

@@ -12,27 +12,35 @@ hour, so whether it pays depends on how the person is billed.
           the folder's prior state, the roster change, any `note:` lines and a `fingerprint:` line, a SHA-256 over the
           request (the TTLs, the idle flag, the resolved folder, the records folder, the seat), the settings file's
           bytes (an absent file differs from an empty one), the exclude file and the line to add, the seat row's name,
-          worktree and cache-ttl, the managed settings files, the prior-state record, and the exact bytes `apply` would
-          write.
+          worktree and cache-ttl, the managed settings files, the prior-state record, the exact bytes `apply` would
+          write and the `note:` lines it prints.
   apply   requires `--fingerprint <the value plan printed>` and refuses (exit 2 when it is missing or malformed, 5 when
-          anything differs) touching nothing: it recomputes all of it under the records lock. Then it prints the same
-          diffs and writes: the record of the prior state (first apply on a folder only), the settings file, the exclude
-          line, the roster row. A missing fingerprint is refused, never treated as "no check".
+          anything differs) writing no settings, exclude, roster or record file: it recomputes all of it, under the
+          records lock when --dir is given (the lock file may be created empty; without --dir there is no lock, and the
+          settings write is still guarded by its own compare of the bytes read). Then it prints the same diffs and
+          writes: the record of the prior state (first apply on a folder, or the one that first writes idleCompaction
+          false), the settings file, the exclude line, the roster row. A settings write that is refused removes a
+          record this run created and leaves one that was already there as it was. A missing fingerprint is refused, never treated as "no check".
 
 What a request does. `--ttl 1h` or `5m` writes promptCacheTtl (the main conversation) and subagentPromptCacheTtl
 (default: the same as --ttl) out, so the local file outranks a wider one that says otherwise. `--subagents` sets the
 subagents' value on its own. `--idle-compaction off` (only with `--ttl 1h`) also writes idleCompaction false; without it
 idleCompaction is never touched. `unset` puts the key back as the record of the folder's first apply has it (removed when
-it was absent, the earlier value when there was one; a reset of both buckets also puts idleCompaction back while it is
-still the false this command wrote), then deletes the record; with no record it removes the TTL keys, prints a `note:`
-naming each key and value it removed, and leaves idleCompaction. A `note:` also names a wider file, or
+it was absent, the earlier value when there was one; a recorded 1h stays 1h and a `note:` says so), then deletes the
+record. A reset of both buckets also puts idleCompaction back, but only when the record says an apply of
+`--idle-compaction off` wrote the false, and while the file still holds it; a false the person added any other way
+stays, with a `note:`. The record also holds the folder's real path, device and inode: a record that names another
+folder (a worktree recreated at this path) is ignored with a `note:` and replaced by the next write. A record that is not
+this command's shape is refused. With no record it removes the TTL keys, prints a `note:` naming each key and value it
+removed, and leaves idleCompaction. A `note:` also names a wider file, or
 ENABLE_PROMPT_CACHING_1H, that may keep 1h, and FORCE_PROMPT_CACHING_5M, which overrides a 1h request. A session in the
 folder switches on its next turn, and a re-seat in the same worktree needs nothing. The setting lives in the folder, so it
 reaches every session started there until it is reset. The settings backup goes under the Claude config dir, one folder
 per worktree. When git does not already ignore the settings file, and this run writes it or it holds a TTL key, one line
 goes into the clone's `info/exclude`; a tracked file, or one a `.gitignore` `!` pattern un-ignores, is refused. With --dir
 and --seat it also records `cache-ttl=<value>` on the seat's roster row, and --path defaults to that row's worktree= and
-must be it when given (a retired seat has no row: give --path alone). The files and the seat are checked, writability
+must be it when given (a retired seat has no row: give --path alone, the worktree being the one read from its row before
+it was retired). The files and the seat are checked, writability
 included, before anything is written; a failure after the settings step prints `settings written|unchanged; ... not:
 <reason>` and exits 1, and a re-run reconciles.
   check   read-only: tallies the newest session transcript of the folder (main conversation and subagents apart, each

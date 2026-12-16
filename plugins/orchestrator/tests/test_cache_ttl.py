@@ -338,6 +338,7 @@ class SetTests(gitfix.GitCase):
             with self.assertRaises(sm.Managed):
                 set_ttl(os.environ, path, "1h")
         self.assertEqual(slurp(managed), '{"theme": "dark"}')
+        self.assertFalse(os.path.exists(cachettl.record_path(os.environ, path)))  # no record of a state never changed
 
     def test_a_path_that_covers_every_project_is_refused(self):
         for broad in (os.environ["HOME"], os.path.dirname(os.environ["HOME"]), os.environ["CLAUDE_CONFIG_DIR"]):
@@ -487,7 +488,8 @@ class ApplyTests(gitfix.GitCase):
             return slurp(p) if os.path.exists(p) else None
         return {"settings": text(os.path.join(path, REL)), "roster": text(os.path.join(records, "roster")),
                 "exclude": text(os.path.join(path, ".git", "info", "exclude")),
-                "record": text(cachettl.record_path(os.environ, path)), "dirs": sorted(os.listdir(path))}
+                "record": text(cachettl.record_path(os.environ, path)), "dirs": sorted(os.listdir(path)),
+                "records dir": sorted(n for n in os.listdir(records) if n != "ORCHESTRATOR.lock")}
 
     def plan_fp(self, path, records, ttl="1h", sub=None, idle=None, seat="a", own_path=None):
         return fingerprint_of(cachettl.plan(os.environ, own_path, ttl, sub, records, seat, idle))
@@ -735,6 +737,128 @@ class ApplyTests(gitfix.GitCase):
             fh.write("not json")
         with self.assertRaises(sm.Refused):
             cachettl.plan(os.environ, path, "1h")
+
+
+    def write_record(self, path, **fields):
+        body = dict(cachettl._identity(path), prior={}, idleWritten=False)
+        body.update(fields)
+        os.makedirs(os.path.dirname(cachettl.record_path(os.environ, path)), exist_ok=True)
+        with open(cachettl.record_path(os.environ, path), "w") as fh:
+            json.dump(body, fh)
+
+    def test_a_false_the_person_added_after_an_apply_that_did_not_write_it_survives_a_reset(self):
+        path, records = self.scene()
+        set_ttl(os.environ, path, "1h")  # no --idle-compaction: the record has no flag
+        data = read_json(path)
+        data["idleCompaction"] = False
+        write_json(path, data)
+        lines = set_ttl(os.environ, path, "unset")
+        self.assertEqual(read_json(path), {"idleCompaction": False})
+        self.assertTrue([ln for ln in lines if ln.startswith("note: idleCompaction=false stays")])
+
+    def test_a_later_apply_that_writes_idle_compaction_false_sets_the_flag_and_keeps_the_prior_state(self):
+        path, records = self.scene()
+        write_json(path, {"promptCacheTtl": "5m", "idleCompaction": True})
+        set_ttl(os.environ, path, "1h")
+        set_ttl(os.environ, path, "1h", idle_compaction="off")
+        record = json.loads(slurp(cachettl.record_path(os.environ, path)))
+        self.assertEqual((record["prior"], record["idleWritten"]), ({"promptCacheTtl": "5m", "idleCompaction": True}, True))
+        set_ttl(os.environ, path, "unset")
+        self.assertEqual(read_json(path), {"promptCacheTtl": "5m", "idleCompaction": True})
+
+    def test_a_record_for_another_folder_at_this_path_is_ignored_with_a_note_and_replaced(self):
+        path, records = self.scene()
+        write_json(path, {"theme": "dark"})
+        for name, change in (("inode", {"inode": cachettl._identity(path)["inode"] + 1}),
+                             ("device", {"device": cachettl._identity(path)["device"] + 1}),
+                             ("folder", {"folder": os.path.join(self.tmp, "other")})):
+            with self.subTest(name):
+                self.write_record(path, prior={"promptCacheTtl": "1h"}, **change)
+                lines = cachettl.plan(os.environ, path, "unset")
+                self.assertTrue([ln for ln in lines if ln.startswith("note: ") and "another folder" in ln], lines)
+                lines = set_ttl(os.environ, path, "1h")  # the next write replaces it with a record of this folder
+                self.assertTrue([ln for ln in lines if "another folder" in ln])
+                self.assertEqual(json.loads(slurp(cachettl.record_path(os.environ, path)))["prior"], {})
+                self.assertEqual(json.loads(slurp(cachettl.record_path(os.environ, path)))["inode"],
+                                 cachettl._identity(path)["inode"])
+                set_ttl(os.environ, path, "unset")
+                self.assertEqual(read_json(path), {"theme": "dark"})
+                if os.path.exists(cachettl.record_path(os.environ, path)):
+                    os.unlink(cachettl.record_path(os.environ, path))
+
+    def test_a_record_from_before_the_identity_fields_is_matched_by_its_folder_alone(self):
+        path, records = self.scene()
+        write_json(path, {"promptCacheTtl": "1h"})
+        os.makedirs(os.path.dirname(cachettl.record_path(os.environ, path)))
+        with open(cachettl.record_path(os.environ, path), "w") as fh:
+            json.dump({"folder": os.path.realpath(path), "prior": {"promptCacheTtl": "5m"}}, fh)
+        set_ttl(os.environ, path, "unset")
+        self.assertEqual(read_json(path), {"promptCacheTtl": "5m"})
+
+    def test_a_record_with_a_value_of_the_wrong_kind_is_refused(self):
+        path, records = self.scene()
+        for prior in ({"promptCacheTtl": "2h"}, {"subagentPromptCacheTtl": True}, {"idleCompaction": "no"},
+                      {"theme": "dark"}, ["x"]):
+            with self.subTest(prior=prior):
+                self.write_record(path, prior=prior)
+                with self.assertRaises(sm.Refused):
+                    cachettl.plan(os.environ, path, "1h")
+        self.write_record(path, idleWritten="yes")
+        with self.assertRaises(sm.Refused):
+            cachettl.plan(os.environ, path, "1h")
+
+    def test_a_reset_that_puts_back_a_recorded_1h_says_the_key_stays_1h(self):
+        path, records = self.scene()
+        write_json(path, {"promptCacheTtl": "1h"})
+        set_ttl(os.environ, path, "1h", None, records, "a")
+        lines = set_ttl(os.environ, path, "unset", None, records, "a")
+        notes = [ln for ln in lines if ln.startswith("note: ")]
+        self.assertIn('note: promptCacheTtl stays "1h", as recorded before the first apply (the folder stays on 1h, '
+                      'though the roster row reads cache-ttl=unset)', notes)
+        self.assertFalse([ln for ln in notes if ln.startswith("note: subagentPromptCacheTtl stays")])
+        lines = set_ttl(os.environ, path, "1h")
+        lines = set_ttl(os.environ, path, "unset")
+        self.assertIn('note: promptCacheTtl stays "1h", as recorded before the first apply',
+                      [ln for ln in lines if ln.startswith("note: ")])
+
+    def test_a_note_that_appears_between_plan_and_apply_makes_apply_refuse(self):
+        path, records = self.scene()
+        fp = self.plan_fp(path, records, ttl="unset")
+        user = sm.user_settings_path(os.environ)
+        os.makedirs(os.path.dirname(user), exist_ok=True)
+        with open(user, "w") as fh:
+            json.dump({"promptCacheTtl": "1h"}, fh)
+        self.assertEqual(self.plan_fp(path, records, ttl="unset") == fp, False)
+        self.assertStale(path, records, fp, ttl="unset")
+
+    def test_a_refused_settings_write_leaves_no_record_this_run_made_and_a_found_one_as_it_was(self):
+        def edited_between_read_and_write(real):
+            def edit(target, old, new, verify, **kw):
+                write_json(os.path.dirname(os.path.dirname(target)), {"promptCacheTtl": "5m"})
+                return real(target, old, new, verify, **kw)
+            return edit
+
+        real = sm.apply_edit
+        # a file edited between the read and the write is reported by apply_edit as a WriteFailed
+        for name, side_effect, error in (("changed", edited_between_read_and_write(real), sm.WriteFailed),
+                                         ("managed", sm.Managed("managed"), sm.Managed),
+                                         ("write failed", sm.WriteFailed("boom"), sm.WriteFailed)):
+            with self.subTest(name):
+                self.tearDown_scene()
+                path, records = self.scene()
+                if os.path.exists(cachettl.record_path(os.environ, path)):
+                    os.unlink(cachettl.record_path(os.environ, path))
+                fp = self.plan_fp(path, records)
+                with mock.patch.object(sm, "apply_edit", side_effect=side_effect), self.assertRaises(error):
+                    cachettl.apply(os.environ, None, "1h", None, records, "a", None, fp)
+                self.assertFalse(os.path.exists(cachettl.record_path(os.environ, path)))
+                # a record already there is left as it was, also when the run would have added the idle flag
+                set_ttl(os.environ, path, "1h")
+                before = slurp(cachettl.record_path(os.environ, path))
+                fp = fingerprint_of(cachettl.plan(os.environ, path, "1h", None, None, None, "off"))
+                with mock.patch.object(sm, "apply_edit", side_effect=side_effect), self.assertRaises(error):
+                    cachettl.apply(os.environ, path, "1h", None, None, None, "off", fp)
+                self.assertEqual(slurp(cachettl.record_path(os.environ, path)), before)
 
     # ------------------------------------------------------------------------------------- what the run checks first
 

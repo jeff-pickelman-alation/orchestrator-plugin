@@ -2,15 +2,17 @@
 
 `plan` and `apply` merge the TTL keys into the seat's worktree `.claude/settings.local.json` (through `settingsmerge`,
 the one writer) and, when asked, record `cache-ttl=<value>` on the seat's roster row. They follow `orch-settings-merge`:
-`plan` reads, prints the diffs and a `fingerprint:` line (a hash over everything it read and would write) and changes
-nothing; `apply` needs that fingerprint, recomputes everything under the records lock and refuses (`Stale`, nothing
-touched) when anything differs. Claude Code reads the settings file at start and again before a turn, so the next turn of
+`plan` reads, prints the diffs and a `fingerprint:` line (a hash over everything it read, would write and prints) and
+changes nothing; `apply` needs that fingerprint, recomputes everything (under the records lock when `--dir` is given) and
+refuses (`Stale`, no settings, exclude, roster or record file written) when anything differs. Claude Code reads the settings file at start and again before a turn, so the next turn of
 a running session switches, and a re-seat in the same worktree needs nothing. `promptCacheTtl` covers the main
 conversation only and `subagentPromptCacheTtl` covers subagents, so each is its own bucket here.
 
 The first `apply` on a folder records the prior state of the three keys this command manages (a small JSON file in the
-folder's backup directory), and `unset` returns the folder to that record, so a setting the person made by hand before
-survives the reset.
+folder's backup directory) and which folder it was written for (real path, device and inode), and `unset` returns the
+folder to that record, so a setting the person made by hand before survives the reset. A record that names another
+folder (a worktree recreated at the same path) is ignored with a `note:` and replaced by the next write. The record also
+says whether an apply wrote `idleCompaction: false`; only then does a reset touch that key.
 
 `check` is read-only: it tallies the newest session transcript of a folder, main conversation and subagents apart,
 counting each request once (a streamed message is logged more than once under one `message.id` and `requestId`).
@@ -91,26 +93,62 @@ def record_path(env, folder):
     return os.path.join(_backup_dir(env, folder), RECORD_NAME)
 
 
+class Record(object):
+    """A prior-state record read back: `prior` ({key: value} of the managed keys that were there) and `idle_written`
+    (an apply wrote `idleCompaction: false`)."""
+
+    def __init__(self, prior, idle_written):
+        self.prior, self.idle_written = prior, idle_written
+
+
+def _valid_prior(prior):
+    if not isinstance(prior, dict):
+        return False
+    for key, value in prior.items():
+        if key in settingsmerge.TTL_KEYS:
+            if value not in ("5m", "1h"):
+                return False
+        elif key != settingsmerge.IDLE_KEY or not isinstance(value, bool):
+            return False
+    return True
+
+
+def _identity(folder):
+    st = os.stat(folder)
+    return {"folder": os.path.realpath(folder), "device": st.st_dev, "inode": st.st_ino}
+
+
 def _load_record(env, folder):
-    """The prior-state record of `folder` ({key: value} of the managed keys that were there), or None."""
+    """(Record or None, note or None) for `folder`. A record naming another folder (the same path, recreated) is no
+    record, and the note says so; a record that is not this command's shape is refused. A record from before the identity
+    fields is matched by the real path alone."""
     path = record_path(env, folder)
     text = settingsmerge.read_text(path)
     if text is None:
-        return None
+        return None, None
     try:
-        prior = json.loads(text)["prior"]
-        if isinstance(prior, dict):
-            return prior
-    except (ValueError, KeyError, TypeError):
+        data = json.loads(text)
+        prior, idle = data["prior"], data.get("idleWritten", False)
+        if _valid_prior(prior) and isinstance(idle, bool) and isinstance(data["folder"], str):
+            ours = _identity(folder)
+            same = data["folder"] == ours["folder"] and all(
+                data.get(k) in (None, ours[k]) for k in ("device", "inode"))
+            if same:
+                return Record(prior, idle), None
+            return None, ("note: %s was written for another folder at this path (it was recreated), so it is ignored "
+                          "and the next write replaces it" % path)
+    except (ValueError, KeyError, TypeError, AttributeError):
         pass
     raise settingsmerge.Refused("%s is not a prior-state record this command wrote; fix or remove it, nothing was "
                                 "changed" % path)
 
 
-def _render_record(folder, data):
+def _render_record(folder, data, idle_written, prior=None):
+    """The record text: the keys of `data` as they stand (the prior state), or `prior` as it was read."""
     keys = settingsmerge.TTL_KEYS + (settingsmerge.IDLE_KEY,)
-    return json.dumps({"folder": os.path.realpath(folder), "prior": {k: data[k] for k in keys if k in data}},
-                      indent=2, sort_keys=True) + "\n"
+    held = prior if prior is not None else {k: data[k] for k in keys if k in data}
+    body = dict(_identity(folder), prior=held, idleWritten=idle_written)
+    return json.dumps(body, indent=2, sort_keys=True) + "\n"
 
 
 def _resolve_path(path, row, seat):
@@ -161,8 +199,10 @@ def prepare(env, path, ttl, subagents=None, records=None, seat=None, idle_compac
     p.folder = _folder(path, env)
     p.env = env
     p.record = record_path(env, p.folder)
-    prior = _load_record(env, p.folder)
-    (p.target, p.old, p.new), = settingsmerge.plan_cache_ttl(p.folder, main, sub, p.idle_off, prior)
+    rec, p.stale_note = _load_record(env, p.folder)
+    prior = rec.prior if rec is not None else None
+    (p.target, p.old, p.new), = settingsmerge.plan_cache_ttl(p.folder, main, sub, p.idle_off, prior,
+                                                              rec is not None and rec.idle_written)
     p.expect_real = os.path.join(os.path.realpath(p.folder), settingsmerge.LOCAL_SETTINGS_REL)
     if os.path.realpath(p.target) != p.expect_real:
         raise settingsmerge.Refused("%s resolves to %s, outside this folder's own %s; nothing was changed" % (
@@ -176,8 +216,15 @@ def prepare(env, path, ttl, subagents=None, records=None, seat=None, idle_compac
     # a record is made by the first apply that sets something, and used up by a reset of both buckets
     resets = main == "unset" and sub == "unset" and not p.idle_off
     p.prior = prior
-    p.record_new = _render_record(p.folder, data) if prior is None and not resets else None
-    p.record_delete = prior is not None and resets
+    p.rec = rec
+    p.record_old = settingsmerge.read_text(p.record)
+    if rec is None:
+        p.record_new = _render_record(p.folder, data, p.idle_off) if not resets else None
+    elif p.idle_off and not rec.idle_written:
+        p.record_new = _render_record(p.folder, data, True, rec.prior)  # the flag is added; the prior state is kept
+    else:
+        p.record_new = None
+    p.record_delete = rec is not None and resets
     if p.record_new is not None or p.record_delete:
         if not settingsmerge.writable(p.record):
             raise settingsmerge.Refused("%s is not writable; nothing was changed" % p.record)
@@ -220,28 +267,40 @@ def _fingerprint(p, row):
         inputs.append(p.ignore[0])
         edits.append((p.ignore[0], p.ignore[2] or "", _exclude_new(p.ignore)))
     if p.record_new is not None:
-        edits.append((p.record, "", p.record_new))
+        edits.append((p.record, p.record_old or "", p.record_new))
     what = ["orch-cache-ttl", "main=" + p.main, "subagents=" + p.sub, "idle-off=%d" % p.idle_off,
             "folder=" + p.folder, "real-folder=" + os.path.realpath(p.folder),
             "records=" + (os.path.realpath(p.records) if p.records is not None else "-"), "seat=%s" % (p.seat or "-"),
             "row=" + json.dumps([row.get("name"), row.get("worktree"), row.get("cache-ttl")] if row else None),
             "roster=" + (p.value if p.records is not None else "-"),
             "ignore=" + json.dumps(list(p.ignore[:2]) if p.ignore else None),
-            "record=%s" % ("create" if p.record_new is not None else "delete" if p.record_delete else "-")]
+            "record=%s" % ("write" if p.record_new is not None else "delete" if p.record_delete else "-"),
+            "shown=" + json.dumps(p.lines + p.notes)]
     return settingsmerge.combine(settingsmerge.fingerprint(inputs, what), settingsmerge.output_fingerprint(edits))
 
 
 def _notes(env, p, data):
     out = wider_scope_notes(env, p.folder, p.main, p.sub)
     after = settingsmerge.parse_settings(p.target, p.new)
+    if p.stale_note:
+        out.append(p.stale_note)
     if p.prior is None:
         for key, ttl in zip(settingsmerge.TTL_KEYS, (p.main, p.sub)):
             if ttl == "unset" and key in data:
                 out.append("note: removed %s=%s, which this command has no record of writing" % (
                     key, json.dumps(data[key])))
+    for key, ttl in zip(settingsmerge.TTL_KEYS, (p.main, p.sub)):
+        if ttl == "unset" and p.prior is not None and p.prior.get(key) == "1h":
+            out.append('note: %s stays "1h", as recorded before the first apply%s' % (
+                key, " (the folder stays on 1h, though the roster row reads cache-ttl=%s)" % p.value
+                if p.records is not None else ""))
     if p.main == "unset" and not p.idle_off and after.get(settingsmerge.IDLE_KEY) is False:
-        out.append("note: idleCompaction=false stays in the file: this command cannot tell whether it or you wrote it; "
-                   "remove it by hand if you want idle compaction back")
+        if p.rec is None:
+            out.append("note: idleCompaction=false stays in the file: this command cannot tell whether it or you wrote "
+                       "it; remove it by hand if you want idle compaction back")
+        elif not p.rec.idle_written:
+            out.append("note: idleCompaction=false stays in the file: the record shows no apply of this command wrote "
+                       "it; remove it by hand if you want idle compaction back")
     return out
 
 
@@ -273,8 +332,10 @@ def plan(env, path, ttl, subagents=None, records=None, seat=None, idle_compactio
 
 
 def apply(env, path, ttl, subagents=None, records=None, seat=None, idle_compaction=None, fingerprint=None):
-    """Do what `plan` showed, once `fingerprint` (its value) still matches everything read again under the records
-    lock; settingsmerge.Stale, with nothing touched, when it does not. Returns the lines to print (the diffs included).
+    """Do what `plan` showed, once `fingerprint` (its value) still matches everything read again (under the records lock
+    when `records` is given; without it the settings write is guarded by `apply_edit`'s own compare and the exclude
+    append is not); settingsmerge.Stale, with no settings, exclude, roster or record file written, when it does not (a
+    given `records` folder may gain an empty ORCHESTRATOR.lock). Returns the lines to print (the diffs included).
     A failure after the settings step is a `Partial` that still carries the printed lines; a re-run reconciles."""
     if not fingerprint or not re.fullmatch(r"[0-9a-f]{64}", fingerprint.strip()):
         raise address.BadInput("apply needs --fingerprint <the 64 hex characters `plan` printed>; refusing to apply "
@@ -287,6 +348,19 @@ def apply(env, path, ttl, subagents=None, records=None, seat=None, idle_compacti
         return _execute(p)
 
 
+def _undo_record(p):
+    """Put the record back as this run found it (removed when there was none); best effort, the write error stands."""
+    if p.record_new is None:
+        return
+    try:
+        if p.record_old is None:
+            os.unlink(p.record)
+        else:
+            private.write_replace(p.record, p.record_old.encode("utf-8"))
+    except OSError:
+        pass
+
+
 def _execute(p):
     lines = list(p.lines)
     failed = []
@@ -297,8 +371,13 @@ def _execute(p):
         except OSError as exc:
             raise settingsmerge.WriteFailed("%s: %s" % (p.record, exc))
     if p.wrote:
-        backup = settingsmerge.apply_edit(p.target, p.old, p.new, settingsmerge.verify_json(p.new), managed=p.managed,
-                                          backup_dir=_backup_dir(p.env, p.folder), expect_real=p.expect_real)
+        try:
+            backup = settingsmerge.apply_edit(p.target, p.old, p.new, settingsmerge.verify_json(p.new),
+                                              managed=p.managed, backup_dir=_backup_dir(p.env, p.folder),
+                                              expect_real=p.expect_real)
+        except Exception:
+            _undo_record(p)  # a refused write leaves no record of a state this run never changed
+            raise
         lines.append("wrote %s: main=%s subagents=%s" % (p.target, p.main, p.sub))
         if backup:
             lines.append("backup: %s" % backup)

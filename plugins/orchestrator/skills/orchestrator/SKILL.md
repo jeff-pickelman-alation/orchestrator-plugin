@@ -570,9 +570,9 @@ for a seat's folder and your own alike; no yes carries over from another folder,
 1. `orch-cache-ttl plan <flags>` reads and writes nothing: it prints the diffs, any `note:` lines and a `fingerprint:`
    line.
 2. Show the partner the plan as printed, the notes included, and wait for a yes to that plan.
-3. `orch-cache-ttl apply <the same flags> --fingerprint <the value plan printed>`. It recomputes everything and refuses,
-   touching nothing, when anything it read has changed (exit 5): run `plan` again and ask again. A missing fingerprint is
-   refused.
+3. `orch-cache-ttl apply <the same flags> --fingerprint <the value plan printed>`. It recomputes everything (under the
+   records lock when `--dir` is given) and refuses, writing no settings, exclude, roster or record file, when anything
+   it read or printed has changed (exit 5): run `plan` again and ask again. A missing fingerprint is refused.
 
 **Setting 1h.** On a yes, once the seat's workspace exists (its first turn is written at the default): `--path
 <worktree> --ttl 1h --dir <records> --seat <name>`, which also records `cache-ttl=1h` on the seat's row. Your own folder
@@ -582,17 +582,21 @@ effect on the seat's next turn and a re-seat in the same worktree keeps it. `--i
 shows `write_5m=0`.
 
 **Resetting.** The setting lives in the folder, so it reaches every session started there (the person's own, `claude
--p`, subagents) and outlasts the seat: reset it with `--ttl unset` when you retire or close a seat that recorded
-`cache-ttl=1h` (or a `1h` bucket), and for a folder you keep for the partner. The first apply on a folder records what
-its keys held before; `unset` puts exactly that back, so a 1h the person set by hand stays. With no record it removes the
-TTL keys and prints a `note:` for each, which you read to the partner. By case:
+-p`, subagents) and outlasts the seat. **Reset with `--ttl unset` unless this close-out deletes the folder**: when you
+retire or close a seat that recorded `cache-ttl=1h` (or a `1h` bucket) and its folder stays, and for a folder you keep
+for the partner. The first apply on a folder records what its keys held before, and the folder's identity; `unset` puts
+exactly that back, so a 1h the person set by hand stays (a `note:` says so), and an `idleCompaction: false` the person
+added by hand stays too (only one that an `--idle-compaction off` apply wrote goes). With no record it removes the TTL
+keys and prints a `note:` for each, which you read to the partner. By case:
 
-- **The seat is live** (its row has `worktree=`): reset first, `--path` left to the row: `--ttl unset --dir <records>
-  --seat <name>`, and retire the row after. `orch-roster retire` keeps only `name`, `workspace`, `terminal` and
-  `archived`, so afterwards `--dir --seat` exits 3 and `cache-ttl=` is gone.
-- **The seat is already retired:** `--path <worktree> --ttl unset` alone; the record is found by the folder.
-- **The archive deletes the folder** (the usual close-out): skip the reset. A folder that is already gone cannot be
-  reset (`--path` exits 2); skip it too.
+- **The seat is live** (its row has `worktree=`): read `worktree=` first and write it in your notes and continuation,
+  since the retired row no longer has it. Reset with `--path` left to the row: `--ttl unset --dir <records> --seat
+  <name>`, and retire the row after. `orch-roster retire` keeps only `name`, `workspace`, `terminal` and `archived`, so
+  afterwards `--dir --seat` exits 3 and `cache-ttl=` is gone.
+- **The seat is already retired, and its folder stays:** `--path <worktree> --ttl unset` alone, with the `worktree=` you
+  wrote down before retiring; the record is found by the folder.
+- **The close-out deletes the folder** (the usual archive): no reset. A folder that is already gone cannot be reset
+  (`--path` exits 2); no reset either.
 - **Your own folder** (no row, often the partner's main checkout): the record in the backup folder under the Claude
   config dir is the trace, and you also write the folder and `cache-ttl=1h` under *In flight* in your continuation, so a
   re-seated session finds it. Reset at close-out, or name the folder in the final report as still on 1h.
@@ -965,7 +969,7 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
   5. No process the seat started is still running in the worktree (a dev server, a watcher, a test run): the archive
      deletes the folder under it.
 - **Drop the closed-out workspace from the roster:** `orch-roster retire`. A stale entry is mistaken for a live seat. A
-  seat whose row says `cache-ttl=1h` is reset before it retires, as § A seat's prompt-cache TTL says.
+  seat whose row says `cache-ttl=1h`: see § A seat's prompt-cache TTL, Resetting.
 
 ## Writing the record
 
