@@ -15,10 +15,12 @@ This is the core's default PR skill: use it when the repo profile names no PR sk
 the forge specifics: the review channel (§ The review channel), the bot, the PR body format and the merge command.
 GitHub is the worked example throughout (§ GitHub commands); on another forge the same steps use its own API.
 
-When you hand the human a merge command or a hold at ready-to-merge, say "you" (or the maintainer's name for someone
-else), never "your partner": "partner" is this plugin's word for the human in agent-to-agent text. A line below that
-says "your partner" tells you what to do; say it to the human as "you". Where the hand-off is a choice, name who acts in
-each option ("Merge by hand", "Orchestrator merges it"), never "you" or "I".
+In your own reply to the human (an orchestrator's hand-off of a merge command or a hold at ready-to-merge, or a seat
+the human types to), say "you" (or the maintainer's name for someone else), never "your partner": "partner" is this
+plugin's word for the human in agent-to-agent text. A seat's READY report goes to its orchestrator, so it keeps that
+wording (`orchestrated-seat` § Who is typing). A line below that says "your partner" tells you what to do; say it to
+the human as "you". Where the hand-off is a choice, name who acts in each option ("Merge by hand", "Orchestrator
+merges it"), never "you" or "I".
 
 On GitHub, `orch-pr-watch` reads a PR as facts pinned to a head and is the watcher below. It works with no
 orchestrator: with no `--dir`, its state lives in the plugin data dir.
