@@ -202,7 +202,8 @@ How a seat's workspace is created, re-seated and closed depends on the backend.
   `orch-reseat`, the
   orchestrator's **self-re-seat**: at a boundary, when no subagent or background task is running and no question waits
   on you, the orchestrator writes `reseating`, launches its successor, reads back the banner and the address epoch, and
-  closes. The successor's first prompt tells it to run every step of the `orchestrator-reseat` successor boot before
+  closes. `--domain <d>` (optional) titles the successor `[orc] <d>`; a domain outside letters, digits, `.`, `-`, `_` and
+  inner spaces gets a warning and no title, and the re-seat goes on. The successor's first prompt tells it to run every step of the `orchestrator-reseat` successor boot before
   the continuation's Next step, and, with `--domain`, ends with the marker that titles the session `[orc] <domain>`; a hand-cleared orchestrator's prompt does not name it, so it runs `orch-boot` itself first (`context-continuation` § Clear and resume). The successor
   sets `online` with a new token and processes the inbox. This is a standing authorisation, so it is off unless your
   policy says `reseat-self: yes`. Without it, take the human path above.
