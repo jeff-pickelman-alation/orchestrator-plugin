@@ -164,9 +164,20 @@ The command above follows `stable`, a branch that moves only when a release is a
 last release, and an install that follows `main` (the command without `#stable`, which earlier versions of this README
 gave) gets them unreviewed. Nothing reaches such an install to make it switch.
 
-**Switching an existing install.** Run this with no Claude session running: a session that starts while its config
-directory's declaration differs from the shared plugins folder's record rewrites the record to its own declaration, and
-the plugins of every other config directory then show "failed to load".
+**Switching an existing install.** First count the config directories that declare the marketplace and share one
+plugins folder (the default `~/.claude`, plus any `CLAUDE_CONFIG_DIR` directory whose `plugins/` is a link to it or that
+uses the same `CLAUDE_CODE_PLUGIN_CACHE_DIR`). To check one, look for the marketplace under `extraKnownMarketplaces`:
+`grep -A2 '"extraKnownMarketplaces"' "<dir>/settings.json"`. A project's `.claude/settings.json` or
+`.claude/settings.local.json` can declare it too.
+
+- **More than one declares it: run this with no Claude session running.** A session that starts while its config
+  directory's declaration differs from the shared plugins folder's record rewrites the record to its own declaration,
+  and the plugins of every other config directory then show "failed to load" (observed, not documented).
+- **Only one declares it:** there is no other declaration to overwrite, so quitting every session is the cautious
+  choice, not a proven requirement. If you keep sessions open, run both steps back to back and start no new session
+  between them. Claude Code's docs do not say whether an open session reacts to the step 1 edit or rewrites the record
+  later, so run no `/reload-plugins`, marketplace command or `/plugin` update in an open session until it restarts, and
+  restart any whose plugins show "failed to load".
 
 1. In every `settings.json` that declares the marketplace, add `"ref": "stable"` to
    `extraKnownMarketplaces.orchestrator-marketplace.source`. Do not run `claude plugin marketplace update` yet: until
@@ -175,7 +186,8 @@ the plugins of every other config directory then show "failed to load".
 2. Run `claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugin.git#stable` once, from any
    one of those config directories. It re-clones on `stable` and keeps the installs, options and data.
 
-(Probed with Claude Code 2.1.337 and 2.1.341.) **Do not run `claude plugin marketplace remove` to switch.** It
+(Steps 1 and 2 probed with no session running, Claude Code 2.1.337 and 2.1.341; the open-session advice is reasoned
+from the docs, not probed.) **Do not run `claude plugin marketplace remove` to switch.** It
 uninstalls the plugins and deletes their options and data for every config directory that shares the plugins folder;
 only the version cache stays.
 
