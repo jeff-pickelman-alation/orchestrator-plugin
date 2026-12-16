@@ -584,7 +584,7 @@ shows `write_5m=0`.
 **Resetting.** The setting lives in the folder, so it reaches every session started there (the person's own, `claude
 -p`, subagents) and outlasts the seat. **Reset with `--ttl unset` unless this close-out deletes the folder**: when you
 retire or close a seat that recorded `cache-ttl=1h` (or a `1h` bucket) and its folder stays, and for a folder you keep
-for the partner. The first apply on a folder records what its keys held before, and the folder's identity; `unset` puts
+for the partner. The first apply on a folder records what its keys held before, and the folder's path and inode (a recreated folder's old record is set aside, not used); `unset` puts
 exactly that back, so a 1h the person set by hand stays (a `note:` says so), and an `idleCompaction: false` the person
 added by hand stays too (only one that an `--idle-compaction off` apply wrote goes). With no record it removes the TTL
 keys and prints a `note:` for each, which you read to the partner. By case:
@@ -595,7 +595,8 @@ keys and prints a `note:` for each, which you read to the partner. By case:
   afterwards `--dir --seat` exits 3 and `cache-ttl=` is gone.
 - **The seat is already retired, and its folder stays:** `--path <worktree> --ttl unset` alone, with the `worktree=` you
   wrote down before retiring; the record is found by the folder.
-- **The close-out deletes the folder** (the usual archive): no reset. A folder that is already gone cannot be reset
+- **The close-out deletes the folder** (the usual archive): no reset, and the record left behind is harmless: a folder
+  later recreated at that path has another inode, so its first write sets the old record aside. A folder that is already gone cannot be reset
   (`--path` exits 2); no reset either.
 - **Your own folder** (no row, often the partner's main checkout): the record in the backup folder under the Claude
   config dir is the trace, and you also write the folder and `cache-ttl=1h` under *In flight* in your continuation, so a

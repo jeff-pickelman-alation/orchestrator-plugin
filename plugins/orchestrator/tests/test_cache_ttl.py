@@ -770,14 +770,16 @@ class ApplyTests(gitfix.GitCase):
         path, records = self.scene()
         write_json(path, {"theme": "dark"})
         for name, change in (("inode", {"inode": cachettl._identity(path)["inode"] + 1}),
-                             ("device", {"device": cachettl._identity(path)["device"] + 1}),
                              ("folder", {"folder": os.path.join(self.tmp, "other")})):
             with self.subTest(name):
                 self.write_record(path, prior={"promptCacheTtl": "1h"}, **change)
                 lines = cachettl.plan(os.environ, path, "unset")
                 self.assertTrue([ln for ln in lines if ln.startswith("note: ") and "another folder" in ln], lines)
-                lines = set_ttl(os.environ, path, "1h")  # the next write replaces it with a record of this folder
-                self.assertTrue([ln for ln in lines if "another folder" in ln])
+                self.assertEqual(self.stale_files(path), [])  # a reset sets nothing aside
+                lines = set_ttl(os.environ, path, "1h")  # the next write sets it aside and records this folder
+                self.assertTrue([ln for ln in lines if "another folder" in ln and "set aside as" in ln])
+                self.assertEqual(len(self.stale_files(path)), 1)
+                self.assertEqual(json.loads(slurp(self.stale_files(path)[0]))["prior"], {"promptCacheTtl": "1h"})
                 self.assertEqual(json.loads(slurp(cachettl.record_path(os.environ, path)))["prior"], {})
                 self.assertEqual(json.loads(slurp(cachettl.record_path(os.environ, path)))["inode"],
                                  cachettl._identity(path)["inode"])
@@ -785,6 +787,91 @@ class ApplyTests(gitfix.GitCase):
                 self.assertEqual(read_json(path), {"theme": "dark"})
                 if os.path.exists(cachettl.record_path(os.environ, path)):
                     os.unlink(cachettl.record_path(os.environ, path))
+                for stale in self.stale_files(path):
+                    os.unlink(stale)
+
+    def stale_files(self, path):
+        folder = os.path.dirname(cachettl.record_path(os.environ, path))
+        return sorted(os.path.join(folder, n) for n in os.listdir(folder) if n.startswith("prior-state.stale-"))
+
+    def test_a_record_whose_device_differs_but_path_and_inode_match_is_accepted(self):
+        path, records = self.scene()
+        write_json(path, {"promptCacheTtl": "1h"})
+        self.write_record(path, prior={"promptCacheTtl": "5m"}, device=os.stat(path).st_dev + 1)
+        lines = set_ttl(os.environ, path, "unset")
+        self.assertFalse([ln for ln in lines if "another folder" in ln], lines)
+        self.assertEqual(read_json(path), {"promptCacheTtl": "5m"})
+        self.assertNotIn("device", json.loads(cachettl._render_record(path, {}, False)))
+
+    def test_a_recreated_folder_sets_the_old_record_aside_and_a_later_unset_restores_the_new_prior_state(self):
+        path, records = self.scene()
+        write_json(path, {"promptCacheTtl": "5m"})
+        set_ttl(os.environ, path, "1h")
+        record = cachettl.record_path(os.environ, path)
+        data = json.loads(slurp(record))
+        data["inode"] += 1  # the folder at this path is another one now
+        with open(record, "w") as fh:
+            json.dump(data, fh)
+        old_text = slurp(record)
+        write_json(path, {"theme": "dark"})
+        lines = set_ttl(os.environ, path, "1h")
+        stale = self.stale_files(path)
+        self.assertEqual(len(stale), 1)
+        self.assertEqual(slurp(stale[0]), old_text)
+        self.assertTrue([ln for ln in lines if ln.startswith("note: ") and stale[0] in ln and "set aside" in ln], lines)
+        self.assertEqual(json.loads(slurp(record))["inode"], cachettl._identity(path)["inode"])
+        set_ttl(os.environ, path, "unset")
+        self.assertEqual(read_json(path), {"theme": "dark"})  # the new prior state, not the dead folder's 5m
+        self.assertEqual(self.stale_files(path), stale)
+
+    def test_a_second_stale_record_with_the_same_content_gets_its_own_name(self):
+        path, records = self.scene()
+        write_json(path, {})
+        for _ in range(2):
+            self.write_record(path, prior={}, inode=cachettl._identity(path)["inode"] + 1)
+            set_ttl(os.environ, path, "1h")
+            os.unlink(cachettl.record_path(os.environ, path))
+        self.assertEqual(len(self.stale_files(path)), 2)
+
+    def test_a_value_the_record_could_not_hold_is_refused_before_any_write_and_unset_without_a_record_still_works(self):
+        for bad in ({"promptCacheTtl": "30m"}, {"idleCompaction": None}, {"subagentPromptCacheTtl": 1},
+                    {"idleCompaction": "no"}):
+            with self.subTest(bad=bad):
+                self.tearDown_scene()
+                path, records = self.scene()
+                write_json(path, bad)
+                before = self.state(path, records)
+                (key, value), = bad.items()
+                for run, extra in ((cachettl.plan, ()), (cachettl.apply, (None, "0" * 64))):
+                    with self.assertRaises(sm.Refused) as ctx:
+                        run(os.environ, path, "1h", None, records, "a", *extra)
+                    message = str(ctx.exception)
+                    self.assertIn(key, message)
+                    self.assertIn(json.dumps(value), message)
+                    self.assertIn("by hand", message)
+                self.assertEqual(self.state(path, records), before)  # file, records, and no record created
+                set_ttl(os.environ, path, "unset")  # no record is made, so it keeps working as before
+                self.assertEqual(read_json(path), {k: v for k, v in bad.items() if k not in sm.TTL_KEYS})
+                self.assertFalse(os.path.exists(cachettl.record_path(os.environ, path)))
+
+    def test_a_hand_added_false_is_not_claimed_by_an_idle_off_apply_that_changes_nothing_to_it(self):
+        path, records = self.scene()
+        set_ttl(os.environ, path, "1h")
+        data = read_json(path)
+        data["idleCompaction"] = False
+        write_json(path, data)
+        set_ttl(os.environ, path, "1h", idle_compaction="off")  # the key is already false: nothing to claim
+        self.assertIs(json.loads(slurp(cachettl.record_path(os.environ, path)))["idleWritten"], False)
+        set_ttl(os.environ, path, "unset")
+        self.assertEqual(read_json(path), {"idleCompaction": False})
+
+    def test_an_idle_off_first_apply_on_a_file_that_holds_false_does_not_claim_it(self):
+        path, records = self.scene()
+        write_json(path, {"idleCompaction": False})
+        set_ttl(os.environ, path, "1h", idle_compaction="off")
+        self.assertIs(json.loads(slurp(cachettl.record_path(os.environ, path)))["idleWritten"], False)
+        set_ttl(os.environ, path, "unset")
+        self.assertEqual(read_json(path), {"idleCompaction": False})
 
     def test_a_record_from_before_the_identity_fields_is_matched_by_its_folder_alone(self):
         path, records = self.scene()
@@ -859,6 +946,16 @@ class ApplyTests(gitfix.GitCase):
                 with mock.patch.object(sm, "apply_edit", side_effect=side_effect), self.assertRaises(error):
                     cachettl.apply(os.environ, path, "1h", None, None, None, "off", fp)
                 self.assertEqual(slurp(cachettl.record_path(os.environ, path)), before)
+
+    def test_a_refused_settings_write_puts_a_set_aside_record_back(self):
+        path, records = self.scene()
+        self.write_record(path, prior={"promptCacheTtl": "5m"}, inode=cachettl._identity(path)["inode"] + 1)
+        before = slurp(cachettl.record_path(os.environ, path))
+        fp = self.plan_fp(path, records)
+        with mock.patch.object(sm, "apply_edit", side_effect=sm.WriteFailed("boom")), self.assertRaises(sm.WriteFailed):
+            cachettl.apply(os.environ, None, "1h", None, records, "a", None, fp)
+        self.assertEqual(slurp(cachettl.record_path(os.environ, path)), before)
+        self.assertEqual(self.stale_files(path), [])
 
     # ------------------------------------------------------------------------------------- what the run checks first
 

@@ -9,9 +9,12 @@ a running session switches, and a re-seat in the same worktree needs nothing. `p
 conversation only and `subagentPromptCacheTtl` covers subagents, so each is its own bucket here.
 
 The first `apply` on a folder records the prior state of the three keys this command manages (a small JSON file in the
-folder's backup directory) and which folder it was written for (real path, device and inode), and `unset` returns the
+folder's backup directory) and which folder it was written for (real path and inode), and `unset` returns the
 folder to that record, so a setting the person made by hand before survives the reset. A record that names another
-folder (a worktree recreated at the same path) is ignored with a `note:` and replaced by the next write. The record also
+folder (a worktree recreated at the same path) is ignored with a `note:`, and the next write moves it to a sibling
+`prior-state.stale-<hash>.json` (never overwritten) before it writes the new one. A settings file whose managed keys
+the record could not hold (a TTL other than 5m or 1h, a non-boolean `idleCompaction`) is refused by a run that would
+make the record. The record also
 says whether an apply wrote `idleCompaction: false`; only then does a reset touch that key.
 
 `check` is read-only: it tallies the newest session transcript of a folder, main conversation and subagents apart,
@@ -101,46 +104,52 @@ class Record(object):
         self.prior, self.idle_written = prior, idle_written
 
 
+def _valid_entry(key, value):
+    if key in settingsmerge.TTL_KEYS:
+        return value in ("5m", "1h")
+    return key == settingsmerge.IDLE_KEY and isinstance(value, bool)
+
+
 def _valid_prior(prior):
-    if not isinstance(prior, dict):
-        return False
-    for key, value in prior.items():
-        if key in settingsmerge.TTL_KEYS:
-            if value not in ("5m", "1h"):
-                return False
-        elif key != settingsmerge.IDLE_KEY or not isinstance(value, bool):
-            return False
-    return True
+    return isinstance(prior, dict) and all(_valid_entry(k, v) for k, v in prior.items())
 
 
 def _identity(folder):
-    st = os.stat(folder)
-    return {"folder": os.path.realpath(folder), "device": st.st_dev, "inode": st.st_ino}
+    """Real path and inode only: a device number is assigned at mount on some filesystems and changes without the folder
+    changing."""
+    return {"folder": os.path.realpath(folder), "inode": os.stat(folder).st_ino}
 
 
 def _load_record(env, folder):
-    """(Record or None, note or None) for `folder`. A record naming another folder (the same path, recreated) is no
-    record, and the note says so; a record that is not this command's shape is refused. A record from before the identity
-    fields is matched by the real path alone."""
+    """(Record or None, stale) for `folder`; `stale` is True for a record naming another folder (the same path, recreated),
+    which is no record. A record that is not this command's shape is refused. A record from before the inode field is
+    matched by the real path alone, and a `device` field an older run wrote is ignored."""
     path = record_path(env, folder)
     text = settingsmerge.read_text(path)
     if text is None:
-        return None, None
+        return None, False
     try:
         data = json.loads(text)
         prior, idle = data["prior"], data.get("idleWritten", False)
         if _valid_prior(prior) and isinstance(idle, bool) and isinstance(data["folder"], str):
             ours = _identity(folder)
-            same = data["folder"] == ours["folder"] and all(
-                data.get(k) in (None, ours[k]) for k in ("device", "inode"))
-            if same:
-                return Record(prior, idle), None
-            return None, ("note: %s was written for another folder at this path (it was recreated), so it is ignored "
-                          "and the next write replaces it" % path)
+            if data["folder"] == ours["folder"] and data.get("inode") in (None, ours["inode"]):
+                return Record(prior, idle), False
+            return None, True
     except (ValueError, KeyError, TypeError, AttributeError):
         pass
     raise settingsmerge.Refused("%s is not a prior-state record this command wrote; fix or remove it, nothing was "
                                 "changed" % path)
+
+
+def _aside_path(record, text):
+    """A sibling of `record` named for its content, one that does not exist yet."""
+    base = "%s.stale-%s" % (os.path.splitext(record)[0], hashlib.sha256((text or "").encode("utf-8", "surrogateescape")).hexdigest()[:12])
+    path, n = base + ".json", 1
+    while os.path.lexists(path):
+        n += 1
+        path = "%s-%d.json" % (base, n)
+    return path
 
 
 def _render_record(folder, data, idle_written, prior=None):
@@ -199,7 +208,7 @@ def prepare(env, path, ttl, subagents=None, records=None, seat=None, idle_compac
     p.folder = _folder(path, env)
     p.env = env
     p.record = record_path(env, p.folder)
-    rec, p.stale_note = _load_record(env, p.folder)
+    rec, stale = _load_record(env, p.folder)
     prior = rec.prior if rec is not None else None
     (p.target, p.old, p.new), = settingsmerge.plan_cache_ttl(p.folder, main, sub, p.idle_off, prior,
                                                               rec is not None and rec.idle_written)
@@ -218,13 +227,33 @@ def prepare(env, path, ttl, subagents=None, records=None, seat=None, idle_compac
     p.prior = prior
     p.rec = rec
     p.record_old = settingsmerge.read_text(p.record)
-    if rec is None:
-        p.record_new = _render_record(p.folder, data, p.idle_off) if not resets else None
-    elif p.idle_off and not rec.idle_written:
+    if rec is None and not resets:
+        # the record would hold these values and every later run would refuse it, so a value it would not accept stops
+        # the run here, plan included
+        for key in settingsmerge.TTL_KEYS + (settingsmerge.IDLE_KEY,):
+            if key in data and not _valid_entry(key, data[key]):
+                raise settingsmerge.Refused("%s holds %s=%s, which this command cannot record and restore (a TTL is "
+                                            "5m or 1h, idleCompaction true or false); fix or remove it by hand, "
+                                            "nothing was changed" % (p.target, key, json.dumps(data[key])))
+        # idleCompaction=false counts as this run's only when the file did not already hold it
+        p.record_new = _render_record(p.folder, data, p.idle_off and data.get(settingsmerge.IDLE_KEY) is not False)
+    elif rec is None:
+        p.record_new = None
+    elif p.idle_off and not rec.idle_written and data.get(settingsmerge.IDLE_KEY) is not False:
         p.record_new = _render_record(p.folder, data, True, rec.prior)  # the flag is added; the prior state is kept
     else:
         p.record_new = None
     p.record_delete = rec is not None and resets
+    # a record for another folder is never overwritten: a write that makes a new one moves it to a sibling first
+    p.aside, p.stale_note = None, None
+    if stale:
+        if p.record_new is not None:
+            p.aside = _aside_path(p.record, p.record_old)
+            p.stale_note = ("note: %s was written for another folder at this path (it was recreated); the old record "
+                            "was set aside as %s" % (p.record, p.aside))
+        else:
+            p.stale_note = ("note: %s was written for another folder at this path (it was recreated), so it is ignored; "
+                            "a later apply sets it aside" % p.record)
     if p.record_new is not None or p.record_delete:
         if not settingsmerge.writable(p.record):
             raise settingsmerge.Refused("%s is not writable; nothing was changed" % p.record)
@@ -274,6 +303,7 @@ def _fingerprint(p, row):
             "row=" + json.dumps([row.get("name"), row.get("worktree"), row.get("cache-ttl")] if row else None),
             "roster=" + (p.value if p.records is not None else "-"),
             "ignore=" + json.dumps(list(p.ignore[:2]) if p.ignore else None),
+            "aside=%s" % p.aside,
             "record=%s" % ("write" if p.record_new is not None else "delete" if p.record_delete else "-"),
             "shown=" + json.dumps(p.lines + p.notes)]
     return settingsmerge.combine(settingsmerge.fingerprint(inputs, what), settingsmerge.output_fingerprint(edits))
@@ -353,7 +383,9 @@ def _undo_record(p):
     if p.record_new is None:
         return
     try:
-        if p.record_old is None:
+        if p.aside is not None:
+            os.replace(p.aside, p.record)
+        elif p.record_old is None:
             os.unlink(p.record)
         else:
             private.write_replace(p.record, p.record_old.encode("utf-8"))
@@ -367,6 +399,8 @@ def _execute(p):
     if p.record_new is not None:
         try:
             private.make_dirs(os.path.dirname(p.record))
+            if p.aside is not None:
+                os.replace(p.record, p.aside)
             private.write_replace(p.record, p.record_new.encode("utf-8"))
         except OSError as exc:
             raise settingsmerge.WriteFailed("%s: %s" % (p.record, exc))

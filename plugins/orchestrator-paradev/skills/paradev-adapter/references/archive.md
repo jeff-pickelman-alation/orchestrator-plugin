@@ -22,7 +22,7 @@ A seat with no PR (a review seat, a brainstorm seat): conditions 1 and the PR-he
 difference in the `--ignored` listing alone, read each new entry and copy out any only copy first.
 
 A seat whose roster row says `cache-ttl=1h`: see `orchestrator` § A seat's prompt-cache TTL, Resetting. This archive
-deletes the folder, so the reset does not apply here.
+deletes the folder, so the reset does not apply here; run nothing for the record it leaves, since a folder recreated at that path has another inode and the old record is set aside, not used.
 
 Then `orch-close --dir <records> --token <yours> --archive <workspace id>`, as a background task when the worktree
 holds large dependency trees: it deletes the folder, and a large delete blocks your session for its whole run. It
