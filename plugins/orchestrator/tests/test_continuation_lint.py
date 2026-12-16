@@ -835,6 +835,7 @@ class BudgetHintTests(unittest.TestCase):
         self.assertIn("retired-terminal", h["Roster"])
         self.assertIn("superseded", h["In flight"])
         self.assertIn("never a line count", h["Canonical sources"])
+        self.assertIn("by path and section", h["Canonical sources"])
         self.assertIn("in chat this stretch", h["Carried to the partner"])
         self.assertIn("file path", h["Carried to the partner"])
 

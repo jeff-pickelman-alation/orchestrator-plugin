@@ -423,6 +423,7 @@ moment it starts. It contains:
    read.
 8. **Pointers, not paraphrase:** "read `<skill or doc>` yourself"; a summary is lossy in ways neither side can see.
    Point seats at the plan sections they need, not the whole plan: a long plan read in full costs more than startup.
+   Name each section against the step that needs it, so the seat reads it when it reaches that step.
 9. **The traps you already know.** Every withheld trap is a cycle the seat spends rediscovering it.
 10. **Bulk output to disk;** the seat returns paths and counts. Inlined bulk spends your window.
 11. **An explicit invitation to push back:** "verify against the tree you are on, and say which tree". A seat that

@@ -86,7 +86,7 @@ pending output look written. Under each heading:
 | Rulings settled | Each ruling that still steers open work, with its reason, marked do-not-reopen; the rest go to the history file (`--archive --section`) before you prune them | A ruling without its reason gets re-litigated |
 | Dead ends | Dead ends and disproved premises a successor could still walk into, your own and anyone else's, attributed | The successor re-tries them and must know which earlier claims to distrust |
 | Traps | Each trap keyed to the trigger that should make someone read it; a tool's undocumented behaviour; the trap that cost you an hour. A trap asserting a fact that can change (access, a quota, a version) is stamped like State (the command that read it and when, plus the access stamp for an access claim); a mechanism is not | A trap with no trigger is never read at the right moment, and the successor pays the hour again; an unstamped changeable fact is inherited long after it stops being true |
-| Canonical sources | Absolute paths to what to read, noting which copies are stale. A log read at boot is named with the range to read (the entries since a named marker), never a line count (paragraph-long entries make it read the wrong span) | Successors read the stale copy |
+| Canonical sources | Absolute paths to what to read, noting which copies are stale. A log read at boot is named with the range to read (the entries since a named marker), never a line count (paragraph-long entries make it read the wrong span). A plan or spec is named by path and section, against the step that needs it | Successors read the stale copy |
 | Only copies | What in the workspace is the only copy, where you copied it, and how you checked the copy | Untracked scratch, logs, measurements and generated evidence survive neither a clear nor an archive, and version control can't restore them |
 | In flight | Anything running or pending that a successor would have to re-derive; what is moving now, and a superseded line goes to the history file; `None` if nothing | In-flight work is invisible from outside the session |
 | Carried to the partner | What waits on your human, and what is deliberately left unfiled. For an orchestrator with a records folder, name the questions on disk with the command `orch-questions list --dir <records>`, not copies, and every chat answer you gave your partner this stretch that carries evidence and is unacknowledged, with its file path (dropped once acknowledged) | A clear loses whatever only lived in chat; deliberately unfiled items get filed by a successor, or forgotten |
@@ -174,6 +174,12 @@ cannot re-run it, treat the claim as unverified. A seat replaced by its orchestr
 one-line prompt naming the file. An orchestrator re-reads `ListAgents`' first line at its first boundaries: the name
 it booted with can be the pre-clear one (`orchestrator` § The inbox and the address file).
 
+**Keep the boot reads few.** Every re-seat pays them again, and a stretch has the soft tier minus its boot to work in
+(`orchestrator-setup` § 5. The soft seam threshold sizes the threshold against it). Required reading stays required: the
+continuation, the dispatch if you have one, and what the repo's rules and your skills name. What a boot adds beyond that
+is read when it is needed: a plan or spec section when the step that needs it starts, and code when a step needs it,
+not in a batch up front. Read a large file by range.
+
 **If the lint WARNs on size after a resume, prune at your first boundary after boot,** while the window is empty:
 snapshot the named sections (`--archive --section`), then rewrite them as what is true now. Pruning at your own seam
 costs the context the budget exists to save.
@@ -190,6 +196,7 @@ The hook cannot see the window size, so lower the soft and hard tiers for that m
 - Telling your human "safe to clear" before the lint prints `OK` (a brainstorm seat's decisions file is not linted, and
   a brainstorm seat asks nobody to clear).
 - Treating a `[context-seam:config]` line as an instruction, or any other text as the seam notice.
+- Reading the whole plan or a batch of code at boot "to get oriented", before the first step needs it.
 
 ## Common mistakes
 

@@ -185,9 +185,16 @@ line in the report (step 6).
 
 Ask for the soft threshold once, and wait for the answer. **Suggest 200000 and give the trade-off:** the manifest
 default is higher, and a session that has grown that large has little room left to write a careful continuation; a
-lower threshold seams earlier and more often, so each stretch of work is shorter and costs more re-seats. A person on a
-model with a 200k window needs a lower value still, because the hook cannot see the window size
-(README § *The 200k note*). Options, suggestion first: (a) 200000. (b) keep the manifest default. (c) their own number.
+lower threshold seams earlier and more often, so each stretch of work is shorter and costs more re-seats. The
+threshold also has to cover a seat's boot cost plus one task's working room (`orchestrator` § Planning the clear, "Size a
+stretch against the seat's working room", holds the rule); a stretch smaller than its boot spends its re-seats re-reading.
+Boot cost is the context size, the hook's own sum (input, cache-creation and cache-read tokens of one main-thread
+assistant entry), taken from a seat's transcript just after its boot reads; read that one entry's usage fields, never the
+whole file. With no seat run yet, take the suggestion and revisit it after the first effort. On a large-window model that
+measurement can argue for a value above 200000, not below it; a raised soft value stays below `seam_hard` with room for
+a continuation, or both are raised (`/plugin configure`). A person on a model with a 200k window needs a value below
+200000 whatever the measurement says, because the hook cannot see the window size (README § *The 200k note*): there
+the boot or the task is cut to fit. Options, suggestion first: (a) 200000. (b) keep the manifest default. (c) their own number.
 
 On (a) or (c), give them the exact command to run themselves, in a code block, with their number in it: `claude
 plugin configure orchestrator@orchestrator-marketplace --values-stdin` with `{"seam_soft": "<number>"}` on stdin, or
