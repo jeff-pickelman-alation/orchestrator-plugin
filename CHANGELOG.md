@@ -2,6 +2,16 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.10.10 (2026-12-16)
+
+### Fixes
+
+- join a wrapped continuation path and name a restored session at the re-seat gate ([f771c97](https://github.com/ryan-mcginty/orchestrator-plugin/commit/f771c97e0e3f76f92fd3703dda71f7d8bab2a9b9))
+- tighten skill text on secret paths, stops, seam turns, squash and outside-PR review ([2e4dc1e](https://github.com/ryan-mcginty/orchestrator-plugin/commit/2e4dc1ec86708987834f34bd02d8918c2a32043d))
+- size the soft threshold against boot cost and keep re-boots cheap ([2b6d168](https://github.com/ryan-mcginty/orchestrator-plugin/commit/2b6d16817df4b6abd77c5d3d1122613c3469d690))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.10.9...v3.10.10
+
 ## 3.10.9 (2026-12-16)
 
 ### Fixes
