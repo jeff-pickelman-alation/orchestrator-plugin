@@ -289,6 +289,12 @@ Probed with scratch workspaces and sessions (Claude Code 2.1.327, superset CLI 2
 - `agents create --json` returns `{kind, sessionId, label}`, and `sessionId` is the terminal id. A terminal launched
   from the CLI is not shown in a pane (`attached: false`) until `panes new-tab --terminal <id>`. `new-tab --focus` is rejected by some CLI versions (reported, not probed
   here); `panes focus --pane <id>` after the `new-tab` is the portable form.
+- A workspace created from the CLI that the desktop app has never opened has no pane layout: `panes list` is empty and
+  `panes new-tab` fails with "This workspace has no pane layout in the desktop app yet. Open it there once, then retry."
+  `workspaces open <id> --local --json` opens it in the app (it is a deep link, so it brings the app forward; `--print`
+  prints the URL instead), after which the workspace has a layout. Observed on CLI 2.0.16 on two workspaces created back to
+  back, where the opened workspace came up with a pane already on the seat's terminal. Not probed on a workspace the app
+  already shows.
 - The screen's banner line carries `Claude Code v<version>`; `terminals wait --match 'Claude Code v[0-9]'` exits 0 on
   a match. It proves a Claude Code screen drew, not that the session read its prompt.
 - `panes close --pane <id>` ends the pane's terminal; `terminals close` returns `status: disposed`.
