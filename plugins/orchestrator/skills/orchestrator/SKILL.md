@@ -128,7 +128,10 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
   and "I'll merge it myself" are answers: record them under *Carried to the partner* with the head, `acted`, and
   don't re-ask on that head. Post-merge verification withdraws a hand-off question still open for that PR.
 - **After a merge, verify rather than assume:** the PR reads merged, and each ticket it should close reads closed.
-  Merge output can look like failure, and a malformed closing keyword silently leaves tickets open.
+  Merge output can look like failure, and a malformed closing keyword silently leaves tickets open. Also read the default branch's CI
+  run on the merge commit and on any commit that follows it on its own (a release commit), once each run has ended: a
+  pending run is awaited in a harness background task (the wake source), an absent one is reported, never read as a
+  pass; a red one goes to a seat.
 - **After every merge, read the merge state of every other open PR in the effort:** a sibling merge can turn a ready
   PR conflicted unseen (`carrying-a-pr` § Post-readiness watch). On GitHub, one `orch-pr-watch <N> --head <sha> --repo
   <owner>/<repo> --dir <records> --reader orchestrator` per PR; a `mergeable=unknown` there means read again, not
@@ -224,10 +227,16 @@ for that way, and what each note on the `footer:` or `mode:` line asks you to te
   `add` as a question with options such as Done / Won't do / Later: your partner does it later, away from the form,
   and answers with `/orch-questions` once it is done. This is the stated exception to "you never choose a way to ask
   yourself" and to `form` always putting up the form. The merge hand-off, a mode switch, the footer snippet and the
-  commands that close out an effort are not this case: they follow `how` or stay prose. On "Later", re-file it as a
+  commands that close out an effort are not this case (a `! <command>` the partner types is, below): they follow `how` or stay prose. On "Later", re-file it as a
   new question in the same turn you read the answer (an answered question stays in `list` but the footer counts only
   open ones), then mark the old one
-  `acted`. File it before any form in the same reply, and with `--blocking` only when owned work waits on it.
+  `acted`. File it before any form in the same reply, and with `--blocking` only when owned work waits on it. **A
+  to-do whose action is a `! <command>` your partner types at this pane** cannot be done while a form holds the
+  prompt. File it as above with a `Done` option and `--context` starting with the line `! <command>`, single-quoted so
+  your shell expands nothing in it; put up no form for it, and skip the `->` line `add` prints that says to put the
+  form up; print the command bare on its own line near the end of the reply, after any form has returned, saying "type it,
+  then say done" with its header (a last line another rule fixes, such as a seam's path, stays last). With one such to-do open, their chat "done" answers it; with several, ask which. "Won't do"
+  and "Later" typed in chat are recorded the same way.
 - At every boundary, withdraw the questions that are no longer open (`orch-questions withdraw <id> --dir <records>
   --token <yours> --reason <why>`), and re-check before forming. After a clear, `orch-questions list` is the list; a
   continuation names the command, not copies.
@@ -280,6 +289,14 @@ them either stalls work or hands back what is yours.
   stay in the descriptions, `--context` or the mirror. `orch-questions add` refuses a disk question whose text has a
   path running into the `?`, a path not found, or a variable or `~` path; a form is not checked, so the rule is yours
   there. A route or pattern (`/api/v1/x`) is not a file: name it in an option description.
+- **A file your partner must open is given as a bare absolute path, not only inside a command,** and is never
+  summarised away: it ends its sentence in `--context` and in the mirror. In a question that asks for a look at
+  evidence, each option description that depends on the evidence starts with its bare absolute path (the form may be
+  all your partner sees). Open no file in an editor or viewer for your partner unless they ask; a seat's rule is the
+  same (`orchestrated-seat` § Report contract).
+- **A request for where a secret lives says "type the path as plain text, with no leading `@`"** (an `@` mention
+  loads the file into the session), or you find the file by listing names and ask for nothing
+  (`orchestrated-seat` § Project standards).
 - **Give the options real trade-offs, including cost; put a recommendation first and label it** (a brainstorm seat's
   confirmation recommends nothing: `references/brainstorm-seat.md` § Adjudicating a decisions file). Options without
   costs make your partner re-derive them.
@@ -394,7 +411,10 @@ moment it starts. It contains:
 5. **The whole chain pre-authorised.** If the work ends in a push or a PR, authorise it in the same message. Where a
    seat must wait for CI on GitHub, name `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --until green
    --max-minutes <n>`: the plain `--watch` never ends on green.
-6. **The seat model** and the models for its subagents (§ The seat's model), and **where the slice ends**.
+6. **The seat model** and the models for its subagents (§ The seat's model), and **where the slice ends**. A stop
+   clause triggered by a severity ("a finding rated High") counts a finding the seat declines or re-rates too
+   (the seat's rule is `orchestrated-seat` § Escalate): a clause that means only a finding still standing after the
+   seat's own ruling says so, since the seat's adjudication is otherwise its own (§ Project standards).
 7. **Evidence, not conclusions:** paths, `file:line`, settled rulings and derived identifiers, each marked verified or
    assumed: a conclusion can't be checked, and an assumption passed as fact gets built on. Give one absolute path,
    not a description of where something is, which gets resolved to the wrong file. **A set derived from the tree**
@@ -451,7 +471,8 @@ moment it starts. It contains:
     else's PR item 1 says when). Dispatch it with the workspace on the repo's default branch and the full head SHA as
     data, name that section, and say that executing the head is not authorised unless your partner's answer for this PR
     and head is on disk. Name your partner's forge login, and any additional logins that count as the effort's (a second
-    account, a bot).
+    account, a bot), and the effort's open PRs (number and head) for the seat's overlap check; a dispatch with no list
+    is a premise gap the seat reports.
 
 When your partner settles a ruling that a live dispatch calls pending, correct the dispatch file (one home per fact)
 and tell each running seat in one line naming the file and the changed part (a brainstorm seat excepted: your partner

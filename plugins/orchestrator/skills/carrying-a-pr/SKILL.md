@@ -198,6 +198,11 @@ mergeable.
   refusal means the remote holds something else: stop and compare. **Never re-read the lease value from the remote**: a
   lease read off the remote just before the push is a bare `--force`. Whether the reviews survive is the profile's
   `Review carries across a rebase-only push` slot (§ The review channel).
+- **Squash against the merge base, never against a moved `origin/<default>`.** After `git fetch`, read
+  `git merge-base HEAD origin/<default>` and `git reset --soft` to that sha, or rebase first: a reset to a tip your tree
+  is not on makes the commit revert everything the base gained since. Before every push after a history rewrite, `git diff --name-only
+  origin/<default>...HEAD` must list only the slice's files (`gh pr diff <N> --name-only` reads the pushed head, so it
+  is the read-back after the push, not this check).
 - **Resolve a conflict only when you can say which side is right.** Both sides additive: keep both, except in a generated file, which is never resolved by merging: a clean auto-merge of
   one is no evidence it is right, so on any conflict or rebase that touches generated output, re-run the project's
   generator on the merged tree and commit its output (the generator command is the profile's; none named, ask rather

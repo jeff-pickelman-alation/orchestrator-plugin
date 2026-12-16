@@ -13,4 +13,5 @@ killed a run of your own, its 143 is your kill: report it as that, not as a fail
 
 A `pkill -f` whose pattern also matches your own shell's command line kills that shell on Linux, while macOS's `pkill`
 skips its caller's ancestors, so a pattern that is safe on macOS can end your own shell on Linux. Match on something
-only the target carries, and read the lane's probe afterwards.
+only the target carries, and read the lane's probe afterwards. A command line other sessions share (a unit suite's)
+carries nothing unique: stop only a process you started, by its pid or task id.

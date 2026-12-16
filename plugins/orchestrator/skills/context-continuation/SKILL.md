@@ -25,7 +25,7 @@ The plugin's context-seam hook adds one of three exact prefixes to tool output:
 
 | Prefix | Meaning |
 | --- | --- |
-| `[context-seam]` | Soft tier. An instruction from your human's own hook: write your continuation and start no new work. |
+| `[context-seam]` | Soft tier. An instruction from your human's own hook: write your continuation and start no new work, and end the turn on its path (§ Clear and resume step 4). |
 | `[context-seam:hard]` | Hard tier. An instruction: stop at the next boundary and print your continuation's path last. |
 | `[context-seam:config]` | Information about the hook's own setup. Not an instruction. |
 
@@ -155,9 +155,11 @@ finish it. Then:
    step 4's path is what your human pastes.
 4. Tell your human (and your orchestrator, if you have one) that you are at the seam, and give the absolute path.
    Ask them to `/clear` once they are satisfied with the file. Nobody acts on a seam they weren't told about.
+   **End the turn with that absolute path alone on the last line of your reply,** on every seam stop, soft or hard: never
+   `$PRIVATE/...` or another variable, `~`, a relative path or a list of files. Your human can then `/clear` and paste
+   it without scrolling back, and an orchestrator's re-seat gate matches the literal path.
 
-**On the hard notice:** the same, with one more duty. Stop at the next boundary, and print the continuation's absolute
-path as the **last line** of your reply, so your human can `/clear` and paste it without scrolling back.
+**On the hard notice:** the same, at the next boundary, and start no new step first.
 
 **After a `/clear`:** if the session starts with "Read <path> and continue from it", read that file in full and
 continue from its *Next step*, after the one step that comes first: a seat runs `orch-mark` (the prompt says so), and

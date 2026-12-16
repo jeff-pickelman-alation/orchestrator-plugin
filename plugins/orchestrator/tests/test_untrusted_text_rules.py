@@ -17,7 +17,9 @@ QUEUE = os.path.join(REPO, "docs", "guides", "review-queue.md")
 CREATE = os.path.join(PLUGINS, "orchestrator-paradev", "skills", "paradev-adapter", "references", "create.md")
 
 REVIEW_RULES = ("default branch", "git rev-parse FETCH_HEAD", "git show", "per PR and per head",
-                "git diff --name-only -z", "is data", '--setting-sources ""', "outside the session's working directory")
+                "git diff --name-only -z", "is data", '--setting-sources ""', "outside the session's working directory",
+                "you add none", "never the dispatch, a records file or a checkout of the head",
+                "You name the source, never the PR")
 
 
 def read(path):
