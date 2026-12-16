@@ -255,7 +255,7 @@ def fence(sessions, own, ignored):
 class Judged(object):
     """The gate's reading of one screen."""
 
-    def __init__(self, lines, top, row, done, turn, last, agents=()):
+    def __init__(self, lines, top, row, done, turn, last, agents=(), restored=False):
         self.lines = lines
         self.top = top        # the input box's top rule
         self.row = row        # the prompt row's text, stripped ('' when empty)
@@ -263,6 +263,7 @@ class Judged(object):
         self.turn = turn      # "path" when the last turn ended on the continuation path, else "accepted"
         self.last = last      # the last `⏺` line above the box, or None
         self.agents = list(agents)  # the footer agents segments --accept-stopped-agents dropped
+        self.restored = restored    # a restored-session line followed the turn: accepted, and said in the output
 
 
 def judge(ctx, text, where):
@@ -295,7 +296,8 @@ def judge(ctx, text, where):
                                  "Read the screen; only if that turn is the seat's stop, pass --accept-turn \"<why>\""
                    % (where, trimmed(last or "(no ⏺ line on the screen)", ROW_TEXT_MAX)))
     agents = screens.agents_segments(lines[top + 3:]) if agents_ok else []
-    return Judged(lines, top, "" if screens.is_blank(row) else row.strip(), done, turn, last, agents)
+    return Judged(lines, top, "" if screens.is_blank(row) else row.strip(), done, turn, last, agents,
+                  screens.restored_seen(lines, top, recap=True))
 
 
 def same_turn(first, second):
@@ -360,6 +362,13 @@ def gate_line(ctx, judged):
     return "gate: ok (%s; %s; two reads match)" % (row, turn)
 
 
+def say_gate(ctx, judged):
+    """The gate's verdict line, then a `restored:` line when the seat's session was resumed by a restart."""
+    verdict(gate_line(ctx, judged))
+    if judged.restored:
+        verdict("restored: %s" % screens.RESTORED_NOTE)
+
+
 # ---------------------------------------------------------------- launch and read back (exits 4, 5)
 
 def launch_cmd(ctx):
@@ -407,7 +416,7 @@ def landed(ctx, lines):
     if screens.is_running_wide(lines):
         return "running"
     rules = [i for i in range(len(lines)) if screens.top_rule_at(lines, i)]
-    if len(rules) >= 2 and screens.path_line(lines[:rules[-2]], ctx.paths) is not None:
+    if len(rules) >= 2 and screens.path_line(lines[:rules[-2]], ctx.paths, screens.screen_width(lines), echo_ok=True) is not None:
         return "path on screen"
     return None
 
@@ -587,7 +596,7 @@ def record(ctx):
 # ---------------------------------------------------------------- the run
 
 def dry_run(ctx, gated, warns, check_line):
-    verdict(gate_line(ctx, gated))
+    say_gate(ctx, gated)
     for line in warns:
         verdict("lint: %s" % line)
     verdict(check_line)
@@ -653,7 +662,7 @@ def unexpected(ctx, what):
 
 def reseat(ctx, gated, warns, check_line, read):
     opts = ctx.opts
-    verdict(gate_line(ctx, gated))
+    say_gate(ctx, gated)
     for line in warns:
         verdict("lint: %s" % line)
     verdict(check_line)

@@ -17,7 +17,7 @@ orch-seat-reseat --dir <records> --seat <roster name> --model <a model name the 
 
 Give the Bash call a timeout above the run's budget (600000 ms). The command holds the gate, the launch, the
 read-back, the close, the pane and the roster row in one process, and prints only verdict lines: `gate:`, `model
-check:`, `launched:`, `banner:`, `landed:`, `closed:`, `shown:`, `re-seated:`. Its docstring (`orch-seat-reseat -h`
+check:`, `launched:`, `banner:`, `landed:`, `closed:`, `shown:`, `re-seated:` (and `restored:` after `gate:` when a restored-session line was accepted). Its docstring (`orch-seat-reseat -h`
 prints the flags) holds every step.
 
 | Exit | Meaning | What you do |
@@ -56,10 +56,11 @@ prints the flags) holds every step.
   refused until a capture backs it.
 - **A titled top rule and a restored session's line** need no flag. The input box's top rule may carry the session's
   title inline (`──── <title> (Branch) ─`, a real capture); it counts when it is as wide as the plain bottom rule and
-  its title holds no `❯`, `⏺`, `✻`, `⎿`, `※` or `esc to interrupt`; a titled bottom rule is refused. A title with an emoji or a joiner is measured per code point and may read as no box (no capture settles how the harness pads it): focus the pane, or pass the by-hand steps. The one line
+  its title holds no `❯`, `⏺`, `✻`, `⎿`, `※` or `esc to interrupt`; a titled bottom rule is refused. A title with an emoji or a joiner is measured per code point and may read as no box (no capture settles how the harness pads it), and the gate then refuses: follow the by-hand steps (focusing the pane does not help: the width mismatch is in the title, not the read). The one line
   `⏺ Background shell command didn't finish before the previous session ended` (a session resumed after an app restart; the
   sentence is from Claude Code's binary, its position a peer's report) is skipped right after the done line or the recap,
-  once; any other `⏺` text there, the line twice or with extra words still refuses.
+  once; any other `⏺` text there, the line twice or with extra words still refuses. When it is there the gate prints a `restored:` line after `gate: ok (...)` (a dry run too), and `orch-own-workspace` one under `by: screen` (a hand-over close accepts the line too, through the same reading, and prints none): the seat's session was resumed by a restart and a background shell command it had running was cut off, so check what that command was doing before you rely on the seat's last report.
+- **A continuation path the terminal wrapped** needs no flag. A path longer than the pane is drawn over two or more rows; the gate joins the rows (up to four) when every row but the last fills the terminal's width exactly (the width of the input box's plain rule; a real capture, Claude Code 2.1.348 in a 120-column pane, shows a space-free path hard-wrapped at the width with each later row indented two spaces), the next row's leading spaces are cut, and the joined text is the continuation's own path. A path that breaks early, has a blank or other row between its rows, is the tail of a longer path, or sits in or directly under an echoed `❯` prompt row is not joined (at the gate). It also applies to `orch-own-workspace`'s `by: screen` read and to the hand-over path's `/tasks`-hint check, which share the reading. The successor's landing check joins rows the same way (the echoed `❯ Read <path>` prompt is what it looks for).
 - **Prompt row text.** The read cannot tell the harness's suggested next prompt from a draft your partner is typing
   (both show as `❯ <text>`), so the command passes the row on the turn, never on its text. It prints the text on
   `gate:` and `closed:`, and saves it to `<records>/seat-reseat/` before the close. **The printed text is the check:**

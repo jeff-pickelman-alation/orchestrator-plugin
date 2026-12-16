@@ -17,6 +17,8 @@ independent paths, and a `by:` line under the class line says which:
 
   by: screen     the strict screen structure (see `screens.py`): the last turn printed the continuation path, and
                  only accepted lines follow it. It works for either candidate.
+                 When a resumed session's `Background shell command didn't finish ...` line followed the turn, a
+                 `restored:` line under `by:` says so (the line is accepted; the seat was resumed by a restart).
   by: hand-over  the predecessor declared itself and the screen ends idle at the input box. ALL of these hold, each
                  read fresh in this run: the candidate is the address's `prev_terminal` (the continuation's Me line
                  alone is not enough: it is copied by hand and goes stale); the address is `online` and names THIS

@@ -534,7 +534,7 @@ def done_line_reason(lines, paths, end, recap=False):
     Anything else there, such as a later turn, is a reason. The done time is not judged against the hand-over window
     (the hand-over path never does)."""
     p = turn_path_line(lines, paths, end)
-    if p is None or lines[p].lstrip().startswith("❯"):
+    if p is None or is_prompt_row(lines[p]):
         return "no continuation path line above the input box"
     i = p + 1
     while i < end and is_blank(lines[i]):
@@ -601,6 +601,17 @@ def last_bullet(lines, end):
     return None
 
 
+RESTORED_NOTE = ("the session was resumed after a restart: a background shell command it had running was cut off; "
+                 "check what that command was doing")
+
+
+def restored_seen(lines, top, recap=False):
+    """True when a restored-session line (`RESTORED_LINE`) sits between the last turn's done line and `top`: the line
+    `after_done` accepts, said aloud so a caller can name it."""
+    d, _ = done_tail(lines, top, recap)
+    return d is not None and any(RESTORED_LINE.match(l) for l in lines[d + 1:top])
+
+
 def continuation_paths(continuation):
     """The continuation path as given and, when it differs, its realpath (the screen may show either); [] when there is
     none."""
@@ -629,15 +640,85 @@ def same_above(first, first_end, second, second_end):
     return [l.rstrip() for l in first[:first_end]] == [l.rstrip() for l in second[:second_end]]
 
 
-def path_line(lines, paths):
+WRAP_JOIN_ROWS = 4  # the most rows one wrapped path is joined from
+#                     Claude Code 2.1.348 hard-wraps a space-free path at the pane width: every row but the last is exactly
+#                     the width and each later row keeps the two-space indent (a real capture).
+
+
+def screen_width(lines):
+    """The terminal's width as the widest plain rule on the screen shows it; 0 with no rule (then no row is joined)."""
+    return max([display_width(l) for l in lines if is_rule(l)] or [0])
+
+
+def path_pattern(path):
+    return re.compile(PATH_BEFORE + re.escape(path) + AFTER_PATH)
+
+
+def full_row(line, width):
+    """True when `line` fills a terminal row of exactly `width` columns (trailing spaces cut); a row wider than the
+    terminal is a read whose text and rules disagree, not a wrap."""
+    return display_width(line.rstrip()) == width
+
+
+def wrapped_path_end(lines, i, pattern, width, echo_ok=False):
+    """The index of the last row of a path that starts on row `i` and runs over the rows after it, or None. The
+    terminal breaks a long path at its width, so every row but the last is full (`full_row`); the next row's leading
+    spaces are an indent, not path. Only a match of `pattern` (the continuation's own path) that starts on row `i` and
+    ends on a later row counts. Refused when the path is the tail of a longer one (the row above is full and ends in a
+    path character, and the match starts the row), and when the rows start a prompt (`❯`, the first row of the block of
+    full rows: an echoed prompt is not the turn's mention)."""
+    if width <= 0 or not full_row(lines[i], width):
+        return None
+    text, starts = "", []
+    for j in range(i, min(i + WRAP_JOIN_ROWS, len(lines))):
+        row = lines[j].rstrip() if j == i else lines[j].strip()
+        if j > i and not row:
+            return None
+        starts.append(len(text))
+        text += row
+        if j > i:
+            hit = pattern.search(text)
+            if hit and hit.start() < starts[1] and hit.end() > starts[-1]:
+                return None if wrapped_block_hazard(lines, i, hit, width, echo_ok) else j
+        if not full_row(lines[j], width):
+            return None  # a row that is not full ends the wrap
+    return None
+
+
+def is_prompt_row(line):
+    """True for a row that starts with the `❯` prompt glyph (indent allowed): an echoed or drafted prompt, not a turn."""
+    return line.lstrip().startswith("❯")
+
+
+def wrapped_block_hazard(lines, i, hit, width, echo_ok=False):
+    """True when the wrapped match is not the turn's own mention: it is the tail of a longer path that the row above
+    already filled, or it sits in a prompt block (the contiguous non-blank rows around it start with a `❯` row, however
+    short the rows between). `echo_ok` (the successor's landing, which looks for the echoed prompt) skips the prompt
+    test."""
+    if not echo_ok:
+        top = i
+        while top > 0 and lines[top - 1].strip():
+            top -= 1
+        if any(is_prompt_row(l) for l in lines[top:i + 1]):
+            return True
+    k = i
+    while k > 0 and lines[k - 1].strip() and full_row(lines[k - 1], width):
+        k -= 1
+    indent = len(lines[i]) - len(lines[i].lstrip())
+    return hit.start() == indent and k < i and re.match(r"[\w./~-]", lines[i - 1].rstrip()[-1:]) is not None
+
+
+def path_line(lines, paths, width=0, echo_ok=False):
     """The index of the last line holding one of `paths` whole (followed by the end of the line, a space or closing
-    punctuation), or None."""
+    punctuation), or None. With a terminal `width` (`screen_width`), a path drawn over several full rows counts too, and
+    the index is its last row (`wrapped_path_end`; `echo_ok` lets an echoed `❯` prompt hold it)."""
     found = None
     for path in paths:
-        pattern = re.compile(PATH_BEFORE + re.escape(path) + AFTER_PATH)
+        pattern = path_pattern(path)
         for i, line in enumerate(lines):
-            if pattern.search(line) and (found is None or i > found):
-                found = i
+            end = i if pattern.search(line) else wrapped_path_end(lines, i, pattern, width, echo_ok)
+            if end is not None and (found is None or end > found):
+                found = end
     return found
 
 
@@ -647,14 +728,15 @@ def turn_path_line(lines, paths, end):
     block's listing of the continuation as a referenced file, not the turn's mention: then the search stops above the
     done line. Any other path below the done line (a recap quoting it) stays the anchor, and so does a path above a
     later done line (a turn that finished after an earlier compaction)."""
-    p = path_line(lines[:end], paths)
+    width = screen_width(lines)
+    p = path_line(lines[:end], paths, width)
     if p is None:
         return None
     for d in range(end - 1, -1, -1):
         found = FINISHED_LINE.match(lines[d])
         if found and found.group("time") is not None:
             if d < p and any(COMPACT_BULLET.match(l) for l in lines[d + 1:p + 1]):
-                return path_line(lines[:d], paths)
+                return path_line(lines[:d], paths, width)
             break
     return p
 
@@ -748,7 +830,7 @@ def classify(text, continuation, since, no_since="no hand-over time on the addre
     if real != continuation:
         paths.append(real)
     p = turn_path_line(lines, paths, len(lines))
-    if p is None or lines[p].lstrip().startswith("❯"):
+    if p is None or is_prompt_row(lines[p]):
         return "other", None, "no continuation path line"
     end = p + 1
     while end < len(lines) and not top_rule_at(lines, end):

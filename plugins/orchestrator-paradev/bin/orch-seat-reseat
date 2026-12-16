@@ -41,7 +41,7 @@ It is false while a subagent runs (the same segment shows), and the footer clear
 the alternative. The reason and the dropped segment are printed on the `gate:` line, saved with the prompt row, and must
 match on every read. The model check is `orch-reseat`'s (`lib/launcher.py`).
 
-Output: verdict lines on stdout (`gate:`, `lint:`, `model check:`, `launched:`, `banner:`, `landed:`, `prompt row
+Output: verdict lines on stdout (`gate:`, `restored:` (only when the seat's session was resumed by a restart), `lint:`, `model check:`, `launched:`, `banner:`, `landed:`, `prompt row
 saved:`, `closed:`, `dead pane`, `shown:`, `re-seated:`); a refusal or failure is one line on stderr,
 `orch-seat-reseat: <why>`.
 

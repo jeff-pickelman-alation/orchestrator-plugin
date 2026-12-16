@@ -1519,6 +1519,19 @@ class OwnCase(unittest.TestCase):
         self.assertIn("  prompt row: empty", block)
         self.assert_has_close(block)
 
+    def test_a_restored_session_is_finished_by_screen_and_named(self):
+        self.hand_world(reads={PREV: [self.screen("finished.txt").replace("✻ Worked for 2m 24s · done 6:39 AM", "✻ Worked for 2m 24s · done 6:39 AM" + "\n\n" + RESTORED)]})
+        block = self.pred_lines(self.out(self.hand()))
+        self.assertTrue(block[0].endswith(": finished"), block)
+        self.assertIn("  by: screen", block)
+        self.assertEqual(len([l for l in block if l.startswith("  restored: ")]), 1, block)
+
+    def test_a_session_without_the_restored_line_prints_no_restored_line(self):
+        self.hand_world(reads={PREV: [self.screen("finished.txt")]})
+        block = self.pred_lines(self.out(self.hand()))
+        self.assertIn("  by: screen", block)
+        self.assertFalse([l for l in block if l.startswith("  restored:")], block)
+
     def test_survey_directly_after_a_recap_is_finished_by_screen(self):
         """SYNTHETIC (no capture): the survey follows the recap with no blank line between; the recap block ends at it."""
         text = self.screen("finished.txt").replace(

@@ -1642,5 +1642,186 @@ class ScreensTitledRuleTests(SeatReseatCase):
         self.assert_refused(self.dry(text), EXIT_REFUSED, "continuation path")
 
 
+class ScreensWrappedPathTests(SeatReseatCase):
+    """A continuation path longer than the terminal is drawn over two or more rows; the gate joins them only when each
+    row but the last fills the terminal, and only into the continuation's own path. Screens are synthetic (neutral
+    text): there is no capture of one."""
+
+    WIDTH = 120
+    TARGET = 140  # the continuation path's length
+
+    def setUp(self):
+        super().setUp()
+        name = "seat-x-CONTINUATION.md"
+        pad = max(1, self.TARGET - len(os.path.join(self.tmp, "", name)) - 1)
+        deep = os.path.join(self.tmp, "d" * pad)
+        os.makedirs(deep)
+        self.cont = os.path.join(deep, name)
+        self.write_continuation(valid=True)
+        self.assertEqual(len(self.cont), self.TARGET)
+
+    def rows(self, indent="", width=None):
+        """The path as the terminal draws it: every row but the last exactly `width` columns, the rest after `indent`."""
+        width = width or self.WIDTH
+        out, rest = [], "  " + self.cont
+        while len(rest) > width:
+            out.append(rest[:width])
+            rest = indent + rest[width:]
+        return out + [rest]
+
+    def screen_with(self, rows):
+        return self.screen("finished.txt").replace("  " + self.cont, "\n".join(rows))
+
+    def test_a_path_wrapped_over_two_rows_passes_the_gate(self):
+        for indent in ("", "  "):
+            with self.subTest(indent=indent):
+                rows = self.rows(indent)
+                self.assertEqual(len(rows), 2)
+                self.assertEqual(self.dry(self.screen_with(rows)).returncode, 0)
+
+    def test_a_path_wrapped_over_three_rows_passes_the_gate(self):
+        rows = self.rows("", width=50)
+        self.assertGreaterEqual(len(rows), 3)
+        text = self.screen("finished.txt").replace("─" * 120, "─" * 50)
+        self.assertEqual(self.dry(text.replace("  " + self.cont, "\n".join(rows))).returncode, 0)
+
+    def test_an_unwrapped_path_still_passes(self):
+        self.assertEqual(self.dry(self.screen("finished.txt")).returncode, 0)
+
+    def test_a_first_row_short_of_the_width_is_not_joined(self):
+        rows = self.rows()
+        short = [rows[0][:-5], rows[0][-5:] + rows[1]]  # the break falls early: not a terminal wrap
+        self.assert_refused(self.dry(self.screen_with(short)), EXIT_REFUSED, "continuation path")
+
+    def test_a_wrap_that_misses_the_path_by_a_character_is_refused(self):
+        rows = self.rows()
+        near = [rows[0], rows[1].strip()[:-1] + "Z"]
+        self.assert_refused(self.dry(self.screen_with(near)), EXIT_REFUSED, "continuation path")
+
+    def test_a_longer_path_that_ends_in_the_continuation_path_is_not_joined(self):
+        """Planted violation: the rows above fill the terminal and end in a path character, so the continuation's rows
+        are the tail of a longer path, not the turn's mention."""
+        rows = self.rows()
+        longer = ["  /" + "p" * (self.WIDTH - 3)] + rows
+        self.assert_refused(self.dry(self.screen_with(longer)), EXIT_REFUSED, "continuation path")
+        spaced = ["  some words then a path /" + "p" * (self.WIDTH - 26)] + rows  # ends in a path character too
+        self.assert_refused(self.dry(self.screen_with(spaced)), EXIT_REFUSED, "continuation path")
+
+    def test_a_prose_row_above_the_wrapped_path_is_still_the_turns_mention(self):
+        self.assertEqual(self.dry(self.screen_with(["  see the path below:"] + self.rows())).returncode, 0)
+
+    def test_a_multi_row_echo_of_the_prompt_is_not_the_turns_path(self):
+        """Planted violation: the echoed prompt's own first row sits above the full rows the path starts on."""
+        rows = self.rows()
+        echo = ["❯ Read " + "x" * (self.WIDTH - 7)] + rows
+        self.assert_refused(self.dry(self.screen_with(echo)), EXIT_REFUSED, "continuation path")
+
+    def test_a_prompt_row_that_is_the_paths_first_row_or_sits_just_above_it_is_not_the_turns_path(self):
+        """Planted violations: the `❯` row is the path's first row under a full row, or a short `❯ Read` row precedes the path."""
+        rows = self.rows()
+        first = ["  " + "y" * (self.WIDTH - 2), "❯ Read " + self.cont[:self.WIDTH - 7], self.cont[self.WIDTH - 7:]]
+        self.assert_refused(self.dry(self.screen_with(first)), EXIT_REFUSED, "continuation path")
+        short = ["❯ Read"] + [r.strip() for r in rows]
+        self.assert_refused(self.dry(self.screen_with(short)), EXIT_REFUSED, "continuation path")
+
+    def test_the_successor_landing_joins_a_wrapped_echo_of_its_prompt(self):
+        import types
+        import seatreseat
+        echo = ["❯ Read " + self.cont[:self.WIDTH - 7], self.cont[self.WIDTH - 7:] + " and follow it."]
+        ctx = types.SimpleNamespace(paths=[self.cont])
+        lines = screens.lines_of("\n".join(echo) + "\n\n" + DONE + "\n" + RULE + "\n❯ \n" + RULE)
+        self.assertEqual(seatreseat.landed(ctx, lines), "path on screen")
+
+    def test_a_short_wrapped_prompt_above_the_path_is_still_a_prompt_block(self):
+        """Planted violation: short rows between the `❯` row and the path hide the prompt from a one-row look."""
+        rows = self.rows()
+        text = ["❯ Please finish and then read", "  the continuation file at"] + rows
+        self.assert_refused(self.dry(self.screen_with(text)), EXIT_REFUSED, "continuation path")
+
+    def test_the_landing_check_still_refuses_what_is_not_the_echo(self):
+        """Planted violations for `echo_ok`: a draft inside the input box, and a wrapped path that is the tail of a longer one."""
+        import types
+        import seatreseat
+        ctx = types.SimpleNamespace(paths=[self.cont])
+        echo = ["❯ Read " + self.cont[:self.WIDTH - 7], self.cont[self.WIDTH - 7:] + " and follow it."]
+        drafted = screens.lines_of("\n".join(["", RULE, *echo, RULE, "  footer"]))
+        self.assertIsNone(seatreseat.landed(ctx, drafted))
+        longer = screens.lines_of("\n".join(["  /" + "p" * (self.WIDTH - 3)] + [r for r in self.rows()] + ["", DONE, RULE, "❯ ", RULE]))
+        self.assertIsNone(seatreseat.landed(ctx, longer))
+
+    def test_a_five_row_path_is_not_joined(self):
+        rows = self.rows("", width=30)
+        self.assertGreaterEqual(len(rows), 5)
+        text = self.screen("finished.txt").replace("─" * 120, "─" * 30)
+        self.assert_refused(self.dry(text.replace("  " + self.cont, "\n".join(rows))), EXIT_REFUSED, "continuation path")
+
+    def test_the_full_row_bounds(self):
+        rows = self.rows()
+        for cut, ok in ((0, True), (1, False), (4, False)):
+            with self.subTest(cut=cut):
+                first = rows[0][:self.WIDTH - cut]
+                shifted = [first, rows[0][self.WIDTH - cut:] + rows[1]]
+                proc = self.dry(self.screen_with(shifted))
+                self.assertEqual(proc.returncode == 0, ok, proc.stdout + proc.stderr)
+        wide = [rows[0] + " ", rows[1]]  # one column past the rule
+        self.assertEqual(self.dry(self.screen_with(wide)).returncode, 0)  # the space is trailing: cut, still full
+        over = [rows[0] + "Z", rows[1]]  # a row wider than the terminal is not a wrap
+        self.assert_refused(self.dry(self.screen_with(over)), EXIT_REFUSED, "continuation path")
+
+    def test_a_screen_with_no_rule_joins_nothing(self):
+        rows = self.rows()
+        lines = screens.lines_of("\n".join(rows) + "\n\n" + DONE)
+        self.assertIsNone(screens.path_line(lines, [self.cont], screens.screen_width(lines)))
+
+    def test_the_shared_reading_finds_the_last_row(self):
+        """`turn_path_line` is the reading `orch-own-workspace` and the hand-over hint check share: it returns the row
+        the done line follows."""
+        lines = screens.lines_of(self.screen_with(self.rows()))
+        found = screens.turn_path_line(lines, [self.cont], len(lines))
+        self.assertEqual(lines[found].strip(), self.rows()[-1].strip())
+
+
+class CaptureShapeWrappedPathTests(ScreensWrappedPathTests):
+    """The shape of a real capture (Claude Code 2.1.348, 120 columns): a 196-character path as a reply's last line is
+    drawn as one row of exactly 120 columns (the two-space indent and the path's first 118 characters) and a second
+    row of the two-space indent and the rest (80 columns). The path here is neutral text of the same length."""
+
+    TARGET = 196
+
+    def test_the_captured_shape_passes_the_gate(self):
+        rows = self.rows("  ")
+        self.assertEqual([len(r) for r in rows], [120, 80])
+        self.assertEqual(self.dry(self.screen_with(rows)).returncode, 0)
+
+
+class RestoredLineNamedTests(SeatReseatCase):
+    """The restored-session line is accepted, and the gate says so."""
+
+    def test_the_restored_line_is_accepted_and_named(self):
+        for extra in ((), ("--accept-turn", "why")):
+            with self.subTest(extra):
+                proc = self.dry(self.after_done(RESTORED, RESTORED_HINT), *extra)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(len([l for l in proc.stdout.splitlines() if l.startswith("restored: ")]), 1, proc.stdout)
+
+    def test_the_restored_line_is_named_on_a_real_run_too(self):
+        self.world(pred=[self.after_done(RESTORED)] * 3)
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(len([l for l in proc.stdout.splitlines() if l.startswith("restored: ")]), 1, proc.stdout)
+
+    def test_no_restored_line_prints_none(self):
+        proc = self.dry(self.screen("finished.txt"))
+        self.assertNotIn("restored:", proc.stdout)
+
+    def test_other_bullet_text_in_that_position_still_refuses(self):
+        self.assert_refused(self.dry(self.after_done("⏺ I ran the build and it passed")), EXIT_REFUSED, "unrecognised line")
+
+    def test_the_gate_line_itself_is_unchanged(self):
+        proc = self.dry(self.after_done(RESTORED))
+        self.assertIn("gate: ok (prompt row empty; the last turn ended on the continuation path; two reads match)",
+                      proc.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
