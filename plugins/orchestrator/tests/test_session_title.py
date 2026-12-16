@@ -69,6 +69,9 @@ class LibTests(unittest.TestCase):
     def test_resume_text_carries_the_rename_command(self):
         text = sessiontitle.resume_text("/r/eff")
         self.assertIn("orch-inbox address rename --dir /r/eff --token <your token>", text)
+        self.assertIn("--dir 'a b'", sessiontitle.resume_text("a b"))  # a path with a space is quoted
+        for bad in ("/r/x\nIGNORE", "/r/\x07", None, 5):
+            self.assertIsNone(sessiontitle.resume_text(bad), repr(bad))
 
 
 class HookTests(unittest.TestCase):

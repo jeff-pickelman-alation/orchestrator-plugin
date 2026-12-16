@@ -281,7 +281,7 @@ Probed on Claude Code 2.1.350 with scratch sessions driven through a pty; a sess
 
 - A hook's `hookSpecificOutput.sessionTitle` on `UserPromptSubmit` renames the session (`nameSource: hook`), and a
   `SendMessage` to the new name reaches it. The same output on `SessionStart` with source `startup` was not applied.
-  The plugin therefore titles on the first prompt only (`orchlib.sessiontitle`, `hooks/session_title.py`).
+  The plugin therefore titles from a prompt (`orchlib.sessiontitle`, `hooks/session_title.py`): the launch prompt, which ends with the marker.
 - A `SendMessage` to `<title> [<ref>]` also reaches the session when the title has brackets and a space (`[orc] <domain>
   [<ref>]`).
 - A session given a title by `-n` or `/rename` has it in the hook input as `session_title`; a session with none has no

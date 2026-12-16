@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 
 from orchlib import private
 
@@ -75,6 +76,9 @@ def claim(data_dir, session):
     return True
 
 
+# The marker is not authenticated, by design: the launcher has no secret the hook could check (the prompt is the only
+# channel), so any prompt that ends with one titles a session that has no title yet, once (`claimed`). It renames and
+# nothing else; the reach is recorded in docs/platform-notes.md § Session titles.
 def hook_output(payload, data_dir=None):
     """The UserPromptSubmit hook's JSON object for `payload`, or None for no output.
 
@@ -94,7 +98,11 @@ def hook_output(payload, data_dir=None):
 def resume_text(records):
     """The SessionStart `resume` context for the holder of an online address: a resumed session keeps its session id and
     its title but `ListAgents` gives it a new ref, and a hook cannot read the ref, so the model is told to update the
-    address. The text is fixed apart from the records folder: the address's own name and ref are not echoed."""
+    address. The text is fixed apart from the records folder, which is shell-quoted and left out altogether when it holds
+    a character that is not printable: the address's own name and ref are not echoed."""
+    if not isinstance(records, str) or not records.isprintable():
+        return None
+    records = shlex.quote(records)
     return ("This session was resumed. It holds the orchestrator address in %s, but a resumed session gets a new ref. "
             "Read your name and ref from the first line of ListAgents. If that ref differs from the `ref:` line of "
             "`orch-inbox address get --dir %s`, run `orch-inbox address rename --dir %s --token <your token> --name "
