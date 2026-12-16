@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.10.9 (2026-12-16)
+
+### Fixes
+
+- accept a titled input-box rule and the restored-session line in the re-seat gate ([cb3e9f1](https://github.com/ryan-mcginty/orchestrator-plugin/commit/cb3e9f19b6abae29b7f8cfdbeb6df61a35799bfe))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.10.8...v3.10.9
+
 ## 3.10.8 (2026-12-15)
 
 ### Fixes
