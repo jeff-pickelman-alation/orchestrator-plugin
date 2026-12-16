@@ -89,6 +89,7 @@ for a human and can expire unseen, which is one reason the inbox, not the messag
 
 A session launched from the CLI runs in a terminal that no pane shows (`attached: false`). To show it:
 
+0. `superset workspaces open <id> --local --json` first. A workspace created from the CLI that the desktop app has never opened has no pane layout: it is missing from the human's sidebar, `panes list` is empty, and `panes new-tab` fails with "This workspace has no pane layout in the desktop app yet. Open it there once, then retry." Opening it gives it a layout and, in the cases seen, a pane already on the seat's terminal.
 1. `superset panes list --workspace <id> --json` first. **If a pane already shows the terminal, focus that pane with `superset panes focus --workspace <id> --pane <paneId>` and stop.** `agents
    create` can open a tab itself, and `attached` is no guide: it read `false` for a terminal with two panes showing
    it. A second `new-tab` makes a second pane on one terminal, and closing either ends it (§ *Close through the pane* in `SKILL.md`).
