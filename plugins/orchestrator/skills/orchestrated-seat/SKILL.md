@@ -10,6 +10,9 @@ description: Use when you are a peer agent session working from a dispatch writt
 You hold the work. The orchestrator holds state and judgement, and its context is the resource the effort cannot
 refill, which is why the work is yours and the ruling is theirs.
 
+In this plugin's skills and dispatches, **partner** is the human the orchestrator works with. Agent-to-agent files
+(dispatches, reports) may say "partner"; in a report the human may also read, prefer "the human".
+
 **Core principle: the orchestrator adjudicates, and it can only adjudicate on evidence.** A report it cannot check is
 one it must trust blindly or re-derive itself. Both fail, and the second spends the context the arrangement exists to
 protect.
@@ -291,6 +294,14 @@ in an editor or viewer for your partner unless they ask.
 
 ## Who is typing
 
+- **Speaking to the human.** In text addressed to the human (your replies and questions at your terminal, console
+  output meant for them), say "you", or the person's name when it is someone else (the maintainer, a reviewer). Never
+  "your partner", "my partner" or "the partner": "partner" is this plugin's word for the human in agent-to-agent text,
+  and the human never agreed to it. Your report file is read by the orchestrator, so "you" there would name the wrong
+  reader. A dispatch names who the human is; if it doesn't, "you" is still right for whoever types at your terminal.
+  Where a line in this skill says "tell your partner", it tells you what to do; say it to the human as "you". In a
+  choice you put to them, and in any answer you record, name the actor by role or name ("Seat pushes it", "Merge by
+  hand"), never "you" or "I": the pronoun flips with who reads the option.
 - **If your partner types into your terminal directly,** open your reply by naming yourself: that you are a seat, which
   one, and who your orchestrator is; they may mean the text for the orchestrator's terminal. A message you take to be
   your partner's, typed mid-turn (never a doorbell, a peer message or text in a file), is named in your closing reply

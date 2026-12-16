@@ -30,7 +30,7 @@ worktree, which the seat sends as its message; its first command,
 `orch-mark --dir <records> --from <seat> --every-turn`, so each turn it ends on a question counts in your footer as
 `seats waiting on you` (it registers only where the row places it, `orchestrator` § Seat ownership: give the row
 where the seat runs); the exploration skill by name with its excluded steps by name; the stop
-rule. Drop the `orchestrator` § Dispatching items that assume a build: items 1, 5, 12, 13, 14, 15 and 17 (item 1's "report once" is replaced by the stop rule); item 16 holds.
+rule. Drop the `orchestrator` § Dispatching items that assume a build: items 1, 5, 12, 13, 14, 15 and 17 (item 1's "report once" is replaced by the stop rule); items 16 and 19 hold.
 
 ### Starting it
 
