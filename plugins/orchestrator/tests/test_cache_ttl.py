@@ -738,28 +738,44 @@ class ApplyTests(gitfix.GitCase):
 
     # ------------------------------------------------------------------------------------- what the run checks first
 
+    def refuse_writes_to(self, target):
+        """Make the access check say `target` cannot be written. A real 0444 file would not do: root, which CI runs
+        as, writes through it, and a skipped test would shift the suite's expected skip count."""
+        real_access = os.access
+        want = os.path.realpath(target)
+
+        def access(path, mode, *args, **kwargs):
+            if mode & os.W_OK and os.path.realpath(path) == want:
+                return False
+            return real_access(path, mode, *args, **kwargs)
+
+        self.access_patch = mock.patch.object(os, "access", access)
+        self.access_patch.start()
+        self.addCleanup(self.allow_writes)
+
+    def allow_writes(self):
+        patch = getattr(self, "access_patch", None)
+        if patch is not None:
+            patch.stop()
+            self.access_patch = None
+
     def test_an_exclude_file_that_cannot_be_written_stops_the_run_before_the_settings_and_each_rerun_agrees(self):
-        if os.geteuid() == 0:
-            self.skipTest("root writes through a 0444 file")
         path, records = self.scene()
         exclude = os.path.join(path, ".git", "info", "exclude")
-        os.chmod(exclude, 0o444)
-        self.addCleanup(os.chmod, exclude, 0o644)
+        self.refuse_writes_to(exclude)
         for _ in range(2):
             with self.assertRaises(sm.Refused) as ctx:
                 set_ttl(os.environ, path, "1h", None, records, "a")
             self.assertIn("not writable", str(ctx.exception))
             self.assertFalse(os.path.exists(os.path.join(path, REL)))
             self.assertNotIn("cache-ttl", roster.read(records).seat("a"))
-        os.chmod(exclude, 0o644)
+        self.allow_writes()
         set_ttl(os.environ, path, "1h", None, records, "a")
         self.assertEqual(gitfix.git(path, "status", "--porcelain").stdout, "")
 
     def test_a_roster_that_cannot_be_written_stops_the_run_before_the_settings(self):
-        if os.geteuid() == 0:
-            self.skipTest("root writes through a 0444 file")
         path, records = self.scene()
-        os.chmod(os.path.join(records, "roster"), 0o444)
+        self.refuse_writes_to(os.path.join(records, "roster"))
         with self.assertRaises(sm.Refused):
             set_ttl(os.environ, path, "1h", None, records, "a")
         self.assertFalse(os.path.exists(os.path.join(path, REL)))
