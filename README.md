@@ -128,7 +128,8 @@ older plugin version refuses `orch-close --archive` for a workspace already name
   (`orch-continuation-lint`), and how to `/clear` and resume. After a human `/clear`, a `SessionStart` hook injects
   the continuation path, so the new session reads it without a paste.
 - The plugin's hooks start their Python only in orchestrator and seat sessions, except the one `SessionStart` hook,
-  which runs everywhere and writes nothing in a plain session (`docs/reference.md` § Which sessions the hooks run
+  which runs everywhere and writes nothing in a plain session, and the session-title hook, which starts only for a
+  prompt that carries a title marker (`docs/reference.md` § Which sessions the hooks run
   in). Every other event in a plain session costs one `sh` start. `seam_all_sessions`
   shows the context warning everywhere.
 

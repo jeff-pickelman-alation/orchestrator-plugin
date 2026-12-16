@@ -274,13 +274,28 @@ place has no such layout, so without a flag the command exits 2 and says so. Not
 interactive `/clear` (acceptance covers it); the hook's behaviour is unit-tested against the documented `SessionStart`
 payload (`source`, `cwd`).
 
+## Session titles (probed)
+
+Probed on Claude Code 2.1.350 with scratch sessions driven through a pty; a session's `name` and `nameSource` are in
+`~/.claude/sessions/<pid>.json`, and `ListAgents` shows that name.
+
+- A hook's `hookSpecificOutput.sessionTitle` on `UserPromptSubmit` renames the session (`nameSource: hook`), and a
+  `SendMessage` to the new name reaches it. The same output on `SessionStart` with source `startup` was not applied.
+  The plugin therefore titles on the first prompt only (`orchlib.sessiontitle`, `hooks/session_title.py`).
+- A session given a title by `-n` or `/rename` has it in the hook input as `session_title`; a session with none has no
+  such key. The plugin never overrides one.
+- `claude --resume <id>` keeps the session id and the title and changes the `ListAgents` ref. No hook input or
+  environment variable carries the ref, and none of the messaging token, socket, pid or session id hashes to it, so a
+  hook cannot refresh the address's `ref` line: the resumed orchestrator is told to (SessionStart `resume` context).
+
 ## Sessions and the Superset CLI (probed)
 
 Probed with scratch workspaces and sessions (Claude Code 2.1.327, superset CLI 2.0.5):
 
 - A session's name is `<worktree folder name>-<2 random hex chars>`, unique among live sessions; it is not a sequence,
   and no CLI result returns it. A session learns its own name and ref from the first line of `ListAgents`
-  (`This session is <name> [<ref>]`). A ref survives `/rename` and resume.
+  (`This session is <name> [<ref>]`). A ref survives `/rename`, but not a resume: `claude --resume <id>` keeps the
+  session id and the title and gives a new ref (§ Session titles).
 - A bare name names whoever holds it now: after its holder exits another session can take it, and `/rename` lets two
   live sessions share one (a bare send then fails closed). `<name> [<ref>]` resolves from text and errors once that
   session is gone, so the address file carries a `ref:` line.

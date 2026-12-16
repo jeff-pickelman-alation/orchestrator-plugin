@@ -15,6 +15,8 @@
 #           regular file counts, aged by its own mtime through find; a find that is missing or fails prints nothing,
 #           so it never holds. No other mode reads held/. It never starts python: it runs before every model call
 #           once past the compaction threshold.
+#   title   run when the prompt on stdin carries the session-title marker (`orch-session-title=`), in any session: the
+#           session it titles is not marked yet. It runs on every prompt, so it never starts python without the marker.
 #   banner  run when `orch-boot` has armed this session's startup banner (<data dir>/banner/<session id> exists). It
 #           runs after every Bash call, so it never starts python without the flag.
 # The data dir is $CLAUDE_PLUGIN_DATA and the session id $CLAUDE_CODE_SESSION_ID, both in every hook's environment.
@@ -52,12 +54,18 @@ named() {
 }
 
 case $mode in
-    marked | seam | state | block | banner) ;;
+    marked | seam | state | block | banner | title) ;;
     *) exit 0 ;;
 esac
 
 if [ "$mode" = banner ]; then
     named && [ -e "$d/banner/$s" ] && run
+    exit 0
+fi
+
+if [ "$mode" = title ]; then
+    input=$(cat)
+    case $input in *orch-session-title=*) printf '%s' "$input" | exec python3 "$script" ;; esac
     exit 0
 fi
 

@@ -21,7 +21,8 @@ import shutil
 import stat
 import time
 
-from orchlib import banner, config, migrations, pointer, prwatchstate, questioncount, roster, sessionstate
+from orchlib import (address, banner, config, migrations, pointer, prwatchstate, questioncount, roster, sessionstate,
+                     sessiontitle)
 from orchlib import private
 
 ACTIVE = "active"
@@ -739,6 +740,19 @@ def is_seat(payload, env, decider):
         return False
 
 
+def _resume_text(payload, env):
+    """The ref reminder for a resumed session that holds an online address (`sessiontitle.resume_text`), else None.
+    Read only; any failure is no text."""
+    try:
+        records = questioncount.here_records(env, payload.get("session_id"))
+        addr = address.read(records) if records else None
+        if addr is None or not addr.get("name"):
+            return None
+        return sessiontitle.resume_text(records, addr["name"], addr.get("ref"))
+    except Exception:
+        return None
+
+
 def _migration_notice(payload, env, data_dir, decider=None, in_time=lambda: True):
     """The migration notices (auto-compact, the `orc-settings` re-run) for a session that renders them: `startup` and
     `clear` (a `resume` shows no SessionStart message) in an interactive session (not a headless `claude -p` or SDK
@@ -784,6 +798,9 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
             decided.append(decide(env, payload, data_dir, clock(), record))
         return decided[0]
 
+    if payload.get("source") == "resume":
+        resumed = _resume_text(payload, env)
+        text = "\n\n".join(t for t in (text, resumed) if t) or None
     notice = _migration_notice(payload, env, data_dir, decider, lambda: clock() - t0 <= ENTRY_DEADLINE)
     if (text or notice) and emit:  # one object: the pointer for the model, the notice for the person
         out = {}

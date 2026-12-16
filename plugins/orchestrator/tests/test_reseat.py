@@ -135,6 +135,31 @@ class SuccessorPromptTests(unittest.TestCase):
         self.assertTrue(prompt.isascii() and "'" not in prompt and '"' not in prompt, prompt)
 
 
+class SuccessorTitleTests(unittest.TestCase):
+    def test_no_domain_leaves_the_prompt_as_it_was(self):
+        self.assertEqual(selfreseat.successor_prompt("/x/c.md", None), selfreseat.successor_prompt("/x/c.md"))
+        self.assertIsNone(selfreseat.session_title(None))
+
+    def test_the_core_hook_reads_the_title_the_prompt_carries(self):
+        """The contract between the plugins: what this prompt carries is what the core's UserPromptSubmit hook titles
+        the session."""
+        sys.path.insert(0, os.path.join(CORE, "lib"))
+        from orchlib import sessiontitle
+        title = selfreseat.session_title("my-effort")
+        self.assertEqual(title, "[orc] my-effort")
+        prompt = selfreseat.successor_prompt("/x/continuation.md", title)
+        self.assertTrue(prompt.startswith("Read /x/continuation.md."), prompt)
+        self.assertEqual(sessiontitle.title_from_prompt(prompt), "[orc] my-effort")
+        self.assertEqual(selfreseat.TITLE_MARKER, sessiontitle.MARKER)
+        self.assertTrue(prompt.isascii() and "'" not in prompt and '"' not in prompt, prompt)
+
+    def test_a_domain_the_marker_cannot_carry_is_bad_input(self):
+        for bad in ("a(b", "a)b", "x" * 80, " d", "d\n", "a\x07b"):
+            with self.assertRaises(selfreseat.Stop, msg=repr(bad)) as ctx:
+                selfreseat.session_title(bad)
+            self.assertEqual(ctx.exception.code, selfreseat.EXIT_BAD)
+
+
 class ReseatCase(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())

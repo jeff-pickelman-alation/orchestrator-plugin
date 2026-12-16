@@ -483,6 +483,38 @@ class RuleTests(DispatcherCase):
         self.assertTrue(activation.is_marked(self.data, SID))
         self.assertIsNotNone(self.state())
 
+    def context(self):
+        return [o["hookSpecificOutput"]["additionalContext"] for o in self.out if "hookSpecificOutput" in o]
+
+    def test_a_resumed_holder_is_told_to_refresh_its_ref(self):
+        d = self.effort("a", session=SID)
+        self.start(source="resume")
+        text = "\n".join(self.context())
+        self.assertIn("orch-inbox address rename --dir %s" % d, text)
+        self.assertIn("--ref", text)
+
+    def test_resume_text_names_the_old_ref(self):
+        d = self.effort("a", session=SID)
+        with open(os.path.join(d, "ORCHESTRATOR"), "a") as fh:
+            fh.write("ref: abc123\n")
+        self.start(source="resume")
+        self.assertIn("[abc123]", "\n".join(self.context()))
+
+    def test_only_a_resume_of_the_holder_is_told(self):
+        self.effort("a", session=SID)
+        for source in ("startup", "clear", "compact"):  # controls: the holder's other sources
+            self.out = []
+            self.start(source=source)
+            self.assertEqual(self.context(), [], source)
+        self.out = []
+        self.start(source="resume", sid="22222222-2222-3333-4444-555555555555")  # a session the address does not name
+        self.assertEqual(self.context(), [])
+
+    def test_a_reseating_address_is_not_a_holder_to_remind(self):
+        self.effort("a", state="reseating", session=SID)
+        self.start(source="resume")
+        self.assertEqual(self.context(), [])
+
     def test_reseating_address_does_not_name(self):
         self.effort("a", state="reseating", session=SID)
         self.start()
@@ -1179,7 +1211,8 @@ class SubprocessTests(DispatcherCase):
         import test_manifests
         return [(k, h) for k, hooks in test_manifests.EXPECTED_ENTRIES.items() if k[0] == "orchestrator"
                 for h in hooks if h["command"] == "sh" and h["args"][-1] != "block"  # block runs no script
-                and h["args"][1] != "banner"]  # banner runs on orch-boot's flag, not the mark (test_hook_gate)
+                and h["args"][1] not in ("banner", "title")]  # banner runs on orch-boot's flag, title on the prompt's
+        # marker, neither on the mark (test_hook_gate, test_session_title)
 
     def entry_runs(self, hook, sid, extra_env=None):
         """True when the entry's gate starts python: a planted script stands in for the real one."""

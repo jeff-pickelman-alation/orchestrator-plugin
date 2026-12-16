@@ -12,6 +12,7 @@ import time
 
 import closeguard
 import launcher
+import orcname
 import paradevws
 from paradevws import Stop
 
@@ -113,15 +114,35 @@ def address_get(records, token=None, timeout=None):
     return paradevws.address_fields(proc.stdout)
 
 
-def successor_prompt(continuation):
+TITLE_MARKER = "orch-session-title="  # the core plugin's hook reads it (orchlib.sessiontitle); plugins install separately
+MAX_TITLE = 80
+
+
+def session_title(domain):
+    """The successor's session title, `[orc] <domain>` (`orcname.workspace_name`), or None for no `--domain`. Raises
+    Stop (bad input) for a domain the marker cannot carry: it is one line, `MAX_TITLE` characters at most, printable,
+    with no parenthesis (the marker's delimiters)."""
+    if not domain:
+        return None
+    title = orcname.workspace_name(domain.strip())
+    if (domain != domain.strip() or not domain.strip() or len(title) > MAX_TITLE or "(" in title or ")" in title
+            or not title.isprintable()):
+        raise Stop(EXIT_BAD, "--domain %r cannot name a session: one printable line of at most %d characters in all "
+                             "(with the `[orc] ` label), no parenthesis" % (domain, MAX_TITLE))
+    return title
+
+
+def successor_prompt(continuation, title=None):
     """The successor's whole first prompt. Its fixed text is ASCII with no quote character; the path it carries is
     whatever the caller passed, and quoting it is the launcher's job. It names the boot because nothing else in a
     fresh session's first turn does: the continuation's Next step need not, and the skills that hold the rule are not
     loaded yet. It calls the session the successor, since "re-seated" is the word the skill uses for the predecessor
-    that stands down."""
-    return ("Read %s. You are the successor session orch-reseat launched: before you act on its Next step, run the "
+    that stands down. A prompt that begins with a path would title the session by it, so `title` ends the prompt as the
+    marker the core plugin's UserPromptSubmit hook turns into the session's title."""
+    prompt = ("Read %s. You are the successor session orch-reseat launched: before you act on its Next step, run the "
             "boot in the orchestrator-reseat skill, every step of its successor boot section, beginning with "
             "orch-boot. Then follow the file." % continuation)
+    return prompt + (" (%s%s)" % (TITLE_MARKER, title) if title else "")
 
 
 def plan(args, bound, terminal, prompt):
@@ -161,7 +182,7 @@ def reseat(args):
     interval = resolve_poll()
     call_timeout = resolve_call_timeout()
     check_budget(args)
-    prompt = successor_prompt(args.prompt_file)
+    prompt = successor_prompt(args.prompt_file, session_title(args.domain))
     steps = plan(args, bound, terminal, prompt)
 
     if args.dry_run:

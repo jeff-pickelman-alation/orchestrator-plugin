@@ -84,8 +84,11 @@ included), so keep any override's total under that. The gate's, the model check'
 
 ```
 orch-reseat --dir <records> --workspace <your workspace id> --agent <preset> --model <a model name the launcher accepts> \
-  --prompt-file <continuation> --token <yours> --no-background-tasks
+  --prompt-file <continuation> --token <yours> --no-background-tasks --domain <domain>
 ```
+
+`--domain` is the same domain you pass `orch-own-workspace`: the successor's session is titled `[orc] <domain>`, so
+`ListAgents` and seats see that name, not the continuation's path. Leave it off only when the effort has no domain.
 
 Pass the model by a name the launcher accepts (the one the policy names: no provider or region prefix, so not the id your
 own session reports if that carries one), so the successor runs on the model the next stretch needs, never on whatever
