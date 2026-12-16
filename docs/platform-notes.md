@@ -282,11 +282,16 @@ Probed on Claude Code 2.1.350 with scratch sessions driven through a pty; a sess
 - A hook's `hookSpecificOutput.sessionTitle` on `UserPromptSubmit` renames the session (`nameSource: hook`), and a
   `SendMessage` to the new name reaches it. The same output on `SessionStart` with source `startup` was not applied.
   The plugin therefore titles on the first prompt only (`orchlib.sessiontitle`, `hooks/session_title.py`).
+- A `SendMessage` to `<title> [<ref>]` also reaches the session when the title has brackets and a space (`[orc] <domain>
+  [<ref>]`).
 - A session given a title by `-n` or `/rename` has it in the hook input as `session_title`; a session with none has no
   such key. The plugin never overrides one.
 - `claude --resume <id>` keeps the session id and the title and changes the `ListAgents` ref. No hook input or
   environment variable carries the ref, and none of the messaging token, socket, pid or session id hashes to it, so a
   hook cannot refresh the address's `ref` line: the resumed orchestrator is told to (SessionStart `resume` context).
+- The marker is not authenticated: any prompt that ends with it titles a session that has no title yet, once. It renames
+  only; the title is what `ListAgents` shows, so a session titled by another's text can share a name with a real
+  orchestrator, which is why a seat's bare-name send needs exactly one live row and an `online` address.
 
 ## Sessions and the Superset CLI (probed)
 

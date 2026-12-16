@@ -239,7 +239,7 @@ class TitleModeTests(GateCase):
         def go(shell):
             self.run_gate(shell, CORE_GATE, "title", self.script, env=self.env(), stdin=body)
             with open(self.sentinel) as fh:
-                self.assertEqual(fh.read(), body)
+                self.assertEqual(fh.read(), body + "\n")  # the here-document adds the one newline
         self.each(go)
 
     def test_no_ids_still_runs_for_the_marker(self):

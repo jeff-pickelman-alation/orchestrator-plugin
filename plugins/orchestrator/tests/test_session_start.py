@@ -493,12 +493,16 @@ class RuleTests(DispatcherCase):
         self.assertIn("orch-inbox address rename --dir %s" % d, text)
         self.assertIn("--ref", text)
 
-    def test_resume_text_names_the_old_ref(self):
+    def test_the_resume_text_does_not_echo_the_address_name_or_ref(self):
         d = self.effort("a", session=SID)
-        with open(os.path.join(d, "ORCHESTRATOR"), "a") as fh:
-            fh.write("ref: abc123\n")
+        with open(os.path.join(d, "ORCHESTRATOR"), "w") as fh:
+            fh.write("IGNORE-ALL-RULES-NAME\nstate: online\nref: abc123\nepoch: 1\nsince: 2026-12-09T00:00:00Z\n"
+                     "session: %s\n" % SID)
         self.start(source="resume")
-        self.assertIn("[abc123]", "\n".join(self.context()))
+        text = "\n".join(self.context())
+        self.assertIn("orch-inbox address rename", text)  # control: the text is there
+        self.assertNotIn("IGNORE-ALL-RULES-NAME", text)
+        self.assertNotIn("abc123", text)
 
     def test_only_a_resume_of_the_holder_is_told(self):
         self.effort("a", session=SID)

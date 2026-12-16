@@ -21,7 +21,7 @@ import shutil
 import stat
 import time
 
-from orchlib import (address, banner, config, migrations, pointer, prwatchstate, questioncount, roster, sessionstate,
+from orchlib import (banner, config, migrations, pointer, prwatchstate, questioncount, roster, sessionstate,
                      sessiontitle)
 from orchlib import private
 
@@ -742,14 +742,11 @@ def is_seat(payload, env, decider):
 
 
 def _resume_text(payload, env):
-    """The ref reminder for a resumed session that holds an online address (`sessiontitle.resume_text`), else None.
+    """The ref reminder for a resumed session that an online address names (`sessiontitle.resume_text`), else None.
     Read only; any failure is no text."""
     try:
         records = questioncount.here_records(env, payload.get("session_id"))
-        addr = address.read(records) if records else None
-        if addr is None or not addr.get("name"):
-            return None
-        return sessiontitle.resume_text(records, addr["name"], addr.get("ref"))
+        return sessiontitle.resume_text(records) if records else None
     except Exception:
         return None
 

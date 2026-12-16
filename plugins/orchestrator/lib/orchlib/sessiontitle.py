@@ -44,18 +44,32 @@ def title_from_prompt(prompt):
     return clean(found.group(1)) if found else None
 
 
-def claim(data_dir, session):
-    """True once per session: the first call creates `<data dir>/titled/<session id>`. A hook-set title may not appear
-    as `session_title` on later prompts, so this, not the payload, keeps a prompt that quotes the marker from renaming
-    the session again. A session id or data dir the file cannot be named by claims nothing."""
+def _record(data_dir, session):
+    """The path of the session's once-only record, or None when `data_dir` or `session` cannot name one."""
     if (not data_dir or not isinstance(session, str) or not session or len(session) > 64
             or not re.fullmatch(r"[A-Za-z0-9-]+", session)):
+        return None
+    return os.path.join(data_dir, DIR, session)
+
+
+def claimed(data_dir, session):
+    """Whether the session was titled before. A hook-set title may not appear as `session_title` on later prompts, so
+    this record, not the payload, keeps a prompt that quotes the marker from renaming the session again. With no
+    `data_dir` nothing is recorded, and so nothing is claimed."""
+    path = _record(data_dir, session)
+    return path is not None and os.path.lexists(path)
+
+
+def claim(data_dir, session):
+    """Record that the session was titled; True when this call recorded it. The hook calls it after the title is
+    printed, so a hook that failed before printing leaves the next prompt to retry."""
+    path = _record(data_dir, session)
+    if path is None:
         return False
-    folder = os.path.join(data_dir, DIR)
     try:
-        if not private.safe_dir(folder):
+        if not private.safe_dir(os.path.dirname(path)):
             return False
-        private.write_new(os.path.join(folder, session), b"")
+        private.write_new(path, b"")
     except OSError:  # FileExistsError: this session was titled before
         return False
     return True
@@ -66,25 +80,23 @@ def hook_output(payload, data_dir=None):
 
     None whenever the payload names a title already (`session_title` is set by a person's `/rename` or `-n`, or by an
     earlier prompt's hook: either way it stays), when it is not a UserPromptSubmit payload, or when the prompt carries
-    no usable marker, and, with a `data_dir`, once the session has been titled before."""
+    no usable marker, and, with a `data_dir`, once the session has been titled before (`claimed`)."""
     if not isinstance(payload, dict) or payload.get("hook_event_name") != "UserPromptSubmit":
         return None
     if payload.get("session_title"):
         return None
     title = title_from_prompt(payload.get("prompt"))
-    if title is None or (data_dir is not None and not claim(data_dir, payload.get("session_id"))):
+    if title is None or claimed(data_dir, payload.get("session_id")):
         return None
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": title}}
 
 
-def resume_text(records, name, ref):
-    """The SessionStart `resume` context for the holder of an online address: a resumed session keeps its session id
-    and its title but `ListAgents` gives it a new ref, and a hook cannot read the ref, so the model is told to
-    update the address. `name` and `ref` are the address's own."""
-    old = " [%s]" % ref if ref else ""
-    return ("This session was resumed. It holds the orchestrator address in %s as %s%s, but a resumed session gets a "
-            "new ref. Read your name and ref from the first line of ListAgents. If the ref differs from %s, run "
-            "`orch-inbox address rename --dir %s --token <your token> --name <name> --ref <ref, without brackets>` so "
-            "seats send to the live session. Your token is the one orch-boot printed; it is in your conversation or "
-            "your continuation."
-            % (records, name, old, ref or "the one on the address", records))
+def resume_text(records):
+    """The SessionStart `resume` context for the holder of an online address: a resumed session keeps its session id and
+    its title but `ListAgents` gives it a new ref, and a hook cannot read the ref, so the model is told to update the
+    address. The text is fixed apart from the records folder: the address's own name and ref are not echoed."""
+    return ("This session was resumed. It holds the orchestrator address in %s, but a resumed session gets a new ref. "
+            "Read your name and ref from the first line of ListAgents. If that ref differs from the `ref:` line of "
+            "`orch-inbox address get --dir %s`, run `orch-inbox address rename --dir %s --token <your token> --name "
+            "<name> --ref <ref, without brackets>` so seats send to the live session. Your token is the one orch-boot "
+            "printed; it is in your conversation or your continuation." % (records, records, records))

@@ -29,10 +29,11 @@ def main():
     except (ValueError, OSError):
         return 0
     data_dir = pointer.data_dir_for(None, os.environ, __file__)
-    out = sessiontitle.hook_output(payload, data_dir) if data_dir else None
+    out = sessiontitle.hook_output(payload, data_dir)  # no data dir: titled, with no once-only record
     if out is not None:
         json.dump(out, sys.stdout)
         sys.stdout.flush()
+        sessiontitle.claim(data_dir, payload.get("session_id"))
     return 0
 
 

@@ -60,15 +60,15 @@ class LibTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as data:
             payload = submit("go " + marker("[orc] d"), session_id="s1")
             self.assertIsNotNone(sessiontitle.hook_output(payload, data))
+            self.assertTrue(sessiontitle.claim(data, "s1"))
             self.assertIsNone(sessiontitle.hook_output(payload, data))  # the same session's later prompt
+            self.assertFalse(sessiontitle.claim(data, "s1"))
             self.assertIsNotNone(sessiontitle.hook_output(dict(payload, session_id="s2"), data))  # control: another one
-            self.assertIsNone(sessiontitle.hook_output(dict(payload, session_id="../x"), data))  # an id that names no file
+            self.assertFalse(sessiontitle.claim(data, "../x"))  # an id that names no file
 
     def test_resume_text_carries_the_rename_command(self):
-        text = sessiontitle.resume_text("/r/eff", "[orc] d", "abc123")
+        text = sessiontitle.resume_text("/r/eff")
         self.assertIn("orch-inbox address rename --dir /r/eff --token <your token>", text)
-        self.assertIn("[orc] d [abc123]", text)
-        self.assertIn("[orc] d", sessiontitle.resume_text("/r/eff", "[orc] d", None))
 
 
 class HookTests(unittest.TestCase):
@@ -86,6 +86,18 @@ class HookTests(unittest.TestCase):
         proc = self.run_hook(submit("go " + marker("[orc] d")))
         self.assertEqual(proc.returncode, 0)
         self.assertEqual(json.loads(proc.stdout)["hookSpecificOutput"]["sessionTitle"], "[orc] d")
+
+    def test_a_hook_with_no_data_dir_still_prints_the_title(self):
+        proc = subprocess.run([sys.executable, HOOK], input=json.dumps(submit("go " + marker("[orc] d"))),
+                              capture_output=True, text=True, timeout=30, env={"PATH": os.environ["PATH"], "HOME": "/nonexistent"})
+        self.assertIn('"sessionTitle": "[orc] d"', proc.stdout)
+
+    def test_a_title_that_was_never_printed_is_not_recorded(self):
+        payload = submit("go " + marker("[orc] d"), session_id="never")
+        self.assertIsNotNone(sessiontitle.hook_output(payload, self.data))
+        self.assertIsNotNone(sessiontitle.hook_output(payload, self.data))  # asking records nothing: only `claim` does
+        self.assertTrue(sessiontitle.claim(self.data, "never"))
+        self.assertIsNone(sessiontitle.hook_output(payload, self.data))
 
     def test_the_hook_titles_a_session_once(self):
         payload = submit("go " + marker("[orc] d"), session_id="once")

@@ -165,8 +165,8 @@ completed around it**.
    `<name> [<ref>]`,** the name and the `ref:` line together, and to the bare name only when the address has no ref. A
    bare name names whoever holds it now (it can pass to a later session or be shared by two); a ref pins the session
    that wrote the address, and a stale one errors instead of reaching someone else. A resumed session keeps its name
-   and gets a new ref, so the address's `<name> [<ref>]` can be one `ListAgents` no longer lists. **Then read
-   `ListAgents`: when the address you just re-read says `state: online` and exactly one live row has that exact name,
+   and gets a new ref, so the address's `<name> [<ref>]` can be one `ListAgents` no longer lists. **Only when the
+   send to `<name> [<ref>]` fails for that reason, read `ListAgents`: when the address you just re-read says `state: online` and exactly one live row has that exact name,
    send to the bare name** (the doorbell only points at an inbox file, and the inbox's token rules guard what is acted
    on) and say so in the report. Any other state, two or more rows with that name, or none: don't send; tell your
    human. The name changes when the

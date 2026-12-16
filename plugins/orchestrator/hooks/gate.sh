@@ -65,7 +65,10 @@ fi
 
 if [ "$mode" = title ]; then
     input=$(cat)
-    case $input in *orch-session-title=*) printf '%s' "$input" | exec python3 "$script" ;; esac
+    case $input in *orch-session-title=*) exec python3 "$script" <<EOF
+$input
+EOF
+    ;; esac
     exit 0
 fi
 
