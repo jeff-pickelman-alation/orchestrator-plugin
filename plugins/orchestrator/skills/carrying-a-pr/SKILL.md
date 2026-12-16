@@ -16,6 +16,8 @@ the forge specifics: the review channel (§ The review channel), the bot, the PR
 GitHub is the worked example throughout (§ GitHub commands); on another forge the same steps use its own API.
 
 When you hand the human a merge command or a hold at ready-to-merge, say "you" (or the maintainer's name for someone
+else), never "your partner": "partner" is this plugin's word for the human in agent-to-agent text. A line below that
+says "your partner" tells you what to do; say it to the human as "you".
 else), never "your partner": "partner" is this plugin's word for the human in agent-to-agent text.
 
 On GitHub, `orch-pr-watch` reads a PR as facts pinned to a head and is the watcher below. It works with no

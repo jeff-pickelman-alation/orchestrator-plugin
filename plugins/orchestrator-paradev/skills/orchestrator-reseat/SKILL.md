@@ -13,7 +13,9 @@ The successor goes online with a new token, closes your terminal and processes t
 **Core principle: once you write `reseating`, you are no longer the orchestrator.** Two sessions that both act on the
 inbox, the seats or the address is the failure this skill exists to prevent, and every rule below follows from it.
 
-When you tell the human something (a hold, a failed read-back, "safe to clear"), say "you", never "your partner", even where a line in this skill tells you to "tell your partner": "partner" is the plugin's word for the human in agent-to-agent text (`orchestrator` § Surfacing a decision).
+Say "you" to the human, never "your partner": "partner" is the plugin's word for the human in agent-to-agent text
+(`orchestrator` § Surfacing a decision). A line here that says "tell your partner" tells you what to do; say it to the
+human as "you".
 
 **REQUIRED BACKGROUND:** `orchestrator` § *The inbox and the address file* (tokens, epochs, `claim`/`done`), and
 `paradev-adapter` when you run a workspace operation beyond the two boot commands. This skill does not restate them.

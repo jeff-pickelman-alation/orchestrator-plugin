@@ -17,7 +17,10 @@ Names and titles can collide and change; workspace, terminal and pane ids don't.
 **REQUIRED BACKGROUND:** `orchestrator` § *Seat ownership* (the roster), § *One workspace per slice* (when to close
 out) and the replacement protocol. Re-seating **yourself** is `orchestrator-reseat`, not this skill.
 
-When you tell the human something (a `report:` line, a hold), say "you", never "your partner", even where a line in this skill tells you to "tell your partner": "partner" is the plugin's word for the human in agent-to-agent text (`orchestrator` § Surfacing a decision).
+Say "you" to the human, never "your partner": "partner" is the plugin's word for the human in agent-to-agent text
+(`orchestrator` § Surfacing a decision). A line here that says "tell your partner" tells you what to do; say it to the
+human as "you". A refusal's `partner: ! <command>` line is for you to read: show the human "type `! <command>` at the
+prompt".
 
 Every command here takes `--json` (on by default under an agent). Always pass `--local` to the `workspaces`, `agents`
 and `terminals` commands: a `workspaces create` without `--local` or `--host` makes a **cloud** workspace whenever the
