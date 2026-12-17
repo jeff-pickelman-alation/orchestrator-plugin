@@ -31,9 +31,9 @@ it was absent, the earlier value when there was one; a recorded 1h stays 1h and 
 record. A reset of both buckets also puts idleCompaction back, but only when the record says an apply of
 `--idle-compaction off` wrote the false, and while the file still holds it; a false the person added any other way
 stays, with a `note:`. The record also holds the folder's real path and inode: a record that names another
-folder (a worktree recreated at this path) is ignored with a `note:`, and the next write moves it to a sibling
-`prior-state.stale-<hash>.json` (never overwritten), saying so in a `note:`; nothing reads that file, a reset
-leaves it and `forget` removes it. A run that would create the record refuses
+folder (a worktree recreated at this path) is ignored with a `note:`, and the first apply that records this folder's
+state copies it to a sibling `prior-state.stale-<hash>.json` (never overwritten), saying so in a `note:`; nothing
+reads that file, a reset leaves it and `forget` removes it. A run that would create the record refuses
 (exit 1, before any write, `plan` included) a settings file whose managed keys the record could not hold (a TTL other than 5m or 1h, a
 non-boolean idleCompaction), naming the key and value; a run that makes no record (`unset` with none) is not affected. A record that is not
 this command's shape is refused. With no record it removes the TTL keys, prints a `note:` naming each key and value it

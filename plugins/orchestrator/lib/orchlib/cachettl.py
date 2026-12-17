@@ -11,9 +11,10 @@ conversation only and `subagentPromptCacheTtl` covers subagents, so each is its 
 The first `apply` on a folder records the prior state of the three keys this command manages (a small JSON file in the
 folder's backup directory) and which folder it was written for (real path and inode), and `unset` returns the
 folder to that record, so a setting the person made by hand before survives the reset. A record that names another
-folder (a worktree recreated at the same path) is ignored with a `note:`, and the next write moves it to a sibling
-`prior-state.stale-<hash>.json` (never overwritten) before it writes the new one. A settings file whose managed keys
-the record could not hold (a TTL other than 5m or 1h, a non-boolean `idleCompaction`) is refused by a run that would
+folder (a worktree recreated at the same path) is ignored with a `note:`, and the first apply that records this
+folder's state copies it to a sibling `prior-state.stale-<hash>.json` (never overwritten) before it writes the new one.
+A settings file whose managed keys the record could not hold (a TTL other than 5m or 1h, a non-boolean
+`idleCompaction`) is refused by a run that would
 make the record. The record also
 says whether an apply wrote `idleCompaction: false`; only then does a reset touch that key. `forget` removes a folder's
 record and the ones set aside beside it, for a folder already deleted (the path need not exist): a folder made later at

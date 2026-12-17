@@ -605,10 +605,10 @@ shows `write_5m=0`.
 -p`, subagents) and outlasts the seat. **Reset with `--ttl unset` unless this close-out deletes the folder**: when you
 retire or close a seat that recorded `cache-ttl=1h` (or a `1h` bucket) and its folder stays, and for a folder you keep
 for your partner. The first apply on a folder records what its keys held before, and the folder's path and inode (a
-folder recreated at that path usually has another inode, and its first write sets the old record aside); `unset` puts
-exactly that back, so a 1h your partner set by hand stays (a `note:` says so), and an `idleCompaction: false` your partner
-added by hand stays too (only one that an `--idle-compaction off` apply wrote goes). With no record it removes the TTL
-keys and prints a `note:` for each, which you read to your partner. By case:
+folder recreated at that path usually has another inode, and the first apply there that records the folder's state sets
+the old record aside); `unset` puts exactly that back, so a 1h your partner set by hand stays (a `note:` says so), and
+an `idleCompaction: false` your partner added by hand stays too (only one that an `--idle-compaction off` apply wrote
+goes). With no record it removes the TTL keys and prints a `note:` for each, which you read to your partner. By case:
 
 - **The seat is live** (its row has `worktree=`): read `worktree=` first and write it in your notes and continuation,
   since the retired row no longer has it. Reset with `--path` left to the row: `--ttl unset --dir <records> --seat
