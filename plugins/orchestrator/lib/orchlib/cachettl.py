@@ -16,8 +16,8 @@ folder (a worktree recreated at the same path) is ignored with a `note:`, and th
 the record could not hold (a TTL other than 5m or 1h, a non-boolean `idleCompaction`) is refused by a run that would
 make the record. The record also
 says whether an apply wrote `idleCompaction: false`; only then does a reset touch that key. `forget` removes a folder's
-record and the ones set aside beside it, for a folder about to be deleted: a folder made later at that path can get the
-same inode, and would read a record left behind as its own.
+record and the ones set aside beside it, for a folder already deleted (the path need not exist): a folder made later at
+that path can get the same inode, and would read a record left behind as its own.
 
 `check` is read-only: it tallies the newest session transcript of a folder, main conversation and subagents apart,
 counting each request once (a streamed message is logged more than once under one `message.id` and `requestId`).
@@ -42,8 +42,10 @@ def _ttl(value, flag):
     return value
 
 
-def _folder(path, env):
-    if not path or not os.path.isdir(path):
+def _folder(path, env, gone_ok=False):
+    """`path` made absolute; exit 2 when it is not a directory (with `gone_ok`, a path where nothing exists passes) or
+    covers every project."""
+    if not path or not (os.path.isdir(path) or (gone_ok and not os.path.exists(path))):
         raise address.BadInput("--path is not a directory: %s" % path)
     if config.too_broad_worktree(path, env):
         raise address.BadInput("--path covers every project (the home folder, the config folder, / or a folder above "
@@ -462,13 +464,25 @@ def _execute(p):
     return lines
 
 
+def _held(folder):
+    """`key=value` for each managed key `folder`'s settings file holds, or None when the file cannot be read."""
+    target = os.path.join(folder, settingsmerge.LOCAL_SETTINGS_REL)
+    try:
+        data = settingsmerge.parse_settings(target, settingsmerge.read_text(target))
+    except (settingsmerge.Refused, OSError):
+        return None
+    return ["%s=%s" % (k, json.dumps(data[k])) for k in settingsmerge.TTL_KEYS + (settingsmerge.IDLE_KEY,) if k in data]
+
+
 def forget(env, path):
     """The lines to print after removing `path`'s prior-state record and the records set aside beside it. Nothing in
-    the folder and no setting changes, so there is no plan or fingerprint: it is for a folder about to be deleted, since
-    a folder made later at that path can get the same inode and would read a record left behind as its own."""
-    folder = _folder(path, env)
+    the folder and no setting changes, so there is no plan or fingerprint. It is for a folder already deleted, which is
+    why `path` need not exist: a folder made later at that path can get the same inode and would read a record left
+    behind as its own. On a folder still there whose settings hold a managed key, a `note:` says that a later reset can
+    no longer put back what the record held."""
+    folder = _folder(path, env, gone_ok=True)
     record = record_path(env, folder)
-    lines = []
+    lines, record_removed = [], False
     for name in [record] + sorted(glob.glob(glob.escape(os.path.splitext(record)[0]) + ".stale-*.json")):
         try:
             os.unlink(name)
@@ -477,7 +491,22 @@ def forget(env, path):
         except OSError as exc:
             raise settingsmerge.WriteFailed("%s: %s" % (name, exc))
         lines.append("removed %s" % name)
+        record_removed = record_removed or name == record
+    if record_removed and os.path.isdir(folder):
+        lines.extend(_forget_note(folder))
     return lines or ["no record for %s" % folder]
+
+
+def _forget_note(folder):
+    held = _held(folder)
+    target = os.path.join(folder, settingsmerge.LOCAL_SETTINGS_REL)
+    if held is None:
+        return ["note: %s could not be read, so it may hold a key whose prior state a later `--ttl unset` can no "
+                "longer put back" % target]
+    if not held:
+        return []
+    return ["note: %s still holds %s; with the record gone, a later `--ttl unset` cannot put back what these keys "
+            "held before the first apply: it removes the TTL keys and leaves idleCompaction" % (target, ", ".join(held))]
 
 
 # ------------------------------------------------------------------------------------------------------- check

@@ -616,11 +616,13 @@ keys and prints a `note:` for each, which you read to your partner. By case:
   afterwards `--dir --seat` exits 3 and `cache-ttl=` is gone.
 - **The seat is already retired, and its folder stays:** `--path <worktree> --ttl unset` alone, with the `worktree=` you
   wrote down before retiring; the record is found by the folder.
-- **The close-out deletes the folder** (the usual archive): no reset; run `orch-cache-ttl forget --path <worktree>`
-  before the archive instead. It removes the folder's record and any set aside beside it and changes no setting, so it
-  is not one of the writes above and needs no plan or yes. A folder later made at that path can get the same inode, and
-  would read a record left behind as its own. A folder that is already gone cannot be reset or forgotten (`--path`
-  exits 2): its record stays, and a folder recreated there usually, not always, has another inode and sets it aside.
+- **The close-out deletes the folder** (the usual archive): no reset. Once the archive reports the folder deleted,
+  run `orch-cache-ttl forget --path <worktree>`, and the same for a folder already gone (`--path` need not exist). It
+  removes the folder's record and any set aside beside it and changes no setting, so it is not one of the writes above
+  and needs no plan or yes. A folder later made at that path can get the same inode, and would read a record left
+  behind as its own. An archive that fails or is called off leaves the folder and its setting: reset it as above
+  instead. Run on a folder still there, `forget` prints a `note:` naming the managed keys its settings hold, since a
+  later reset can no longer put back what the record held.
 - **Your own folder** (no row, often your partner's main checkout): the record in the backup folder under the Claude
   config dir is the trace, and you also write the folder and `cache-ttl=1h` under *In flight* in your continuation, so a
   re-seated session finds it. Reset at close-out, or name the folder in the final report as still on 1h.

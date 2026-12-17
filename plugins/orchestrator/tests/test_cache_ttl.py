@@ -5,6 +5,7 @@ Every test works in temp folders with an isolated git config and a temp Claude c
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -557,7 +558,6 @@ class ApplyTests(gitfix.GitCase):
         for name in ("repo", "other", "records"):
             full = os.path.join(self.tmp, name)
             if os.path.exists(full):
-                import shutil
                 shutil.rmtree(full)
 
     def test_a_managed_settings_file_that_appears_after_the_plan_makes_apply_refuse(self):
@@ -808,6 +808,34 @@ class ApplyTests(gitfix.GitCase):
         self.assertEqual(self.stale_files(path), [])
         self.assertEqual((slurp(os.path.join(path, REL)), sorted(os.listdir(path))), (settings, listing))
         self.assertEqual(cachettl.forget(os.environ, path), ["no record for %s" % os.path.abspath(path)])
+
+    def test_forget_removes_the_record_of_a_folder_already_deleted(self):
+        path, records = self.scene()
+        set_ttl(os.environ, path, "1h")
+        record = cachettl.record_path(os.environ, path)
+        self.assertTrue(os.path.exists(record))
+        shutil.rmtree(path)
+        self.assertEqual(cachettl.forget(os.environ, path), ["removed %s" % record])
+        self.assertFalse(os.path.exists(record))
+        self.assertEqual(cachettl.forget(os.environ, path), ["no record for %s" % path])
+
+    def test_forget_on_a_folder_still_there_notes_the_managed_keys_a_reset_can_no_longer_restore(self):
+        path, records = self.scene()
+        write_json(path, {"promptCacheTtl": "5m"})
+        set_ttl(os.environ, path, "1h")
+        notes = [ln for ln in cachettl.forget(os.environ, path) if ln.startswith("note: ")]
+        self.assertEqual(len(notes), 1, notes)
+        for part in ('promptCacheTtl="1h"', 'subagentPromptCacheTtl="1h"', "cannot put back"):
+            self.assertIn(part, notes[0])
+        write_json(path, {"theme": "dark"})  # no managed key: nothing is lost, so no note
+        self.write_record(path)
+        self.assertEqual([ln for ln in cachettl.forget(os.environ, path) if ln.startswith("note: ")], [])
+        with open(os.path.join(path, REL), "w", encoding="utf-8") as fh:
+            fh.write("{not json")
+        self.write_record(path)
+        notes = [ln for ln in cachettl.forget(os.environ, path) if ln.startswith("note: ")]
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn("could not be read", notes[0])
 
     def test_after_forget_a_folder_at_the_path_with_the_same_inode_starts_a_record_of_its_own(self):
         path, records = self.scene()
@@ -1218,7 +1246,8 @@ class CliTests(gitfix.GitCase):
                      ["plan", "--path", path, "--ttl", "1h", "--fingerprint", "0" * 64],
                      ["apply", "--path", path, "--ttl", "1h"], ["apply", "--path", path, "--ttl", "1h", "--fingerprint", ""],
                      ["apply", "--path", path, "--ttl", "1h", "--fingerprint", "abc"], ["bogus"], ["forget"],
-                     ["forget", "--path", os.path.join(self.tmp, "absent")]):
+                     ["forget", "--path", self.write(self.tmp, "a-file", "x\n")],
+                     ["forget", "--path", os.path.join(self.tmp, "home")]):
             with self.subTest(args=args):
                 proc = self.run_cli(*args)
                 self.assertEqual(proc.returncode, 2, proc.stderr)
@@ -1246,6 +1275,9 @@ class CliTests(gitfix.GitCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("removed ", proc.stdout)
         self.assertFalse(os.path.exists(cachettl.record_path(os.environ, path)))
+        absent = os.path.join(self.tmp, "absent")  # a folder already gone is what forget is for
+        proc = self.run_cli("forget", "--path", absent)
+        self.assertEqual((proc.returncode, proc.stdout), (0, "no record for %s\n" % absent), proc.stderr)
 
     def test_a_stale_fingerprint_is_exit_5_and_touches_nothing(self):
         path = self.repo()
