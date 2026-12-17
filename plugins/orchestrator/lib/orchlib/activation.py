@@ -3,8 +3,9 @@
 A session is *marked* when `<data dir>/active/<session id>` exists: the orchestrator's own session (`orch-boot`), a
 seat's session (recognised at its start, or marked by `orch-check-in` or `orch-mark`). A session that may be a seat
 but is not yet known to be one is *watched*: `<data dir>/watch/<session id>/` holds one entry per records folder
-(origin) whose roster row could be its own. `hooks/gate.sh` tests only for these paths, so a plain session starts no
-python per hook event. See docs/design.md § Which sessions the hooks act in.
+(origin) whose roster row could be its own. A self re-seat's predecessor, unmarked by its successor's `orch-boot`, keeps
+only `<data dir>/held/<session id>`, which the PreCompact hold alone reads (`hand_over`). `hooks/gate.sh` tests only for
+these paths, so a plain session starts no python per hook event. See docs/design.md § Which sessions the hooks act in.
 
 Nothing here parses arguments or exits: the bins and hooks do that.
 """
@@ -17,6 +18,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import time
 
 from orchlib import banner, config, migrations, pointer, prwatchstate, questioncount, roster, sessionstate
@@ -26,6 +28,8 @@ ACTIVE = "active"
 WATCH = "watch"
 CLAIM = "claim"
 SEAM = "seam"
+HELD = "held"
+HOLD_MINUTES = 60  # `hooks/gate.sh block`'s bound on a hand-over hold, mirrored here; tests/test_hook_gate.py keeps them equal
 WATCH_MAX_AGE = 86400
 LAUNCH_WINDOW = 900
 ENTRY_DEADLINE = 8  # a SessionStart stage that would begin later than this many seconds after the hook started is skipped
@@ -55,34 +59,91 @@ def is_marked(data_dir, session):
     return bool(path) and os.path.exists(path)
 
 
-def mark(data_dir, session, now=None):
-    """Mark `session`: None when marked, else a one-line reason. Never raises. The marker is created before anything
-    else (a concurrent last release re-tests it), then the session's watch is removed: marked wins."""
-    if not _valid(session):
-        return "bad session id"
-    directory = os.path.join(data_dir, ACTIVE)
+def _stamp(data_dir, name, session, stamp):
+    """Create or refresh `<data dir>/<name>/<session>`: 0600, never through a symlink, in a directory
+    `sessionstate.safe_dir` accepts, its mtime `stamp`. None when done, else a one-line reason. Never raises."""
+    directory = os.path.join(data_dir, name)
     try:
         if not sessionstate.safe_dir(directory):
             return "cannot use %s" % directory
-        fd = os.open(os.path.join(directory, session), os.O_CREAT | os.O_WRONLY | sessionstate.NOFOLLOW, 0o600)
+        path = os.path.join(directory, session)
+        fd = os.open(path, os.O_CREAT | os.O_WRONLY | sessionstate.NOFOLLOW, 0o600)
         os.close(fd)
-        stamp = time.time() if now is None else now
-        os.utime(os.path.join(directory, session), (stamp, stamp))
+        os.utime(path, (stamp, stamp))
     except OSError as exc:
         return exc.strerror or exc.__class__.__name__
+    return None
+
+
+def _remove(data_dir, name, session):
+    try:
+        os.remove(os.path.join(data_dir, name, session))
+    except OSError:
+        return False
+    return True
+
+
+def mark(data_dir, session, now=None):
+    """Mark `session`: None when marked, else a one-line reason. Never raises. The marker is created before anything
+    else (a concurrent last release re-tests it), then the session's hand-over hold record and its watch are removed:
+    marked wins."""
+    if not _valid(session):
+        return "bad session id"
+    reason = _stamp(data_dir, ACTIVE, session, time.time() if now is None else now)
+    if reason is not None:
+        return reason
+    _remove(data_dir, HELD, session)
     unwatch(data_dir, session)
     return None
 
 
 def unmark(data_dir, session):
-    path = marker_path(data_dir, session)
-    if not path:
+    """Switch the plugin's hooks off in `session`: remove its marker and any hand-over hold record (`hand_over`), so
+    `orch-unmark` also ends a predecessor's hold. True when either was removed."""
+    if not _valid(session):
+        return False
+    removed = _remove(data_dir, ACTIVE, session)
+    return _remove(data_dir, HELD, session) or removed
+
+
+def hand_over(data_dir, session):
+    """A self re-seat's predecessor stops being an orchestrator but keeps its auto-compaction hold: when `session` is
+    marked, write or refresh its hold record `held/<session>`, stamped with the real clock (the hold's start;
+    `hooks/gate.sh block` owns how long it lasts), then remove its marker. The record comes first, so the gate never
+    sees neither file while a hold stands; a record that cannot be written still removes the marker. An unmarked
+    session gets no record. True when the marker was removed."""
+    if not is_marked(data_dir, session):
+        return False
+    _stamp(data_dir, HELD, session, time.time())
+    return _remove(data_dir, ACTIVE, session)
+
+
+def held_live(data_dir, session, now=None):
+    """`session` has a hand-over hold record the gate honours: a regular file (never followed through a symlink) under
+    `HOLD_MINUTES` old, as `hooks/gate.sh block` tests it. For the seam notice's wording only: the gate decides."""
+    if not _valid(session):
         return False
     try:
-        os.remove(path)
+        st = os.lstat(os.path.join(data_dir, HELD, session))
     except OSError:
         return False
-    return True
+    return stat.S_ISREG(st.st_mode) and (time.time() if now is None else now) - st.st_mtime < HOLD_MINUTES * 60
+
+
+def soft_name(session):
+    """The soft record's file name under `seam/`: the context-seam hook claims it, and `hooks/gate.sh block` holds
+    only while it exists."""
+    return "%s.soft" % session
+
+
+def under_hold(data_dir, session):
+    """`session`'s records put it under the auto-compact hold, as `hooks/gate.sh block` reads them (the option and
+    the setting are the caller's): it is marked, or it is a self re-seat's predecessor with a live hold record
+    (`held_live`) and the soft record it claimed while marked. A predecessor that was never told while marked is not
+    held. For the seam notice's wording only: the gate decides."""
+    if is_marked(data_dir, session):
+        return True
+    return held_live(data_dir, session) and os.path.exists(os.path.join(data_dir, SEAM, soft_name(session)))
 
 
 def touch(data_dir, session, now=None):
@@ -382,13 +443,14 @@ def _prune_watch_dir(data_dir, name, now, origin_state):
 
 
 def prune(data_dir, now, keep, origin_state):
-    """Remove what has outlived its use; the count removed. Markers, `seam/` and `banner/` files older than
+    """Remove what has outlived its use; the count removed. Markers, `seam/`, `held/` and `banner/` files older than
     `sessionstate.PRUNE_AFTER` (except markers named in `keep`: the sessions online addresses name), watch
     directories past `WATCH_MAX_AGE` from their creation, watch entries whose `origin_state(origin)` is `closed` or
     `gone` (`unreadable` and anything else keeps the entry), and an emptied or entry-less directory. A session
     state file is removed only when the prune removes the last entry of an unmarked session's watch."""
     removed = _age_files(os.path.join(data_dir, ACTIVE), now, sessionstate.PRUNE_AFTER, keep=set(keep))
     removed += _age_files(os.path.join(data_dir, SEAM), now, sessionstate.PRUNE_AFTER)
+    removed += _age_files(os.path.join(data_dir, HELD), now, sessionstate.PRUNE_AFTER)
     removed += _age_files(os.path.join(data_dir, banner.DIR), now, sessionstate.PRUNE_AFTER)
     removed += _age_files(os.path.join(data_dir, CLAIM), now, WATCH_MAX_AGE)
     root = os.path.join(data_dir, WATCH)
@@ -758,10 +820,11 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
 
 def boot_lines(records, data_dir, session, before, env, cwd, now, ps=sessionstate.default_ps, live_seats=None):
     """What `orch-boot` prints about hook gating, after its header: the line saying this session is marked (or why
-    not), seeding of its state, the previous holder's unmark after a self re-seat, the stale resume pointer, and a note
-    when `records` is outside the records root. Marking is one `->` line when it fails, never an exception. A marked
-    session whose hooks read this data dir has its startup banner armed (`orchlib.banner`), with `live_seats` in its
-    status line; a banner that cannot be armed prints nothing, since it is only shown to the partner."""
+    not), seeding of its state, the previous holder's hand-over after a self re-seat (`hand_over`), the stale resume
+    pointer, and a note when `records` is outside the records root. Marking is one `->` line when it fails, never an
+    exception. A marked session whose hooks read this data dir has its startup banner armed (`orchlib.banner`), with
+    `live_seats` in its status line; a banner that cannot be armed prints nothing, since it is only shown to the
+    partner."""
     lines = []
     root = questioncount.records_root(env)
     if root is not None and os.path.dirname(os.path.realpath(records)) != root:
@@ -779,7 +842,7 @@ def boot_lines(records, data_dir, session, before, env, cwd, now, ps=sessionstat
         return lines + [off % reason]
     failed = seed(data_dir, session, cwd, env, now, ps=ps)
     if before and before.get("state") == "reseating" and before.get("session") and before["session"] != session:
-        unmark(data_dir, before["session"])  # a self re-seat: the old holder is no longer an orchestrator
+        hand_over(data_dir, before["session"])  # a self re-seat: the old holder is no longer an orchestrator
     stale = pointer.find(data_dir, cwd, config.home_dir(env))  # a successor that came through the pointer consumed it; this is a stale one
     if stale:
         pointer.remove(stale)

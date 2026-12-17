@@ -149,7 +149,8 @@ skill" table becomes the profile's role map.
 - **Auto-compact:** the hook words its warning from the actual auto-compact setting. It never claims "auto-compact is
   off" unless it is. In a marked session whose soft or hard notice has fired, auto-compaction is held off by a
   `PreCompact` hook (§ Which sessions the hooks act in): the notice that starts the hold says so, and the session
-  stops with `Prompt is too long` at its window instead of being summarised.
+  stops with `Prompt is too long` at its window instead of being summarised. A self re-seat's predecessor, no longer
+  marked, keeps that hold for a bounded time after the hand-over (the marker bullet there).
 
 ## Which sessions the hooks act in
 
@@ -175,7 +176,9 @@ orchestrator's nor a seat's. The hooks therefore start their Python only where t
   worktree or branch; any session for a row naming none) and past a holder that still runs only from the row's
   terminal or workspace (a re-seat's successor; a worktree or branch match comes from the current directory), so the session-state and question-form hooks keep its
   waiting-on-the-partner entry in the orchestrator's records folder: a seat's hooks rename that one file, and the
-  orchestrator's footer only lists its folder.
+  orchestrator's footer only lists its folder. In a self re-seat the successor's `orch-boot` unmarks the predecessor and
+  leaves it a hold record, `held/<session id>`, which only the `block` mode reads, so the predecessor's closing reply
+  is written from its own context; `hooks/gate.sh` bounds it.
 - **The watch** covers the gap before a seat can be marked. A seat's session starts before its roster row carries
   its terminal, so the one SessionStart dispatcher (`hooks/session_start.py`, ungated and synchronous: Claude Code
   waits for it before the first prompt's hooks) tests each `online` or `reseating` effort's roster for a row that

@@ -668,6 +668,8 @@ class BootMarkTests(BootHelpers):
         self.assertEqual(self.boot("--session", "D", "--data-dir", self.data, "--ref", "r").returncode, 0)
         self.assertFalse(self.marked("C"))  # the reseating holder's mark went
         self.assertTrue(self.marked("D"))
+        held = os.path.join(self.data, "held")
+        self.assertEqual(os.listdir(held), ["C"])  # only the reseating holder keeps a hold record
 
     def test_boot_session_id_address_accepts_marker_refuses(self):
         proc = self.boot("--session", "abc_1", "--data-dir", self.data)

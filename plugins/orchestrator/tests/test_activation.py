@@ -124,6 +124,110 @@ class MarkerTests(ActivationCase):
         self.assertFalse(os.path.exists(old))
         self.assertTrue(os.path.exists(new))
 
+    def test_hand_over_writes_the_hold_record_then_unmarks(self):
+        activation.mark(self.data, SID)
+        before = time.time()
+        self.assertTrue(activation.hand_over(self.data, SID))
+        self.assertFalse(activation.is_marked(self.data, SID))
+        held = os.path.join(self.data, activation.HELD, SID)
+        self.assertEqual(stat.S_IMODE(os.stat(held).st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(held)).st_mode), 0o700)
+        self.assertGreaterEqual(os.path.getmtime(held), before - 1)
+
+    def test_hand_over_refreshes_an_old_record(self):
+        activation.mark(self.data, SID)
+        held = os.path.join(self.data, activation.HELD, SID)
+        os.makedirs(os.path.dirname(held), mode=0o700)
+        open(held, "w").close()  # left over beside the marker: the hold must start at this hand-over, not that one
+        self.age(held, 3 * 3600)
+        activation.hand_over(self.data, SID)
+        self.assertGreater(os.path.getmtime(held), time.time() - 60)
+
+    def test_mark_and_unmark_remove_the_hold_record(self):
+        held = os.path.join(self.data, activation.HELD, SID)
+        activation.mark(self.data, SID)
+        activation.hand_over(self.data, SID)
+        self.assertTrue(os.path.exists(held))
+        self.assertIsNone(activation.mark(self.data, SID))  # marked wins
+        self.assertFalse(os.path.exists(held))
+        activation.hand_over(self.data, SID)
+        self.assertTrue(activation.unmark(self.data, SID))  # the record alone counts as removed
+        self.assertFalse(os.path.exists(held))
+        self.assertFalse(activation.unmark(self.data, SID))
+
+    def test_hand_over_of_an_unmarked_session_writes_nothing(self):
+        self.assertFalse(activation.hand_over(self.data, SID))
+        self.assertFalse(os.path.exists(os.path.join(self.data, activation.HELD)))
+        for bad in ("../x", "", "a" * 65, None):
+            self.assertFalse(activation.hand_over(self.data, bad), bad)
+        self.assertFalse(os.path.exists(os.path.join(self.data, activation.HELD)))
+
+    def test_hand_over_still_unmarks_when_the_record_cannot_be_written(self):
+        activation.mark(self.data, SID)
+        open(os.path.join(self.data, activation.HELD), "w").close()  # a file where the directory goes
+        self.assertTrue(activation.hand_over(self.data, SID))
+        self.assertFalse(activation.is_marked(self.data, SID))
+
+    def test_hand_over_never_writes_through_a_symlinked_held_dir(self):
+        activation.mark(self.data, SID)
+        elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(elsewhere)
+        os.symlink(elsewhere, os.path.join(self.data, activation.HELD))
+        self.assertTrue(activation.hand_over(self.data, SID))
+        self.assertEqual(os.listdir(elsewhere), [])
+        self.assertFalse(activation.is_marked(self.data, SID))
+
+    def hold_record(self, sid=SID, seconds=60):
+        held = os.path.join(self.data, activation.HELD, sid)
+        os.makedirs(os.path.dirname(held), mode=0o700, exist_ok=True)
+        open(held, "w").close()
+        self.age(held, seconds)
+        return held
+
+    def soft(self, sid=SID):
+        os.makedirs(os.path.join(self.data, activation.SEAM), exist_ok=True)
+        open(os.path.join(self.data, activation.SEAM, activation.soft_name(sid)), "w").close()
+
+    def test_held_live_is_a_regular_record_under_the_bound(self):
+        bound = activation.HOLD_MINUTES * 60
+        self.assertFalse(activation.held_live(self.data, SID, now=NOW))  # no record
+        self.hold_record(seconds=bound - 60)
+        self.assertTrue(activation.held_live(self.data, SID, now=NOW))
+        self.hold_record(seconds=bound + 1)
+        self.assertFalse(activation.held_live(self.data, SID, now=NOW))
+        for bad in ("../x", "", "a" * 65, None):
+            self.assertFalse(activation.held_live(self.data, bad, now=NOW), bad)
+
+    def test_held_live_never_counts_a_symlink_or_a_directory(self):
+        target = os.path.join(self.tmp, "fresh")
+        open(target, "w").close()
+        os.makedirs(os.path.join(self.data, activation.HELD), mode=0o700)
+        os.symlink(target, os.path.join(self.data, activation.HELD, SID))
+        self.assertFalse(activation.held_live(self.data, SID))
+        os.makedirs(os.path.join(self.data, activation.HELD, OTHER))
+        self.assertFalse(activation.held_live(self.data, OTHER))
+
+    def test_under_hold_is_marked_or_a_live_record_with_its_soft_record(self):
+        self.assertFalse(activation.under_hold(self.data, SID))
+        self.hold_record()
+        self.assertFalse(activation.under_hold(self.data, SID))  # never told while marked: no hold
+        self.soft()
+        self.assertTrue(activation.under_hold(self.data, SID))
+        self.hold_record(seconds=activation.HOLD_MINUTES * 60 + 1)
+        self.assertFalse(activation.under_hold(self.data, SID))  # past the bound
+        activation.mark(self.data, OTHER)
+        self.assertTrue(activation.under_hold(self.data, OTHER))  # marked: the notice claims the soft record
+        self.assertFalse(activation.under_hold(self.data, "../x"))
+
+    def test_prune_removes_old_hold_records(self):
+        for sid in (SID, OTHER):
+            activation.mark(self.data, sid)
+            activation.hand_over(self.data, sid)
+        self.age(os.path.join(self.data, activation.HELD, OTHER), sessionstate.PRUNE_AFTER + 10)
+        activation.prune(self.data, NOW, set(), lambda o: "online")
+        self.assertTrue(os.path.exists(os.path.join(self.data, activation.HELD, SID)))
+        self.assertFalse(os.path.exists(os.path.join(self.data, activation.HELD, OTHER)))
+
     def test_prune_removes_old_banner_flags(self):
         banner.arm(self.data, SID, "s")
         banner.arm(self.data, OTHER, "s")

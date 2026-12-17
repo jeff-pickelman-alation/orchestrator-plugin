@@ -1,9 +1,11 @@
 """Tests for the hooks' `gate.sh` files: which sessions start a hook's python. Each runs under `sh` and, when it is
 installed, `dash` (the Linux container's `/bin/sh`)."""
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -302,6 +304,195 @@ class BlockModeTests(GateCase):
             proc = self.run_gate(shell, CORE_GATE, "block", self.script, env=self.env(), stdin=self.MAIN)
             self.assertEqual(proc.returncode, 2)
             self.assertFalse(self.ran())
+        self.each(go)
+
+
+class HandOverHoldTests(GateCase):
+    """A self re-seat's predecessor keeps its PreCompact hold after the successor's `orch-boot` unmarks it, for the
+    gate's bounded time, and gains nothing else: the boot runs through `activation.boot_lines`, the decision through
+    `gate.sh`."""
+
+    SUCCESSOR = "99999999-8888-7777-6666-555555555555"
+    MAIN = BlockModeTests.MAIN
+
+    def soft(self, sid=SID):
+        os.makedirs(os.path.join(self.data, "seam"), exist_ok=True)
+        open(os.path.join(self.data, "seam", sid + ".soft"), "w").close()
+
+    def successor_boots(self, state="reseating", predecessor=SID):
+        from orchlib import activation
+        before = {"state": state, "session": predecessor}
+        env = {"HOME": self.tmp, "CLAUDE_PLUGIN_DATA": self.data}
+        activation.boot_lines(self.tmp, self.data, self.SUCCESSOR, before, env, self.tmp, time.time(),
+                              ps=lambda *a, **k: None)
+        return activation
+
+    def held_path(self, sid=SID):
+        return os.path.join(self.data, "held", sid)
+
+    def block(self, shell, env=None, stdin=None):
+        return self.run_gate(shell, CORE_GATE, "block", env=env or self.env(), stdin=stdin or self.MAIN)
+
+    def test_predecessor_past_soft_stays_held_after_successor_boot(self):
+        self.mark()
+        self.soft()
+        activation = self.successor_boots()
+        self.assertFalse(activation.is_marked(self.data, SID))  # no longer an orchestrator
+        self.assertTrue(activation.is_marked(self.data, self.SUCCESSOR))
+
+        def go(shell):
+            proc = self.block(shell)
+            self.assertEqual(proc.returncode, 2, proc.stderr)
+            self.assertIn("auto-compaction", proc.stderr)
+        self.each(go)
+
+    def held_after_boot(self):
+        """A held predecessor, its record on disk and its hold proved (the positive control every negative here needs)."""
+        self.mark()
+        self.soft()
+        self.successor_boots()
+        self.assertTrue(os.path.isfile(self.held_path()))
+        for shell in SHELLS:
+            self.assertEqual(self.block(shell).returncode, 2, shell)
+
+    def age_record(self, minutes):
+        old = time.time() - minutes * 60
+        os.utime(self.held_path(), (old, old))
+
+    def test_hold_stands_at_58_minutes_and_ends_at_61(self):
+        self.held_after_boot()
+        self.age_record(58)
+
+        def inside(shell):
+            self.assertEqual(self.block(shell).returncode, 2)
+        self.each(inside)
+        self.age_record(61)
+
+        def outside(shell):
+            self.assertEqual(self.block(shell).returncode, 0)
+        self.each(outside)
+
+    @staticmethod
+    def hold_seconds(gate_text):
+        """The hold's bound in seconds, read from the one `find` line that ages the record; None unless exactly one."""
+        bounds = re.findall(r'find "\$d/held/\$s" -prune -type f -mmin -(\d+) ', gate_text)
+        return int(bounds[0]) * 60 if len(bounds) == 1 else None
+
+    def test_the_bound_equals_the_hand_over_close_window(self):
+        sys.path.insert(0, os.path.join(PLUGINS, "orchestrator-paradev", "lib"))
+        try:
+            import screens
+        finally:
+            sys.path.pop(0)
+        with open(CORE_GATE) as fh:
+            text = fh.read()
+        from orchlib import activation
+        self.assertEqual(self.hold_seconds(text), screens.HANDOVER_MAX_AGE)
+        self.assertEqual(activation.HOLD_MINUTES * 60, screens.HANDOVER_MAX_AGE)
+        # planted: another bound, a reworded age test, and a second find line all fail the check
+        self.assertNotEqual(self.hold_seconds(text.replace("-mmin -60 ", "-mmin -30 ")), screens.HANDOVER_MAX_AGE)
+        self.assertIsNone(self.hold_seconds(text.replace("-type f -mmin -60 ", "-type f -newer x ")))
+        line = 'find "$d/held/$s" -prune -type f -mmin -60 '
+        self.assertIsNone(self.hold_seconds(text + "\n" + line))
+
+    def test_a_predecessor_not_marked_at_the_boot_gets_no_hold(self):
+        self.soft()
+        self.successor_boots()
+        self.assertFalse(os.path.exists(self.held_path()))
+
+        def go(shell):
+            self.assertEqual(self.block(shell).returncode, 0)
+        self.each(go)
+
+    def test_no_hold_record_without_a_reseating_address(self):
+        self.mark()
+        self.soft()
+        for state in ("online", "closed", None):
+            self.successor_boots(state=state)
+            self.assertFalse(os.path.exists(self.held_path()), state)
+
+    def test_held_predecessor_before_its_soft_notice_is_not_held(self):
+        self.held_after_boot()
+        os.remove(os.path.join(self.data, "seam", SID + ".soft"))
+
+        def go(shell):
+            self.assertEqual(self.block(shell).returncode, 0)
+        self.each(go)
+
+    def test_held_predecessor_respects_option_off_and_subagent(self):
+        self.held_after_boot()
+        for shell in SHELLS:
+            off = self.block(shell, env=self.env(CLAUDE_PLUGIN_OPTION_AUTOCOMPACT_HOLD="false"))
+            self.assertEqual(off.returncode, 0, shell)
+            sub = self.block(shell, stdin='{"session_id":"%s","agent_id":"ab12"}' % SID)
+            self.assertEqual(sub.returncode, 0, shell)
+
+    def test_another_sessions_hold_record_does_not_hold(self):
+        self.soft()
+        os.makedirs(os.path.join(self.data, "held"))
+        open(self.held_path(self.SUCCESSOR), "w").close()
+
+        def go(shell):
+            self.assertEqual(self.block(shell).returncode, 0)
+        self.each(go)
+
+    def test_only_a_fresh_regular_file_holds(self):
+        self.soft()
+        held = os.path.join(self.data, "held")
+        os.makedirs(os.path.join(held, SID))  # a directory with a fresh child
+        open(os.path.join(held, SID, "child"), "w").close()
+        old = time.time() - 3 * 3600
+        os.utime(os.path.join(held, SID), (old, old))
+
+        def go(shell):
+            self.assertEqual(self.block(shell).returncode, 0)
+        self.each(go)
+        shutil.rmtree(os.path.join(held, SID))
+        target = os.path.join(self.tmp, "target")
+        open(target, "w").close()
+        os.symlink(target, os.path.join(held, SID))  # a fresh symlink to a fresh file
+        self.each(go)
+
+    def test_without_find_the_hold_fails_open_and_quiet(self):
+        self.held_after_boot()
+        tools = os.path.join(self.tmp, "tools")
+        os.makedirs(tools)
+        for name in ("cat", "grep"):
+            os.symlink(shutil.which(name), os.path.join(tools, name))
+
+        def go(shell):
+            proc = subprocess.run([shutil.which(shell), CORE_GATE, "block"], input=self.MAIN, capture_output=True,
+                                  text=True, env=dict(self.env(), PATH=tools), timeout=30)
+            self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+        self.each(go)
+
+    def test_held_predecessor_starts_no_other_hook(self):
+        self.held_after_boot()
+        for mode in ("marked", "seam", "state"):
+            def go(shell, mode=mode):
+                proc = self.run_gate(shell, CORE_GATE, mode, self.script, env=self.env())
+                self.assertEqual(proc.returncode, 0)
+                self.assertFalse(self.ran(), mode)
+            self.each(go)
+        paradev = os.path.join(self.tmp, "plugins", "data", "orchestrator-paradev-m")
+        os.makedirs(paradev)
+        os.symlink(self.data, os.path.join(self.tmp, "plugins", "data", "orchestrator-m"))
+
+        def go_paradev(shell):
+            proc = self.run_gate(shell, PARADEV_GATE, "marked", self.script,
+                                 env={"CLAUDE_PLUGIN_DATA": paradev, "CLAUDE_CODE_SESSION_ID": SID})
+            self.assertEqual(proc.returncode, 0)
+            self.assertFalse(self.ran())
+        self.each(go_paradev)
+
+    def test_unmark_ends_the_hold(self):
+        self.held_after_boot()
+        from orchlib import activation
+        self.assertTrue(activation.unmark(self.data, SID))
+        self.assertFalse(os.path.exists(self.held_path()))
+
+        def go(shell):
+            self.assertEqual(self.block(shell).returncode, 0)
         self.each(go)
 
 

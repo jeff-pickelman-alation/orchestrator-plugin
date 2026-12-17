@@ -5,9 +5,16 @@
 #   seam    run when marked, or when the option seam_all_sessions is true
 #   state   run when marked, or when the session is watched (<data dir>/watch/<session id>/ exists)
 #   block   no script: the PreCompact hold. Exit 2 (Claude Code then skips the auto-compaction) when this session is
-#           marked and its soft seam notice has fired (<data dir>/seam/<session id>.soft exists), the option
-#           autocompact_hold is not false, and the compaction is not a subagent's (its stdin names a string agent_id).
-#           It never starts python: it runs before every model call once past the compaction threshold.
+#           marked, or is a self re-seat's predecessor whose hold record (<data dir>/held/<session id>, written by its
+#           successor's orch-boot as it unmarks it) is under 60 minutes old; and its soft seam notice has fired
+#           (<data dir>/seam/<session id>.soft exists), the option autocompact_hold is not false, and the compaction
+#           is not a subagent's (its stdin names a string agent_id). The 60 minutes keep the predecessor's closing
+#           reply out of a summary and equal the hand-over window in which its successor closes its terminal
+#           (orchestrator-paradev screens.HANDOVER_MAX_AGE); after them the pane is a plain session's. The seam
+#           notice words its hold from activation.HOLD_MINUTES; tests/test_hook_gate.py holds the three equal. Only a
+#           regular file counts, aged by its own mtime through find; a find that is missing or fails prints nothing,
+#           so it never holds. No other mode reads held/. It never starts python: it runs before every model call
+#           once past the compaction threshold.
 #   banner  run when `orch-boot` has armed this session's startup banner (<data dir>/banner/<session id> exists). It
 #           runs after every Bash call, so it never starts python without the flag.
 # The data dir is $CLAUDE_PLUGIN_DATA and the session id $CLAUDE_CODE_SESSION_ID, both in every hook's environment.
@@ -56,7 +63,12 @@ fi
 
 if [ "$mode" = block ]; then
     named || exit 0
-    [ -e "$d/active/$s" ] && [ -e "$d/seam/$s.soft" ] || exit 0
+    [ -e "$d/seam/$s.soft" ] || exit 0
+    if [ ! -e "$d/active/$s" ]; then
+        [ -e "$d/held/$s" ] || exit 0
+        # find prints the path only for a regular file under 60 minutes old (find's exit status says nothing of that).
+        [ -n "$(find "$d/held/$s" -prune -type f -mmin -60 2>/dev/null)" ] || exit 0
+    fi
     opt_is "$CLAUDE_PLUGIN_OPTION_AUTOCOMPACT_HOLD" false && exit 0
     # A subagent's compaction carries the parent's session id and a string agent_id; a main session's has no such key.
     input=$(cat)

@@ -82,9 +82,10 @@ Setup no longer turns auto-compact off. The plugin holds auto-compaction off onl
 (option `autocompact_hold`, on by default), and only after the session's soft context-seam notice has told it to write
 its continuation. Before that notice Claude Code compacts as it always does. After it, an automatic compaction is
 refused, so at its window the session stops with `Prompt is too long` instead of being summarised; a manual `/compact`
-still works. Every other session keeps Claude Code's auto-compact. State this to the person in those terms, and that
-on a 200k window with the default tiers the notice never fires, so the hold never engages there (lower `seam_soft` and
-`seam_hard` in `/plugin configure` to use it).
+still works. After a self re-seat the replaced orchestrator keeps the hold for a bounded time (`docs/reference.md`
+§ What each hook reads and stores), so its closing reply is not summarised. Every other session keeps Claude Code's
+auto-compact. State this to the person in those terms, and that on a 200k window with the default tiers the notice never
+fires, so the hold never engages there (lower `seam_soft` and `seam_hard` in `/plugin configure` to use it).
 
 Then run `orch-migrate list autocompact-global` (a bare `list` also prints the two `allow-rules-*` lines, which belong to `orc-settings`: do not relay them). When it prints `autocompact-global: pending`, an earlier setup (or the person) turned
 auto-compact off in the user settings (so off everywhere a project's own settings do not turn it on), which the plugin no longer does. Say where the value is set (the `where:` or

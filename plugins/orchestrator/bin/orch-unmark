@@ -2,11 +2,12 @@
 """orch-unmark [--session <id>] [--data-dir <dir>]
 
 Remove this session's mark (`orch-mark`), so the plugin's hooks stop acting in it: the context-seam notice, the
-question hooks and, with the Paradev preset, the close guard. Its own command, kept out of every pre-allowed list, so
+question hooks and, with the Paradev preset, the close guard. A self re-seat's predecessor has no mark, only a
+hand-over hold record that keeps auto-compaction held for a while (`hooks/gate.sh`, mode `block`): this removes that too. Its own command, kept out of every pre-allowed list, so
 it asks before it runs: a session talked into it would otherwise switch those hooks off unseen. The session defaults
 to $CLAUDE_CODE_SESSION_ID; when that is set, a `--session` naming another session is bad input.
 
-  removed: <id> | not marked: <id>
+  removed: <id> (a mark or a hold record went) | not marked: <id>
 
 Exit 0; 2 for bad input (one line on stderr), including a data dir that cannot be found.
 """

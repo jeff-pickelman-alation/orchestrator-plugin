@@ -1,6 +1,7 @@
 """Tests for the context-seam hook and the orchlib helpers it uses."""
 import json
 import os
+import time
 import shutil
 import stat
 import subprocess
@@ -16,7 +17,7 @@ FIXTURES = os.path.join(HERE, "fixtures", "transcripts")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
-from orchlib import config, handhook
+from orchlib import config, contextseam, handhook
 
 with open(os.path.join(PLUGIN, ".claude-plugin", "plugin.json"), encoding="utf-8") as _fh:
     _CFG = json.load(_fh)["userConfig"]
@@ -421,6 +422,45 @@ class HoldTests(HookCase):
         self.assertFalse(self.soft_record())
         self.assertTrue(text.startswith(SOFT_PREFIX))
 
+    def held_predecessor(self, minutes=1):
+        directory = os.path.join(self.data, "held")
+        os.makedirs(directory, exist_ok=True)
+        path = os.path.join(directory, self.session)
+        open(path, "w").close()
+        old = time.time() - minutes * 60
+        os.utime(path, (old, old))
+        os.makedirs(os.path.join(self.data, "seam"), exist_ok=True)
+        open(os.path.join(self.data, "seam", self.session + ".soft"), "w").close()
+
+    def test_held_predecessor_with_seam_all_sessions_says_held(self):
+        self.held_predecessor()
+        self.configure(soft=100000, hard=300000)
+        self.env_extra["CLAUDE_PLUGIN_OPTION_SEAM_ALL_SESSIONS"] = "true"
+        self.write_json(os.path.join(self.cfg_dir, "settings.json"), {"autoCompactEnabled": True})
+        text, system = self.both(self.fire(100000))
+        self.assertIn(self.HELD, text)
+        self.assertNotIn("is now held off", system)  # its hold was announced while it was marked
+
+    def test_live_record_without_a_soft_record_says_on(self):
+        self.held_predecessor()
+        os.remove(os.path.join(self.data, "seam", self.session + ".soft"))  # never told while it was marked
+        self.configure(soft=100000, hard=300000)
+        self.env_extra["CLAUDE_PLUGIN_OPTION_SEAM_ALL_SESSIONS"] = "true"
+        self.write_json(os.path.join(self.cfg_dir, "settings.json"), {"autoCompactEnabled": True})
+        text, system = self.both(self.fire(100000))
+        self.assertIn("Auto-compact is on", text)
+        self.assertNotIn(self.HELD, text + system)
+        self.assertFalse(self.soft_record())  # an unmarked session is never claimed into a hold
+
+    def test_predecessor_past_the_hold_says_on(self):
+        self.held_predecessor(minutes=61)
+        self.configure(soft=100000, hard=300000)
+        self.env_extra["CLAUDE_PLUGIN_OPTION_SEAM_ALL_SESSIONS"] = "true"
+        self.write_json(os.path.join(self.cfg_dir, "settings.json"), {"autoCompactEnabled": True})
+        text, system = self.both(self.fire(100000))
+        self.assertIn("Auto-compact is on", text)
+        self.assertNotIn(self.HELD, text + system)
+
     def test_soft_emission_claims_soft_record(self):
         self.mark()
         self.configure(soft=100000, hard=300000)
@@ -722,6 +762,90 @@ class HandHookFindTests(unittest.TestCase):
         with open(broken, "w", encoding="utf-8") as fh:
             fh.write("{not json")
         self.assertEqual(handhook.find([broken, os.path.join(tmp, "missing.json")]), [])
+
+
+class ContextSeamLibTests(unittest.TestCase):
+    """`orchlib.contextseam` called in process: the cheapest layer for the token count, the marker claim, the hold's
+    early exits and `run`'s gates before any marker is written."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.manifest = os.path.join(PLUGIN, ".claude-plugin", "plugin.json")
+        self.emitted = []
+
+    def emit(self, *args):
+        self.emitted.append(args)
+
+    def transcript(self, entries, pad=0):
+        path = os.path.join(self.tmp, "t.jsonl")
+        with open(path, "w", encoding="utf-8") as fh:
+            for entry in entries:
+                fh.write(json.dumps(entry) + "\n")
+            fh.write(("x" * 80 + "\n") * pad)
+        return path
+
+    def test_context_tokens_reads_the_newest_main_assistant_entry(self):
+        side = dict(assistant(900000), isSidechain=True)
+        synthetic = assistant(800000)
+        synthetic["message"]["model"] = "<synthetic>"
+        empty = assistant(0)
+        path = self.transcript([assistant(1000), assistant(123456), side, synthetic, empty])
+        self.assertEqual(contextseam.context_tokens(path), 123456)
+        self.assertIsNone(contextseam.context_tokens(os.path.join(self.tmp, "missing.jsonl")))
+        self.assertIsNone(contextseam.context_tokens(self.transcript([{"type": "user"}])))
+
+    def test_context_tokens_falls_back_to_the_whole_file_past_the_tail(self):
+        path = self.transcript([assistant(150000)], pad=contextseam.TAIL_BYTES // 81 + 10)
+        self.assertGreater(os.path.getsize(path), contextseam.TAIL_BYTES)
+        self.assertEqual(contextseam.context_tokens(path), 150000)
+
+    def test_claim_marker_claims_once_and_never_without_a_folder(self):
+        state = os.path.join(self.tmp, "seam")
+        self.assertTrue(contextseam.claim_marker(state, "s.5"))
+        self.assertFalse(contextseam.claim_marker(state, "s.5"))
+        self.assertFalse(contextseam.claim_marker(None, "s.6"))
+
+    def test_hold_applies_needs_a_data_dir_the_option_and_a_setting_not_off(self):
+        env = {"CLAUDE_PLUGIN_OPTION_AUTOCOMPACT_HOLD": "false"}
+        self.assertFalse(contextseam.hold_applies(env, self.tmp, "s", self.manifest, True))
+        self.assertFalse(contextseam.hold_applies({}, None, "s", self.manifest, True))
+        self.assertFalse(contextseam.hold_applies({}, self.tmp, "s", self.manifest, False))
+        self.assertFalse(contextseam.hold_applies({}, self.tmp, "s", self.manifest, True))  # not marked, not held
+
+    def test_compaction_sentence_names_each_state(self):
+        self.assertIn("held off", contextseam.compaction_sentence("held"))
+        self.assertIn("Auto-compact is off", contextseam.compaction_sentence(False))
+        self.assertIn("Auto-compact is on", contextseam.compaction_sentence(True))
+        self.assertIn("could not be determined", contextseam.compaction_sentence(None))
+
+    def test_hook_beside_a_broken_or_older_lib_exits_0_silently(self):
+        for name, module in (("older", None), ("exiting", "raise SystemExit(3)\n")):
+            root = os.path.join(self.tmp, name)
+            os.makedirs(os.path.join(root, "hooks"))
+            os.makedirs(os.path.join(root, "lib", "orchlib"))
+            open(os.path.join(root, "lib", "orchlib", "__init__.py"), "w").close()  # older: no contextseam at all
+            if module is not None:
+                with open(os.path.join(root, "lib", "orchlib", "contextseam.py"), "w") as fh:
+                    fh.write(module)
+            shutil.copy(HOOK, os.path.join(root, "hooks", "context_seam.py"))
+            env = dict(os.environ, CLAUDE_PLUGIN_ROOT=root, CLAUDE_PLUGIN_DATA=os.path.join(self.tmp, "data"))
+            proc = subprocess.run([sys.executable, os.path.join(root, "hooks", "context_seam.py")],
+                                  input='{"session_id": "s"}', stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  universal_newlines=True, env=env, timeout=30)
+            self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""), name)
+
+    def test_run_writes_nothing_for_a_subagent_or_with_the_warning_off(self):
+        data = os.path.join(self.tmp, "data")
+        path = self.transcript([assistant(10 ** 6)])
+        payload = {"session_id": "s", "transcript_path": path, "cwd": self.tmp, "agent_id": "a1"}
+        env = {"CLAUDE_PLUGIN_DATA": data, "HOME": self.tmp}
+        self.assertEqual(contextseam.run(payload, env, self.manifest, self.emit), 0)
+        del payload["agent_id"]
+        env["CLAUDE_PLUGIN_OPTION_SEAM_WARN_ENABLED"] = "false"
+        self.assertEqual(contextseam.run(payload, env, self.manifest, self.emit), 0)
+        self.assertEqual(self.emitted, [])
+        self.assertFalse(os.path.exists(data))
 
 
 if __name__ == "__main__":
