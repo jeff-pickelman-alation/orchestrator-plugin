@@ -122,8 +122,8 @@ older plugin version refuses `orch-close --archive` for a workspace already name
 **Tier 1: one session, no extras.** Works with no repo profile, no Superset and no second session.
 
 - The hook reads the session's context size after each tool call. At the soft tier it tells the session to write its
-  continuation and start no new work. At the hard tier it tells it to stop at the next boundary and print the
-  continuation's path last.
+  continuation, start no new work and end its reply on the continuation's path. At the hard tier it tells it to stop at
+  the next boundary and print the continuation's path last.
 - The `context-continuation` skill covers what a continuation holds, when to write it, how to validate it cold
   (`orch-continuation-lint`), and how to `/clear` and resume. After a human `/clear`, a `SessionStart` hook injects
   the continuation path, so the new session reads it without a paste.
@@ -164,11 +164,11 @@ The command above follows `stable`, a branch that moves only when a release is a
 last release, and an install that follows `main` (the command without `#stable`, which earlier versions of this README
 gave) gets them unreviewed. Nothing reaches such an install to make it switch.
 
-**Switching an existing install.** First count the config directories that declare the marketplace and share one
-plugins folder (the default `~/.claude`, plus any `CLAUDE_CONFIG_DIR` directory whose `plugins/` is a link to it or that
-uses the same `CLAUDE_CODE_PLUGIN_CACHE_DIR`). To check one, look for the marketplace under `extraKnownMarketplaces`:
-`grep -A2 '"extraKnownMarketplaces"' "<dir>/settings.json"`. A project's `.claude/settings.json` or
-`.claude/settings.local.json` can declare it too.
+**Switching an existing install.** First count the settings files that declare the marketplace and share one
+plugins folder: a config directory's `settings.json` (the default `~/.claude`, plus any `CLAUDE_CONFIG_DIR` directory
+whose `plugins/` is a link to it or that uses the same `CLAUDE_CODE_PLUGIN_CACHE_DIR`), and a project's
+`.claude/settings.json` and `.claude/settings.local.json`; a project declaration counts. To check one, look for the
+marketplace under `extraKnownMarketplaces`: `grep -A8 '"extraKnownMarketplaces"' "<file>"` on each of those files.
 
 - **More than one declares it: run this with no Claude session running.** A session that starts while its config
   directory's declaration differs from the shared plugins folder's record rewrites the record to its own declaration,
@@ -179,12 +179,18 @@ uses the same `CLAUDE_CODE_PLUGIN_CACHE_DIR`). To check one, look for the market
   later, so run no `/reload-plugins`, marketplace command or `/plugin` update in an open session until it restarts, and
   restart any whose plugins show "failed to load".
 
-1. In every `settings.json` that declares the marketplace, add `"ref": "stable"` to
+1. In every settings file from the count above that declares the marketplace, add `"ref": "stable"` to
    `extraKnownMarketplaces.orchestrator-marketplace.source`. Do not run `claude plugin marketplace update` yet: until
    the record is re-pointed it fails ("Marketplace 'orchestrator-marketplace' not found") and that directory's plugins
    fail to load.
 2. Run `claude plugin marketplace add https://github.com/ryan-mcginty/orchestrator-plugin.git#stable` once, from any
    one of those config directories. It re-clones on `stable` and keeps the installs, options and data.
+3. Read it back from each config directory you counted: `claude plugin marketplace list --json` shows `"ref": "stable"`
+   on the `orchestrator-marketplace` entry once the record and that directory's declaration both follow `stable` (probed
+   with Claude Code 2.1.348; a record that follows `main` has no `ref` key). An empty list or a missing entry means that
+   directory's declaration and the record disagree (observed, not documented): fix the declaration from step 1, and do
+   not run `claude plugin marketplace remove`. A project's own `.claude/` declaration is not shown by this command, so
+   check those files with the grep above.
 
 (Steps 1 and 2 probed with no session running, Claude Code 2.1.337 and 2.1.341; the open-session advice is reasoned
 from the docs, not probed.) **Do not run `claude plugin marketplace remove` to switch.** It

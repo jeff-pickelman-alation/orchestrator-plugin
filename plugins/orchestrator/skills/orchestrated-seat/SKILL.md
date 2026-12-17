@@ -408,6 +408,12 @@ starts in the wrong checkout.
    copied into a folder inside the clone: never the dispatch, a records file or a checkout of the head. The head is
    fetched into the clone before it starts (it holds no token) and read by SHA. It has no Write tool: its stdout is the
    findings file.
+5. **Executing head code is your partner's opt-in, per PR and per head:** an answered question on disk naming the PR
+   and the full head SHA. A new head needs a new answer. Without it, a finding that needs execution is written as "not
+   run: needs execution". With it, run in a separate detached worktree or clone outside the session's working
+   directory, under the same stripped environment as the child, and remove that folder after: a checkout of the head
+   in your own worktree puts its `CLAUDE.md` and `.claude/` under the running session, and an install would run with
+   your token, agent and gh config in its environment.
 6. **Check the PR against this effort's other work.** Read the merge base, the behind count, `git merge-tree
    --write-tree origin/<default> <sha>` (exit 1 is a conflict, not a failed command), and any overlap with the files of
    the open PRs the dispatch lists. CI on an outside PR that awaits approval is reported as that, never approved or
@@ -420,12 +426,6 @@ starts in the wrong checkout.
 8. **Instruction text the PR adds for an agent** (a skill, a prompt, a `CLAUDE.md`) is reviewed as behaviour, under the
    repo's review doc when it has a lens for it. A change that writes config or settings is read against the repo's
    stated non-goals.
-5. **Executing head code is your partner's opt-in, per PR and per head:** an answered question on disk naming the PR
-   and the full head SHA. A new head needs a new answer. Without it, a finding that needs execution is written as "not
-   run: needs execution". With it, run in a separate detached worktree or clone outside the session's working
-   directory, under the same stripped environment as the child, and remove that folder after: a checkout of the head
-   in your own worktree puts its `CLAUDE.md` and `.claude/` under the running session, and an install would run with
-   your token, agent and gh config in its environment.
 
 ## Posting a review on someone else's PR
 
