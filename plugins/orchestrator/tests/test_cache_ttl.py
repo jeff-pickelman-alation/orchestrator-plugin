@@ -853,6 +853,34 @@ class ApplyTests(gitfix.GitCase):
         self.assertIn("not removed: %s" % stuck, str(caught.exception))
         self.assertEqual((os.path.exists(record), os.path.exists(later), os.path.isdir(stuck)), (False, False, True))
 
+    def test_forget_with_a_records_folder_waits_for_the_records_lock(self):
+        path, records = self.scene()
+        set_ttl(os.environ, path, "1h")
+        record = cachettl.record_path(os.environ, path)
+        done, held, release = threading.Event(), threading.Event(), threading.Event()
+
+        def holder():
+            with cachettl.address.locked(records):
+                held.set()
+                release.wait(10)
+
+        def runner():
+            cachettl.forget(os.environ, path, records)
+            done.set()
+
+        h = threading.Thread(target=holder)
+        h.start()
+        self.assertTrue(held.wait(10))
+        r = threading.Thread(target=runner)
+        r.start()
+        self.assertFalse(done.wait(0.5))  # blocked on the lock an apply with --dir would hold
+        self.assertTrue(os.path.exists(record))
+        release.set()
+        h.join(10)
+        r.join(10)
+        self.assertTrue(done.is_set())
+        self.assertFalse(os.path.exists(record))
+
     def test_after_forget_a_folder_at_the_path_with_the_same_inode_starts_a_record_of_its_own(self):
         path, records = self.scene()
         set_ttl(os.environ, path, "1h", idle_compaction="off")  # the record says an apply wrote idleCompaction false
@@ -1300,7 +1328,8 @@ class CliTests(gitfix.GitCase):
                      ["apply", "--path", path, "--ttl", "1h"], ["apply", "--path", path, "--ttl", "1h", "--fingerprint", ""],
                      ["apply", "--path", path, "--ttl", "1h", "--fingerprint", "abc"], ["bogus"], ["forget"],
                      ["forget", "--path", self.write(self.tmp, "a-file", "x\n")],
-                     ["forget", "--path", os.path.join(self.tmp, "home")]):
+                     ["forget", "--path", os.path.join(self.tmp, "home")],
+                     ["forget", "--path", path, "--dir", os.path.join(self.tmp, "absent")]):
             with self.subTest(args=args):
                 proc = self.run_cli(*args)
                 self.assertEqual(proc.returncode, 2, proc.stderr)

@@ -480,28 +480,30 @@ def _held(folder):
     return ["%s=%s" % (k, json.dumps(data[k])) for k in settingsmerge.TTL_KEYS + (settingsmerge.IDLE_KEY,) if k in data]
 
 
-def forget(env, path):
+def forget(env, path, records=None):
     """The lines to print after removing `path`'s prior-state record and the records set aside beside it. Nothing in
     the folder and no setting changes, so there is no plan or fingerprint. It is for a folder already deleted, which is
     why `path` need not exist: a folder made later at that path can get the same inode and would read a record left
     behind as its own. On a folder still there whose settings hold a managed key, a `note:` says that a later reset can
     no longer put back what the record held. Every name is tried: one that cannot be removed is a `Partial` after the
-    rest, carrying the lines of those that were."""
+    rest, carrying the lines of those that were. With `records` it holds the records lock, as `apply` does with it, so
+    the two never interleave; an `apply` without it takes no lock."""
     folder = _folder(path, env, gone_ok=True)
     record = record_path(env, folder)
     lines, failed, record_removed = [], [], False
-    for name in [record] + sorted(glob.glob(glob.escape(os.path.splitext(record)[0]) + ".stale-*.json")):
-        try:
-            os.unlink(name)
-        except FileNotFoundError:
-            continue
-        except OSError as exc:
-            failed.append("%s: %s" % (name, exc))
-            continue
-        lines.append("removed %s" % name)
-        record_removed = record_removed or name == record
-    if record_removed and os.path.isdir(folder):
-        lines.extend(_forget_note(folder))
+    with address.locked(records) if records is not None else contextlib.nullcontext():
+        for name in [record] + sorted(glob.glob(glob.escape(os.path.splitext(record)[0]) + ".stale-*.json")):
+            try:
+                os.unlink(name)
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                failed.append("%s: %s" % (name, exc))
+                continue
+            lines.append("removed %s" % name)
+            record_removed = record_removed or name == record
+        if record_removed and os.path.isdir(folder):
+            lines.extend(_forget_note(folder))
     if failed:
         raise Partial(lines, "not removed: %s" % "; ".join(failed))
     return lines or ["no record for %s" % folder]
