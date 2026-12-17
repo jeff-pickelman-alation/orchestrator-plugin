@@ -402,8 +402,16 @@ def _execute(p):
         try:
             private.make_dirs(os.path.dirname(p.record))
             if p.aside is not None:
-                os.replace(p.record, p.aside)
-            private.write_replace(p.record, p.record_new.encode("utf-8"))
+                # a link fails when the name exists, so a record set aside is never overwritten, and the record's own
+                # name holds the old record until the new one replaces it
+                os.link(p.record, p.aside, follow_symlinks=False)
+            try:
+                private.write_replace(p.record, p.record_new.encode("utf-8"))
+            except OSError:
+                if p.aside is not None:
+                    with contextlib.suppress(OSError):
+                        os.unlink(p.aside)  # the old record is still at its name: the link is all this run added
+                raise
         except OSError as exc:
             raise settingsmerge.WriteFailed("%s: %s" % (p.record, exc))
     if p.wrote:

@@ -981,6 +981,38 @@ class ApplyTests(gitfix.GitCase):
         self.assertEqual(slurp(cachettl.record_path(os.environ, path)), before)
         self.assertEqual(self.stale_files(path), [])
 
+    def test_a_failed_record_write_keeps_the_old_record_at_its_name_and_leaves_no_set_aside_copy(self):
+        path, records = self.scene()
+        self.write_record(path, prior={"promptCacheTtl": "5m"}, inode=cachettl._identity(path)["inode"] + 1)
+        record = cachettl.record_path(os.environ, path)
+        before = slurp(record)
+        fp = self.plan_fp(path, records)
+        real = cachettl.private.write_replace
+
+        def fail_on_the_record(target, data, *args, **kwargs):
+            if target == record:
+                raise OSError("disk full")
+            return real(target, data, *args, **kwargs)
+
+        with mock.patch.object(cachettl.private, "write_replace", fail_on_the_record), self.assertRaises(sm.WriteFailed):
+            cachettl.apply(os.environ, None, "1h", None, records, "a", None, fp)
+        self.assertEqual(slurp(record), before)
+        self.assertEqual(self.stale_files(path), [])
+        self.assertFalse(os.path.exists(os.path.join(path, REL)))
+
+    def test_a_set_aside_name_taken_after_the_plan_is_never_overwritten(self):
+        path, records = self.scene()
+        self.write_record(path, prior={"promptCacheTtl": "5m"}, inode=cachettl._identity(path)["inode"] + 1)
+        record = cachettl.record_path(os.environ, path)
+        before = slurp(record)
+        p = cachettl.prepare(os.environ, path, "1h")
+        with open(p.aside, "w") as fh:  # another run set a record aside under the same name meanwhile
+            fh.write("another run's record\n")
+        with self.assertRaises(sm.WriteFailed):
+            cachettl._execute(p)
+        self.assertEqual((slurp(p.aside), slurp(record)), ("another run's record\n", before))
+        self.assertFalse(os.path.exists(os.path.join(path, REL)))
+
     # ------------------------------------------------------------------------------------- what the run checks first
 
     def refuse_writes_to(self, target):
