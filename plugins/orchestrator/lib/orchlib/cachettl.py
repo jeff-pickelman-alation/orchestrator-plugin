@@ -499,7 +499,8 @@ def forget(env, path, records=None):
     the folder and no setting changes, so there is no plan or fingerprint. It is for a folder already deleted, which is
     why `path` need not exist: a folder made later at that path can get the same inode and would read a record left
     behind as its own. On a folder still there whose settings hold a managed key and whose record is its own, a `note:`
-    names the prior state the record held, which a later reset can no longer put back. Every name is tried: one that
+    names the prior state the record held, which a later reset can no longer put back; so does one whose settings hold
+    none when the record kept a TTL key in its `prior`. Every name is tried: one that
     cannot be removed is a `Partial` after the rest, carrying the lines of those that were. With `records` it holds the
     records lock, as `apply` does with the same `records`, so those two never interleave; an `apply` without it, or with
     another records folder, takes no lock this one waits on."""
@@ -528,8 +529,8 @@ def forget(env, path, records=None):
 
 def _forget_note(env, folder):
     """The `note:` for removing the record of `folder`, which is still there: the managed keys its settings hold and the
-    prior state the record keeps for them. Also when the settings hold no managed key but the record keeps prior state
-    or an `idleCompaction` it wrote. Nothing when the record keeps neither, or when the record is not this
+    prior state the record keeps for them. Also when the settings hold no managed key but the record kept a TTL key in
+    its `prior`. Nothing when it kept none, or when the record is not this
     folder's (it names another folder, or is not this command's shape): a reset already ignores or refuses such a
     record, so removing it takes nothing a reset would have put back."""
     try:
@@ -547,7 +548,7 @@ def _forget_note(env, folder):
         return ["note: %s could not be read, so it may hold a key whose prior state a later `--ttl unset` can no "
                 "longer put back; the record held: %s" % (target, prior)]
     if not held:
-        if not rec.prior and not rec.idle_written:
+        if not any(k in rec.prior for k in settingsmerge.TTL_KEYS):
             return []
         return ["note: %s holds no managed key now, but the record held prior state a later `--ttl unset` would have "
                 "put back, and with the record gone it cannot; the record held: %s" % (target, prior)]

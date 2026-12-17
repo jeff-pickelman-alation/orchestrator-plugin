@@ -861,13 +861,14 @@ class ApplyTests(gitfix.GitCase):
         write_json(path, {"theme": "dark"})  # no managed key and a record that keeps nothing: nothing is lost, no note
         self.write_record(path)
         self.assertEqual([ln for ln in cachettl.forget(os.environ, path) if ln.startswith("note: ")], [])
+        self.write_record(path, idleWritten=True)  # no TTL key in the prior state: a reset restores nothing here
+        self.assertEqual([ln for ln in cachettl.forget(os.environ, path) if ln.startswith("note: ")], [])
         self.write_record(path, prior={"promptCacheTtl": "5m"})  # a managed key deleted by hand: the record still holds it
         notes = [ln for ln in cachettl.forget(os.environ, path) if ln.startswith("note: ")]
         self.assertEqual(len(notes), 1, notes)
         self.assertIn("holds no managed key now", notes[0])
         self.assertTrue(notes[0].endswith('the record held: promptCacheTtl="5m", subagentPromptCacheTtl absent, '
                                           'idleCompaction absent; idleWritten=false'), notes[0])
-        self.write_record(path)
         with open(os.path.join(path, REL), "w", encoding="utf-8") as fh:
             fh.write("{not json")
         self.write_record(path, prior={"idleCompaction": True}, idleWritten=True)

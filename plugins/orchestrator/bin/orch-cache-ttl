@@ -58,11 +58,12 @@ included, before anything is written; a failure after the settings step prints `
           prints `removed <file>` for each, or `no record for <folder>` (with ` (no such folder)` when nothing exists
           there; a path it cannot check, such as one under a parent it may not search, is exit 2). On a folder still
           there whose settings hold a managed key, a `note:` names them and what its own record held (`prior`,
-          `idleWritten`), which a later reset can no longer put back; a record that was never this folder's gets no
-          note. A file it cannot remove does not stop the rest: it prints what it removed, then `not removed:
-          <file>: <reason>` and exits 1. With --dir it holds the records lock, as apply does with --dir, so the two
-          never interleave when they name the same --dir; an apply without --dir, or with another one, takes no lock
-          forget waits on, so never run forget beside one on the same folder.
+          `idleWritten`), which a later reset can no longer put back; when the settings hold none but the record
+          kept a TTL key in its `prior`, the note says so and names what the record held; a record that was never
+          this folder's gets no note. A file it cannot remove does not stop the rest: it prints what it removed,
+          then `not removed: <file>: <reason>` and exits 1. With --dir it holds the records lock, as apply does with
+          --dir, so the two never interleave when they name the same --dir; an apply without --dir, or with another
+          one, takes no lock forget waits on, so never run forget beside one on the same folder.
 
 Exit 0 done, 1 `check` found no transcript, or a write failed or a file or repo was refused, 2 usage (including a missing
 fingerprint), 3 no such seat, 5 stale (something changed since the plan; run plan again and ask again).
