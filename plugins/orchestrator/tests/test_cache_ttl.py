@@ -794,6 +794,30 @@ class ApplyTests(gitfix.GitCase):
         folder = os.path.dirname(cachettl.record_path(os.environ, path))
         return sorted(os.path.join(folder, n) for n in os.listdir(folder) if n.startswith("prior-state.stale-"))
 
+    def test_forget_removes_the_record_and_the_set_aside_ones_and_leaves_the_folder_alone(self):
+        path, records = self.scene()
+        write_json(path, {"theme": "dark"})
+        self.write_record(path, prior={}, inode=cachettl._identity(path)["inode"] + 1)
+        set_ttl(os.environ, path, "1h")  # sets the other folder's record aside and records this one
+        record = cachettl.record_path(os.environ, path)
+        self.assertEqual((len(self.stale_files(path)), os.path.exists(record)), (1, True))
+        settings, listing = slurp(os.path.join(path, REL)), sorted(os.listdir(path))
+        lines = cachettl.forget(os.environ, path)
+        self.assertEqual(len([ln for ln in lines if ln.startswith("removed ")]), 2, lines)
+        self.assertFalse(os.path.exists(record))
+        self.assertEqual(self.stale_files(path), [])
+        self.assertEqual((slurp(os.path.join(path, REL)), sorted(os.listdir(path))), (settings, listing))
+        self.assertEqual(cachettl.forget(os.environ, path), ["no record for %s" % os.path.abspath(path)])
+
+    def test_after_forget_a_folder_at_the_path_with_the_same_inode_starts_a_record_of_its_own(self):
+        path, records = self.scene()
+        set_ttl(os.environ, path, "1h", idle_compaction="off")  # the record says an apply wrote idleCompaction false
+        cachettl.forget(os.environ, path)
+        write_json(path, {"idleCompaction": False})  # the same path and inode now hold a false set by hand
+        set_ttl(os.environ, path, "1h")
+        set_ttl(os.environ, path, "unset")
+        self.assertEqual(read_json(path), {"idleCompaction": False})
+
     def test_a_record_whose_device_differs_but_path_and_inode_match_is_accepted(self):
         path, records = self.scene()
         write_json(path, {"promptCacheTtl": "1h"})
@@ -1140,7 +1164,8 @@ class CliTests(gitfix.GitCase):
                      ["plan", "--path", path, "--ttl", "unset", "--idle-compaction", "off"],
                      ["plan", "--path", path, "--ttl", "1h", "--fingerprint", "0" * 64],
                      ["apply", "--path", path, "--ttl", "1h"], ["apply", "--path", path, "--ttl", "1h", "--fingerprint", ""],
-                     ["apply", "--path", path, "--ttl", "1h", "--fingerprint", "abc"], ["bogus"]):
+                     ["apply", "--path", path, "--ttl", "1h", "--fingerprint", "abc"], ["bogus"], ["forget"],
+                     ["forget", "--path", os.path.join(self.tmp, "absent")]):
             with self.subTest(args=args):
                 proc = self.run_cli(*args)
                 self.assertEqual(proc.returncode, 2, proc.stderr)
@@ -1164,6 +1189,10 @@ class CliTests(gitfix.GitCase):
         proc = self.run_cli("check", "--path", path)
         self.assertEqual(proc.returncode, 1)
         self.assertIn("no session transcript", proc.stdout)
+        proc = self.run_cli("forget", "--path", path)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("removed ", proc.stdout)
+        self.assertFalse(os.path.exists(cachettl.record_path(os.environ, path)))
 
     def test_a_stale_fingerprint_is_exit_5_and_touches_nothing(self):
         path = self.repo()

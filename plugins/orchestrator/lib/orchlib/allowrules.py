@@ -70,8 +70,8 @@ PLUGIN_RISKY = ("boot", "cache-ttl", "close", "reseat", "seat-reseat", "lane run
 # forged payload would answer the partner's question: only hooks call them, by full path, and no rule governs a hook.
 
 # `cache-ttl apply` writes a setting that changes what a session's next turns cost, `plan` reads the settings, exclude
-# and roster files its `--path` and `--dir` name, and `check` reads session transcripts; the command is listed whole, so
-# all three ask. Allowing `plan` and `check` alone would need its own review of what `--path` lets them read.
+# and roster files its `--path` and `--dir` name, `check` reads session transcripts and `forget` deletes a folder's
+# record; the command is listed whole, so all four ask. Allowing `plan` and `check` alone would need its own review of what `--path` lets them read.
 
 # The plugin list as v2 offered it, kept so a re-run removes what v3 no longer allows.
 _PLUGIN_V2_SAFE = (

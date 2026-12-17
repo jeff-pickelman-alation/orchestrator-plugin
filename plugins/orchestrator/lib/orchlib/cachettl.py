@@ -15,7 +15,9 @@ folder (a worktree recreated at the same path) is ignored with a `note:`, and th
 `prior-state.stale-<hash>.json` (never overwritten) before it writes the new one. A settings file whose managed keys
 the record could not hold (a TTL other than 5m or 1h, a non-boolean `idleCompaction`) is refused by a run that would
 make the record. The record also
-says whether an apply wrote `idleCompaction: false`; only then does a reset touch that key.
+says whether an apply wrote `idleCompaction: false`; only then does a reset touch that key. `forget` removes a folder's
+record and the ones set aside beside it, for a folder about to be deleted: a folder made later at that path can get the
+same inode, and would read a record left behind as its own.
 
 `check` is read-only: it tallies the newest session transcript of a folder, main conversation and subagents apart,
 counting each request once (a streamed message is logged more than once under one `message.id` and `requestId`).
@@ -448,6 +450,24 @@ def _execute(p):
             "written" if p.wrote else "unchanged", "/".join(name for name, _ in failed),
             "; ".join(str(exc) for _, exc in failed)))
     return lines
+
+
+def forget(env, path):
+    """The lines to print after removing `path`'s prior-state record and the records set aside beside it. Nothing in
+    the folder and no setting changes, so there is no plan or fingerprint: it is for a folder about to be deleted, since
+    a folder made later at that path can get the same inode and would read a record left behind as its own."""
+    folder = _folder(path, env)
+    record = record_path(env, folder)
+    lines = []
+    for name in [record] + sorted(glob.glob(glob.escape(os.path.splitext(record)[0]) + ".stale-*.json")):
+        try:
+            os.unlink(name)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise settingsmerge.WriteFailed("%s: %s" % (name, exc))
+        lines.append("removed %s" % name)
+    return lines or ["no record for %s" % folder]
 
 
 # ------------------------------------------------------------------------------------------------------- check

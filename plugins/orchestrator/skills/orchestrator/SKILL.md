@@ -604,7 +604,8 @@ shows `write_5m=0`.
 **Resetting.** The setting lives in the folder, so it reaches every session started there (the person's own, `claude
 -p`, subagents) and outlasts the seat. **Reset with `--ttl unset` unless this close-out deletes the folder**: when you
 retire or close a seat that recorded `cache-ttl=1h` (or a `1h` bucket) and its folder stays, and for a folder you keep
-for the partner. The first apply on a folder records what its keys held before, and the folder's path and inode (a recreated folder's old record is set aside, not used); `unset` puts
+for the partner. The first apply on a folder records what its keys held before, and the folder's path and inode (a
+folder recreated at that path usually has another inode, and its first write sets the old record aside); `unset` puts
 exactly that back, so a 1h the person set by hand stays (a `note:` says so), and an `idleCompaction: false` the person
 added by hand stays too (only one that an `--idle-compaction off` apply wrote goes). With no record it removes the TTL
 keys and prints a `note:` for each, which you read to the partner. By case:
@@ -615,9 +616,11 @@ keys and prints a `note:` for each, which you read to the partner. By case:
   afterwards `--dir --seat` exits 3 and `cache-ttl=` is gone.
 - **The seat is already retired, and its folder stays:** `--path <worktree> --ttl unset` alone, with the `worktree=` you
   wrote down before retiring; the record is found by the folder.
-- **The close-out deletes the folder** (the usual archive): no reset, and the record left behind is harmless: a folder
-  later recreated at that path has another inode, so its first write sets the old record aside. A folder that is already gone cannot be reset
-  (`--path` exits 2); no reset either.
+- **The close-out deletes the folder** (the usual archive): no reset; run `orch-cache-ttl forget --path <worktree>`
+  before the archive instead. It removes the folder's record and any set aside beside it and changes no setting, so it
+  is not one of the writes above and needs no plan or yes. A folder later made at that path can get the same inode, and
+  would read a record left behind as its own. A folder that is already gone cannot be reset or forgotten (`--path`
+  exits 2): its record stays, and a folder recreated there usually, not always, has another inode and sets it aside.
 - **Your own folder** (no row, often the partner's main checkout): the record in the backup folder under the Claude
   config dir is the trace, and you also write the folder and `cache-ttl=1h` under *In flight* in your continuation, so a
   re-seated session finds it. Reset at close-out, or name the folder in the final report as still on 1h.
