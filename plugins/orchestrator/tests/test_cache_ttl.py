@@ -881,12 +881,38 @@ class ApplyTests(gitfix.GitCase):
         self.assertTrue(done.is_set())
         self.assertFalse(os.path.exists(record))
 
+    def test_forget_removes_a_symlinked_record_or_set_aside_file_and_never_its_target(self):
+        path, records = self.scene()
+        record = cachettl.record_path(os.environ, path)
+        os.makedirs(os.path.dirname(record))
+        targets = [self.write(self.tmp, "target-%d.json" % n, "{}\n") for n in (1, 2)]
+        aside = os.path.splitext(record)[0] + ".stale-x.json"
+        os.symlink(targets[0], record)
+        os.symlink(targets[1], aside)
+        self.assertEqual(cachettl.forget(os.environ, path), ["removed %s" % record, "removed %s" % aside])
+        self.assertEqual((os.path.lexists(record), os.path.lexists(aside)), (False, False))
+        self.assertEqual([slurp(t) for t in targets], ["{}\n", "{}\n"])
+
+    def test_forget_leaves_the_settings_backups_and_temp_files_beside_the_record(self):
+        path, records = self.scene()
+        write_json(path, {"theme": "dark"})
+        set_ttl(os.environ, path, "1h")  # an apply over an existing file backs it up into the record's folder
+        record = cachettl.record_path(os.environ, path)
+        folder = os.path.dirname(record)
+        self.write(folder, os.path.basename(record) + ".tmp.abc", "partial\n")  # a write_replace temp name
+        others = sorted(n for n in os.listdir(folder) if n != os.path.basename(record))
+        self.assertGreaterEqual(len(others), 2, others)
+        cachettl.forget(os.environ, path)
+        self.assertEqual(sorted(os.listdir(folder)), others)
+
     def test_after_forget_a_folder_at_the_path_with_the_same_inode_starts_a_record_of_its_own(self):
         path, records = self.scene()
         set_ttl(os.environ, path, "1h", idle_compaction="off")  # the record says an apply wrote idleCompaction false
         cachettl.forget(os.environ, path)
         write_json(path, {"idleCompaction": False})  # the same path and inode now hold a false set by hand
         set_ttl(os.environ, path, "1h")
+        record = json.loads(slurp(cachettl.record_path(os.environ, path)))
+        self.assertEqual((record["prior"], record["idleWritten"]), ({"idleCompaction": False}, False))
         set_ttl(os.environ, path, "unset")
         self.assertEqual(read_json(path), {"idleCompaction": False})
 
