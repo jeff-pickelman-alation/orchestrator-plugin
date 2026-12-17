@@ -587,9 +587,11 @@ the question, whatever it says, and your partner answers it.
 **Every write is plan, show, yes, apply.** That covers setting 1h, changing it, and the reset at retire and close-out,
 for a seat's folder and your own alike; no yes carries over from another folder, another request or an earlier run.
 
-1. `orch-cache-ttl plan <flags>` reads and writes nothing: it prints the diffs, any `note:` lines and a `fingerprint:`
-   line.
-2. Show your partner the plan as printed, the notes included, and wait for a yes to that plan.
+1. `orch-cache-ttl plan <flags>` reads and writes nothing: it prints the settings change, the other diffs, any `note:` lines
+   and a `fingerprint:` line.
+2. Show your partner the plan as printed, the notes included, and wait for a yes to that plan. The plan prints the
+   managed keys' old and new values and a count of the other keys kept, not the file's other values (it can hold an
+   `env` token), so show and record that change; a question that quotes the file puts those values on disk.
 3. `orch-cache-ttl apply <the same flags> --fingerprint <the value plan printed>`. It recomputes everything (under the
    records lock when `--dir` is given) and refuses, writing no settings, exclude, roster or record file, when anything
    it read or printed has changed (exit 5): run `plan` again and ask again. A missing fingerprint is refused.
@@ -621,13 +623,14 @@ goes). With no record it removes the TTL keys and prints a `note:` for each, whi
   it then exits non-zero for a later step, such as clearing the tags: the folder is gone), run
   `orch-cache-ttl forget --path <worktree> --dir <records>`, and the same for a folder already gone (`--path` need not
   exist; `--dir` takes the records lock an apply with the same `--dir` holds). Key it on that line, never on the exit:
-  a dry run exits 0 and deletes nothing. `forget` removes the folder's record and any set aside beside it and changes no
+  a dry run exits 0 and deletes nothing. `forget` removes the folder's record, any set aside beside it and the settings backups in the same backup folder (they can hold what the file held) and changes no
   setting, so it is not one of the writes above and needs no plan or yes. A folder later made at that path can get the
   same inode, and would read a record left behind as its own. With no `archived:` line, look at the folder: if it is
   still there, reset it as above when the row has a `1h` bucket; if gone, run `forget`. Run on a folder still there,
   `forget` prints a `note:` naming the managed keys its settings hold and what the record held (the keys as they were
   before the first apply), since a later reset can no longer put that back; when the settings hold none but the record
-  kept a TTL key in its `prior`, the note says so and names what the record held: read it to your partner.
+  kept a TTL key from before the first apply, the note says so and names what the record held; when the settings file
+  cannot be read, a `note:` says so and names what the record held: read each to your partner.
 - **Your own folder** (no row, often your partner's main checkout): the record in the backup folder under the Claude
   config dir is the trace, and you also write the folder and `cache-ttl=1h` under *In flight* in your continuation, so a
   re-seated session finds it. Reset at close-out, or name the folder in the final report as still on 1h.
@@ -1001,7 +1004,7 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
      deletes the folder under it.
 - **Drop the closed-out workspace from the roster:** `orch-roster retire`. A stale entry is mistaken for a live seat. A
   seat whose row has `cache-ttl=`, whatever the value: see § A seat's prompt-cache TTL, Resetting (any value but
-  `unset` leaves a record, and any value may leave records set aside, for `forget` to remove when the folder goes; a
+  `unset` leaves a record, and any value may leave records set aside, for `forget` to remove, with the settings backups, when the folder goes; a
   reset is owed only for a `1h` bucket).
 
 ## Writing the record

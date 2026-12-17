@@ -2,7 +2,7 @@
 
 `plan` and `apply` merge the TTL keys into the seat's worktree `.claude/settings.local.json` (through `settingsmerge`,
 the one writer) and, when asked, record `cache-ttl=<value>` on the seat's roster row. They follow `orch-settings-merge`:
-`plan` reads, prints the diffs and a `fingerprint:` line (a hash over everything it read, would write and prints) and
+`plan` reads, prints the changes and a `fingerprint:` line (a hash over everything it read, would write and prints) and
 changes nothing; `apply` needs that fingerprint, recomputes everything (under the records lock when `--dir` is given) and
 refuses (`Stale`, no settings, exclude, roster or record file written) when anything differs. Claude Code reads the settings file at start and again before a turn, so the next turn of
 a running session switches, and a re-seat in the same worktree needs nothing. `promptCacheTtl` covers the main
@@ -13,15 +13,18 @@ folder's backup directory) and which folder it was written for (real path and in
 folder to that record, so a setting the person made by hand before survives the reset. A record that names another
 folder (a worktree recreated at the same path) is ignored with a `note:`, and the first apply that records this
 folder's state copies it to a sibling `prior-state.stale-<hash>.json` (never overwritten) before it writes the new one.
+What `plan` and `apply` print of the settings file is each managed key's old and new value and a count of the other
+keys kept, never those keys' values (a local settings file can hold an `env` token, and the skill relays this output).
 A settings file whose managed keys the record could not hold (a TTL other than 5m or 1h, a non-boolean
 `idleCompaction`) is refused by a run that would
 make the record. The record also
 says whether an apply wrote `idleCompaction: false`; only then does a reset touch that key. `forget` removes a folder's
-record and the ones set aside beside it, for a folder already deleted (the path need not exist): a folder made later at
+record, the ones set aside beside it and its settings backups, for a folder already deleted (the path need not exist): a folder made later at
 that path can get the same inode, and would read a record left behind as its own.
 
 `check` is read-only: it tallies the newest session transcript of a folder, main conversation and subagents apart,
 counting each request once (a streamed message is logged more than once under one `message.id` and `requestId`).
+The settings line prints each TTL value JSON-encoded, so a value cannot start a line of its own.
 A 1h seat shows `write_5m=0`; a managed setting or `FORCE_PROMPT_CACHING_5M` that overrides the file shows as 5m writes.
 """
 import contextlib
@@ -173,7 +176,7 @@ def _aside_path(record, text):
 
 def _render_record(folder, data, idle_written, prior=None):
     """The record text: the keys of `data` as they stand (the prior state), or `prior` as it was read."""
-    keys = settingsmerge.TTL_KEYS + (settingsmerge.IDLE_KEY,)
+    keys = settingsmerge.MANAGED_KEYS
     held = prior if prior is not None else {k: data[k] for k in keys if k in data}
     body = dict(_identity(folder), prior=held, idleWritten=idle_written)
     return json.dumps(body, indent=2, sort_keys=True) + "\n"
@@ -248,7 +251,7 @@ def prepare(env, path, ttl, subagents=None, records=None, seat=None, idle_compac
     if rec is None and not resets:
         # the record would hold these values and every later run would refuse it, so a value it would not accept stops
         # the run here, plan included
-        for key in settingsmerge.TTL_KEYS + (settingsmerge.IDLE_KEY,):
+        for key in settingsmerge.MANAGED_KEYS:
             if key in data and not _valid_entry(key, data[key]):
                 raise settingsmerge.Refused("%s holds %s=%s, which this command cannot record and restore (a TTL is "
                                             "5m or 1h, idleCompaction true or false); fix or remove it by hand, "
@@ -354,13 +357,30 @@ def _notes(env, p, data):
     return out
 
 
+def _settings_lines(p):
+    """What changes in the settings file, as the managed keys' old and new values and a count of the other keys kept.
+    The file's other values (an `env` token, say) are never printed: a unified diff re-renders the file and shows them
+    as context, and the skill relays this output to the human and into a question on disk."""
+    old = settingsmerge.parse_settings(p.target, p.old)
+    new = settingsmerge.parse_settings(p.target, p.new)
+    managed = settingsmerge.MANAGED_KEYS
+    out = []
+    for key in managed:
+        if (key in old, old.get(key)) != (key in new, new.get(key)):
+            out.append("  %s: %s -> %s" % (key, json.dumps(old[key]) if key in old else "absent",
+                                           json.dumps(new[key]) if key in new else "absent"))
+    kept = len([k for k in new if k not in managed])
+    out.append("  %d other key%s kept as they are, not shown" % (kept, "" if kept == 1 else "s"))
+    return out
+
+
 def _diff_lines(p):
     out = []
     if p.old == p.new:
         out.append("settings: no change to %s" % p.target)
     else:
         out.append("settings: %s" % p.target)
-        out.extend(settingsmerge.diff(p.target, p.old, p.new).splitlines())
+        out.extend(_settings_lines(p))
     if p.ignore is not None:
         out.append("git exclude: %s" % p.ignore[0])
         out.extend(settingsmerge.diff(p.ignore[0], p.ignore[2], _exclude_new(p.ignore)).splitlines())
@@ -491,7 +511,7 @@ def _held(folder):
         data = settingsmerge.parse_settings(target, settingsmerge.read_text(target))
     except (settingsmerge.Refused, OSError):
         return None
-    return ["%s=%s" % (k, json.dumps(data[k])) for k in settingsmerge.TTL_KEYS + (settingsmerge.IDLE_KEY,) if k in data]
+    return ["%s=%s" % (k, json.dumps(data[k])) for k in settingsmerge.MANAGED_KEYS if k in data]
 
 
 def forget(env, path, records=None):
@@ -500,17 +520,21 @@ def forget(env, path, records=None):
     why `path` need not exist: a folder made later at that path can get the same inode and would read a record left
     behind as its own. On a folder still there whose settings hold a managed key and whose record is its own, a `note:`
     names the prior state the record held, which a later reset can no longer put back; so does one whose settings hold
-    none when the record kept a TTL key in its `prior`. Every name is tried: one that
-    cannot be removed is a `Partial` after the rest, carrying the lines of those that were. With `records` it holds the
-    records lock, as `apply` does with the same `records`, so those two never interleave; an `apply` without it, or with
-    another records folder, takes no lock this one waits on."""
+    none when the record kept a TTL key in its `prior`; so does one whose settings file cannot be read. It also removes
+    the command's own `settings.local.json.bak-*` copies in that folder, each of which can hold what the settings file
+    held (an `env` token, say); a file of that name anywhere else is left alone. Every name is tried: one that cannot
+    be removed is a `Partial` after the rest, carrying the lines of those that were. With `records` it holds the
+    records lock, as `apply` does with the same `records`, so those two never interleave; an `apply` without it, or
+    with another records folder, takes no lock this one waits on."""
     folder = _folder(path, env, gone_ok=True)
     record = record_path(env, folder)
     lines, failed, record_removed = [], [], False
     with address.locked(records) if records is not None else contextlib.nullcontext():
         there = os.path.isdir(folder)
         note = _forget_note(env, folder) if there else []  # read before the unlink: it names what the record held
-        for name in [record] + sorted(glob.glob(glob.escape(os.path.splitext(record)[0]) + ".stale-*.json")):
+        settings = os.path.join(folder, settingsmerge.LOCAL_SETTINGS_REL)
+        for name in ([record] + sorted(glob.glob(glob.escape(os.path.splitext(record)[0]) + ".stale-*.json"))
+                     + settingsmerge.backups_of(settings, os.path.dirname(record))):
             try:
                 os.unlink(name)
             except FileNotFoundError:
@@ -530,9 +554,9 @@ def forget(env, path, records=None):
 def _forget_note(env, folder):
     """The `note:` for removing the record of `folder`, which is still there: the managed keys its settings hold and the
     prior state the record keeps for them. Also when the settings hold no managed key but the record kept a TTL key in
-    its `prior`. Nothing when it kept none, or when the record is not this
-    folder's (it names another folder, or is not this command's shape): a reset already ignores or refuses such a
-    record, so removing it takes nothing a reset would have put back."""
+    its `prior`. Nothing when it kept none, or when the record is not this folder's (it names another folder, or is not
+    this command's shape): a reset already ignores or refuses such a record, so removing it takes nothing a reset
+    would have put back."""
     try:
         rec = _load_record(env, folder)[0]
     except (settingsmerge.Refused, OSError):
@@ -541,7 +565,7 @@ def _forget_note(env, folder):
         return []
     prior = "%s; idleWritten=%s" % (", ".join(
         "%s=%s" % (k, json.dumps(rec.prior[k])) if k in rec.prior else "%s absent" % k
-        for k in settingsmerge.TTL_KEYS + (settingsmerge.IDLE_KEY,)), json.dumps(rec.idle_written))
+        for k in settingsmerge.MANAGED_KEYS), json.dumps(rec.idle_written))
     held = _held(folder)
     target = os.path.join(folder, settingsmerge.LOCAL_SETTINGS_REL)
     if held is None:
@@ -674,7 +698,7 @@ def configured(folder):
         data = settingsmerge.parse_settings(path, settingsmerge.read_text(path))
     except settingsmerge.Refused:
         return "unreadable"
-    return " ".join("%s=%s" % (k, data.get(k, "unset")) for k in ("promptCacheTtl", "subagentPromptCacheTtl"))
+    return " ".join("%s=%s" % (k, json.dumps(data[k]) if k in data else "unset") for k in settingsmerge.TTL_KEYS)
 
 
 def check(env, path, since=None):

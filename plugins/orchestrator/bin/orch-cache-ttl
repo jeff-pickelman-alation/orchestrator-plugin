@@ -9,7 +9,8 @@ Choose a seat's prompt-cache TTL. A seat that wakes less often than the 5-minute
 every wake; a 1h TTL costs more per write than a 5m one and is paid back when the gaps run between 5 minutes and an
 hour, so whether it pays depends on how the person is billed.
 
-  plan    reads and changes nothing (no lock, no file): prints the settings diff, the exclude file's diff, the record of
+  plan    reads and changes nothing (no lock, no file): prints the settings change (each managed key's old and new
+          value and a count of the other keys kept, never their values), the exclude file's diff, the record of
           the folder's prior state, the roster change, any `note:` lines and a `fingerprint:` line, a SHA-256 over the
           request (the TTLs, the idle flag, the resolved folder, the records folder, the seat), the settings file's
           bytes (an absent file differs from an empty one), the exclude file and the line to add, the seat row's name,
@@ -52,15 +53,17 @@ included, before anything is written; a failure after the settings step prints `
           request counted once) and prints the 5m and 1h cache-write tokens per bucket, so a 1h seat shows write_5m=0
           and an override (managed settings, FORCE_PROMPT_CACHING_5M) shows as 5m writes. --since counts only
           requests stamped at or after that UTC time (the trailing Z is required).
-  forget  removes the folder's prior-state record and the ones set aside beside it, and changes nothing in the folder
-          and no setting, so it takes no fingerprint. Run it once the folder is deleted (--path need not exist): a
-          folder made later at that path can get the same inode, and would read a record left behind as its own. It
-          prints `removed <file>` for each, or `no record for <folder>` (with ` (no such folder)` when nothing exists
-          there; a path it cannot check, such as one under a parent it may not search, is exit 2). On a folder still
+  forget  removes the folder's prior-state record, the ones set aside beside it and the settings backups there
+          (`settings.local.json.bak-*` in the same backup folder, which can hold what the file held), and changes
+          nothing in the folder and no setting, so it takes no fingerprint. Run it once the folder is deleted (--path
+          need not exist): a folder made later at that path can get the same inode, and would read a record left
+          behind as its own. It prints `removed <file>` for each, or `no record for <folder>` (with ` (no such
+          folder)` when nothing exists there; a path it cannot check, such as one under a parent it may not search, is exit 2). On a folder still
           there whose settings hold a managed key, a `note:` names them and what its own record held (`prior`,
           `idleWritten`), which a later reset can no longer put back; when the settings hold none but the record
-          kept a TTL key in its `prior`, the note says so and names what the record held; a record that was never
-          this folder's gets no note. A file it cannot remove does not stop the rest: it prints what it removed,
+          kept a TTL key in its `prior`, the note says so and names what the record held; when the settings file
+          cannot be read, a `note:` says so and names what the record held; a record that was never this folder's
+          gets no note. A file it cannot remove does not stop the rest: it prints what it removed,
           then `not removed: <file>: <reason>` and exits 1. With --dir it holds the records lock, as apply does with
           --dir, so the two never interleave when they name the same --dir; an apply without --dir, or with another
           one, takes no lock forget waits on, so never run forget beside one on the same folder.

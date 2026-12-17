@@ -12,6 +12,7 @@ never moved or deleted.
 from __future__ import annotations
 
 import difflib
+import glob
 import hashlib
 import json
 import os
@@ -445,6 +446,11 @@ def _stamp():
     return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
 
 
+def backups_of(path, backup_dir):
+    """The copies `_write_backup` made of `path` in `backup_dir`, sorted; the name pattern lives here and there only."""
+    return sorted(glob.glob(glob.escape(os.path.join(backup_dir, os.path.basename(path))) + ".bak-*"))
+
+
 def _write_backup(path, old, backup_dir=None):
     """Create `<path>.bak-<UTC ts>` (in `backup_dir` instead, when given, under the file's own name) exclusively with
     owner-only permissions (settings can hold secrets) and return it."""
@@ -608,6 +614,7 @@ LOCAL_SETTINGS_REL = os.path.join(".claude", "settings.local.json")
 CACHE_TTLS = ("1h", "5m", "unset")
 TTL_KEYS = ("promptCacheTtl", "subagentPromptCacheTtl")
 IDLE_KEY = "idleCompaction"
+MANAGED_KEYS = TTL_KEYS + (IDLE_KEY,)
 
 
 def plan_cache_ttl(folder, main, sub, idle_off=False, prior=None, idle_written=False):

@@ -20,7 +20,7 @@ CLI = os.path.join(PLUGIN, "bin", "orch-settings-merge")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
 from orchlib import allowrules, handhook
-import orchlib.settingsmerge  # noqa: F401  imported for its side effect of loading the module
+import orchlib.settingsmerge
 
 SEAM_SCRIPT = "#!/usr/bin/env python3\nSEAM_HARD_THRESHOLD = 1\nprint('[context-seam] write your continuation')\n"
 
@@ -88,7 +88,7 @@ class MergeCase(unittest.TestCase):
         return path
 
     def backups(self, path):
-        return sorted(glob.glob(path + ".bak-*"))
+        return orchlib.settingsmerge.backups_of(path, os.path.dirname(path))
 
     def seed_hand_hook(self, command="python3 ~/.claude/hooks/context-seam-warn.py"):
         self.write(self.user, {"theme": "dark", "futureKey": {"x": [1, 2]},
