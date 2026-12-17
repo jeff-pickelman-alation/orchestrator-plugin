@@ -125,21 +125,22 @@ def _identity(folder):
 
 
 def _load_record(env, folder):
-    """(Record or None, stale) for `folder`; `stale` is True for a record naming another folder (the same path, recreated),
-    which is no record. A record that is not this command's shape is refused. A record from before the inode field is
-    matched by the real path alone, and a `device` field an older run wrote is ignored."""
+    """(Record or None, stale, text) for `folder`; `stale` is True for a record naming another folder (the same path,
+    recreated), which is no record, and `text` is the file as read (None when there is none). A record that is not this
+    command's shape is refused. A record from before the inode field is matched by the real path alone, and a `device`
+    field an older run wrote is ignored."""
     path = record_path(env, folder)
     text = settingsmerge.read_text(path)
     if text is None:
-        return None, False
+        return None, False, None
     try:
         data = json.loads(text)
         prior, idle = data["prior"], data.get("idleWritten", False)
         if _valid_prior(prior) and isinstance(idle, bool) and isinstance(data["folder"], str):
             ours = _identity(folder)
             if data["folder"] == ours["folder"] and data.get("inode") in (None, ours["inode"]):
-                return Record(prior, idle), False
-            return None, True
+                return Record(prior, idle), False, text
+            return None, True, text
     except (ValueError, KeyError, TypeError, AttributeError):
         pass
     raise settingsmerge.Refused("%s is not a prior-state record this command wrote; fix or remove it, nothing was "
@@ -148,7 +149,7 @@ def _load_record(env, folder):
 
 def _aside_path(record, text):
     """A sibling of `record` named for its content, one that does not exist yet."""
-    base = "%s.stale-%s" % (os.path.splitext(record)[0], hashlib.sha256((text or "").encode("utf-8", "surrogateescape")).hexdigest()[:12])
+    base = "%s.stale-%s" % (os.path.splitext(record)[0], hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()[:12])
     path, n = base + ".json", 1
     while os.path.lexists(path):
         n += 1
@@ -212,7 +213,7 @@ def prepare(env, path, ttl, subagents=None, records=None, seat=None, idle_compac
     p.folder = _folder(path, env)
     p.env = env
     p.record = record_path(env, p.folder)
-    rec, stale = _load_record(env, p.folder)
+    rec, stale, p.record_old = _load_record(env, p.folder)
     prior = rec.prior if rec is not None else None
     (p.target, p.old, p.new), = settingsmerge.plan_cache_ttl(p.folder, main, sub, p.idle_off, prior,
                                                               rec is not None and rec.idle_written)
@@ -230,7 +231,6 @@ def prepare(env, path, ttl, subagents=None, records=None, seat=None, idle_compac
     resets = main == "unset" and sub == "unset" and not p.idle_off
     p.prior = prior
     p.rec = rec
-    p.record_old = settingsmerge.read_text(p.record)
     if rec is None and not resets:
         # the record would hold these values and every later run would refuse it, so a value it would not accept stops
         # the run here, plan included
@@ -248,7 +248,7 @@ def prepare(env, path, ttl, subagents=None, records=None, seat=None, idle_compac
     else:
         p.record_new = None
     p.record_delete = rec is not None and resets
-    # a record for another folder is never overwritten: a write that makes a new one moves it to a sibling first
+    # a record for another folder is never overwritten: a run that makes a new one copies it to a sibling first
     p.aside, p.stale_note = None, None
     if stale:
         if p.record_new is not None:
@@ -406,15 +406,21 @@ def _execute(p):
         try:
             private.make_dirs(os.path.dirname(p.record))
             if p.aside is not None:
-                # a link fails when the name exists, so a record set aside is never overwritten, and the record's own
-                # name holds the old record until the new one replaces it
-                os.link(p.record, p.aside, follow_symlinks=False)
+                # a new file, not a hard link, so any filesystem takes it; O_EXCL fails on a name taken since the plan,
+                # so a record set aside is never overwritten, and the copy holds the bytes the plan read and hashed
+                aside = os.fdopen(private.open_new(p.aside), "wb")
             try:
+                if p.aside is not None:
+                    with aside:
+                        aside.write(p.record_old.encode("utf-8"))
+                        aside.flush()
+                        os.fsync(aside.fileno())
+                # the record's own name holds the old record until the new one replaces it
                 private.write_replace(p.record, p.record_new.encode("utf-8"))
             except OSError:
                 if p.aside is not None:
                     with contextlib.suppress(OSError):
-                        os.unlink(p.aside)  # the old record is still at its name: the link is all this run added
+                        os.unlink(p.aside)  # the old record is still at its name: the copy is all this run added
                 raise
         except OSError as exc:
             raise settingsmerge.WriteFailed("%s: %s" % (p.record, exc))

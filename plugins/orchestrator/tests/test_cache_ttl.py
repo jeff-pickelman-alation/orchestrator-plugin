@@ -3,6 +3,7 @@
 Every test works in temp folders with an isolated git config and a temp Claude config dir.
 """
 import contextlib
+import errno
 import json
 import os
 import shutil
@@ -1061,6 +1062,43 @@ class ApplyTests(gitfix.GitCase):
             cachettl._execute(p)
         self.assertEqual((slurp(p.aside), slurp(record)), ("another run's record\n", before))
         self.assertFalse(os.path.exists(os.path.join(path, REL)))
+
+    def test_a_stale_record_is_set_aside_as_a_private_copy_where_hard_links_are_refused(self):
+        path, records = self.scene()
+        self.write_record(path, prior={"promptCacheTtl": "5m"}, inode=cachettl._identity(path)["inode"] + 1)
+        record = cachettl.record_path(os.environ, path)
+        before = slurp(record)
+
+        def no_links(*args, **kwargs):
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+
+        with mock.patch.object(os, "link", no_links):
+            set_ttl(os.environ, path, "1h")
+        stale = self.stale_files(path)
+        self.assertEqual([slurp(name) for name in stale], [before])
+        self.assertEqual(os.stat(stale[0]).st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(slurp(record))["inode"], cachettl._identity(path)["inode"])
+
+    def test_the_record_is_read_once_so_one_removed_right_after_the_read_is_set_aside_from_that_read(self):
+        path, records = self.scene()
+        self.write_record(path, prior={"promptCacheTtl": "5m"}, inode=cachettl._identity(path)["inode"] + 1)
+        record = cachettl.record_path(os.environ, path)
+        before = slurp(record)
+        real, reads = sm.read_text, []
+
+        def read_then_vanish(target):
+            text = real(target)
+            if target == record and text is not None:
+                reads.append(target)
+                os.unlink(record)  # a forget or a reset removes it right after this read
+            return text
+
+        with mock.patch.object(sm, "read_text", read_then_vanish):
+            p = cachettl.prepare(os.environ, path, "1h")
+        self.assertEqual(len(reads), 1)
+        cachettl._execute(p)
+        self.assertEqual([slurp(name) for name in self.stale_files(path)], [before])
+        self.assertEqual(json.loads(slurp(record))["inode"], cachettl._identity(path)["inode"])
 
     # ------------------------------------------------------------------------------------- what the run checks first
 
