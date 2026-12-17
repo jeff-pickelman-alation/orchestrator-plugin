@@ -420,7 +420,7 @@ def _execute(p):
         try:
             private.make_dirs(os.path.dirname(p.record))
             if p.aside is not None:
-                # a new file, not a hard link, so any filesystem takes it; O_EXCL fails on a name taken since the plan,
+                # a new file, which any filesystem takes; O_EXCL fails on a name taken since the plan,
                 # so a record set aside is never overwritten, and the copy holds the bytes the plan read and hashed
                 aside = os.fdopen(private.open_new(p.aside), "wb")
             try:
@@ -501,7 +501,8 @@ def forget(env, path, records=None):
     behind as its own. On a folder still there whose settings hold a managed key and whose record is its own, a `note:`
     names the prior state the record held, which a later reset can no longer put back. Every name is tried: one that
     cannot be removed is a `Partial` after the rest, carrying the lines of those that were. With `records` it holds the
-    records lock, as `apply` does with it, so the two never interleave; an `apply` without it takes no lock."""
+    records lock, as `apply` does with the same `records`, so those two never interleave; an `apply` without it, or with
+    another records folder, takes no lock this one waits on."""
     folder = _folder(path, env, gone_ok=True)
     record = record_path(env, folder)
     lines, failed, record_removed = [], [], False

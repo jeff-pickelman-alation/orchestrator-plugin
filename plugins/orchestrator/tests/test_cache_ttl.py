@@ -767,7 +767,7 @@ class ApplyTests(gitfix.GitCase):
         set_ttl(os.environ, path, "unset")
         self.assertEqual(read_json(path), {"promptCacheTtl": "5m", "idleCompaction": True})
 
-    def test_a_record_for_another_folder_at_this_path_is_ignored_with_a_note_and_set_aside_by_the_next_write(self):
+    def test_a_record_for_another_folder_at_this_path_is_ignored_with_a_note_and_set_aside_by_the_next_apply(self):
         path, records = self.scene()
         write_json(path, {"theme": "dark"})
         for name, change in (("inode", {"inode": cachettl._identity(path)["inode"] + 1}),
@@ -777,7 +777,7 @@ class ApplyTests(gitfix.GitCase):
                 lines = cachettl.plan(os.environ, path, "unset")
                 self.assertTrue([ln for ln in lines if ln.startswith("note: ") and "another folder" in ln], lines)
                 self.assertEqual(self.stale_files(path), [])  # a reset sets nothing aside
-                lines = set_ttl(os.environ, path, "1h")  # the next write sets it aside and records this folder
+                lines = set_ttl(os.environ, path, "1h")  # the first apply that records this folder sets it aside
                 self.assertTrue([ln for ln in lines if "another folder" in ln and "set aside as" in ln])
                 self.assertEqual(len(self.stale_files(path)), 1)
                 self.assertEqual(json.loads(slurp(self.stale_files(path)[0]))["prior"], {"promptCacheTtl": "1h"})
@@ -1203,14 +1203,15 @@ class ApplyTests(gitfix.GitCase):
 
         def read_then_vanish(target):
             text = real(target)
-            if target == record and text is not None:
-                reads.append(target)
-                os.unlink(record)  # a forget or a reset removes it right after this read
+            if target == record:
+                reads.append(text is not None)  # every read of the record, also one after it is gone
+                if text is not None:
+                    os.unlink(record)  # a forget or a reset removes it right after this read
             return text
 
         with mock.patch.object(sm, "read_text", read_then_vanish):
             p = cachettl.prepare(os.environ, path, "1h")
-        self.assertEqual(len(reads), 1)
+        self.assertEqual(reads, [True])
         cachettl._execute(p)
         self.assertEqual([slurp(name) for name in self.stale_files(path)], [before])
         self.assertEqual(json.loads(slurp(record))["inode"], cachettl._identity(path)["inode"])

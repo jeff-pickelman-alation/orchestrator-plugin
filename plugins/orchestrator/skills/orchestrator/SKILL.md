@@ -620,8 +620,8 @@ goes). With no record it removes the TTL keys and prints a `note:` for each, whi
   every apply that sets a TTL leaves a record: no reset. Once `orch-close` prints `archived: <workspace id>` (also when
   it then exits non-zero for a later step, such as clearing the tags: the folder is gone), run
   `orch-cache-ttl forget --path <worktree> --dir <records>`, and the same for a folder already gone (`--path` need not
-  exist; `--dir` takes the records lock an apply with `--dir` holds). Key it on that line, never on the exit: a dry run
-  exits 0 and deletes nothing. It removes the folder's record and any set aside beside it and changes no setting, so it
+  exist; `--dir` takes the records lock an apply with the same `--dir` holds). Key it on that line, never on the exit:
+  a dry run exits 0 and deletes nothing. It removes the folder's record and any set aside beside it and changes no setting, so it
   is not one of the writes above and needs no plan or yes. A folder later made at that path can get the same inode, and
   would read a record left behind as its own. With no `archived:` line (a refusal, a failed archive, a dry run, an
   archive called off), the folder and its setting stay: reset it as above instead when the row has a `1h` bucket. Run
@@ -999,8 +999,9 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
   5. No process the seat started is still running in the worktree (a dev server, a watcher, a test run): the archive
      deletes the folder under it.
 - **Drop the closed-out workspace from the roster:** `orch-roster retire`. A stale entry is mistaken for a live seat. A
-  seat whose row has `cache-ttl=`, whatever the value: see § A seat's prompt-cache TTL, Resetting (any value leaves a
-  record to forget when the folder goes; a reset is owed only for a `1h` bucket).
+  seat whose row has `cache-ttl=`, whatever the value: see § A seat's prompt-cache TTL, Resetting (any value but
+  `unset` leaves a record, and any value may leave records set aside, for `forget` to remove when the folder goes; a
+  reset is owed only for a `1h` bucket).
 
 ## Writing the record
 
