@@ -842,7 +842,8 @@ class ApplyTests(gitfix.GitCase):
         stale = self.stale_files(path)
         self.assertEqual(len(stale), 1)
         self.assertEqual(slurp(stale[0]), old_text)
-        self.assertTrue([ln for ln in lines if ln.startswith("note: ") and stale[0] in ln and "set aside" in ln], lines)
+        self.assertTrue([ln for ln in lines if ln.startswith("note: ") and stale[0] in ln and "set aside" in ln
+                         and "nothing reads" in ln and "delete it" in ln], lines)
         self.assertEqual(json.loads(slurp(record))["inode"], cachettl._identity(path)["inode"])
         set_ttl(os.environ, path, "unset")
         self.assertEqual(read_json(path), {"theme": "dark"})  # the new prior state, not the dead folder's 5m

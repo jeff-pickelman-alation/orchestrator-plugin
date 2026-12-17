@@ -251,11 +251,13 @@ def prepare(env, path, ttl, subagents=None, records=None, seat=None, idle_compac
     if stale:
         if p.record_new is not None:
             p.aside = _aside_path(p.record, p.record_old)
-            p.stale_note = ("note: %s was written for another folder at this path (it was recreated); the old record "
-                            "was set aside as %s" % (p.record, p.aside))
+            p.stale_note = ("note: %s was written for another folder at this path; it is set aside as %s, which nothing "
+                            "reads: delete it, or, if this is the folder it was written for (restored from a backup, "
+                            "say), its \"prior\" holds the keys as they were before that folder's first apply" % (
+                                p.record, p.aside))
         else:
-            p.stale_note = ("note: %s was written for another folder at this path (it was recreated), so it is ignored; "
-                            "a later apply sets it aside" % p.record)
+            p.stale_note = ("note: %s was written for another folder at this path, so it is ignored; the next apply "
+                            "that records this folder's state sets it aside" % p.record)
     if p.record_new is not None or p.record_delete:
         if not settingsmerge.writable(p.record):
             raise settingsmerge.Refused("%s is not writable; nothing was changed" % p.record)
