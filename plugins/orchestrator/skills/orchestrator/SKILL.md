@@ -616,14 +616,14 @@ keys and prints a `note:` for each, which you read to your partner. By case:
   afterwards `--dir --seat` exits 3 and `cache-ttl=` is gone.
 - **The seat is already retired, and its folder stays:** `--path <worktree> --ttl unset` alone, with the `worktree=` you
   wrote down before retiring; the record is found by the folder.
-- **The close-out deletes the folder** (the usual archive): no reset. Once the archive reports the folder deleted,
-  run `orch-cache-ttl forget --path <worktree> --dir <records>`, and the same for a folder already gone (`--path` need
-  not exist; `--dir` takes the records lock an apply with `--dir` holds). It removes the folder's record and any set
-  aside beside it and changes no setting, so it is not one of the writes above and needs no plan or yes. A folder later
-  made at that path can get the same inode, and would read a record left behind as its own. An archive that fails or
-  is called off leaves the folder and its setting: reset it as above instead. Run on a folder still there, `forget`
-  prints a `note:` naming the managed keys its settings hold, since a later reset can no longer put back what the
-  record held.
+- **The close-out deletes the folder** (the usual archive), for a row with any `cache-ttl=` value, `5m` included, since
+  every apply that sets a TTL leaves a record: no reset. Once the archive reports the folder deleted, run
+  `orch-cache-ttl forget --path <worktree> --dir <records>`, and the same for a folder already gone (`--path` need not
+  exist; `--dir` takes the records lock an apply with `--dir` holds). It removes the folder's record and any set aside
+  beside it and changes no setting, so it is not one of the writes above and needs no plan or yes. A folder later made
+  at that path can get the same inode, and would read a record left behind as its own. An archive that fails or is
+  called off leaves the folder and its setting: reset it as above instead. Run on a folder still there, `forget` prints
+  a `note:` naming the managed keys its settings hold, since a later reset can no longer put back what the record held.
 - **Your own folder** (no row, often your partner's main checkout): the record in the backup folder under the Claude
   config dir is the trace, and you also write the folder and `cache-ttl=1h` under *In flight* in your continuation, so a
   re-seated session finds it. Reset at close-out, or name the folder in the final report as still on 1h.
@@ -996,7 +996,8 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
   5. No process the seat started is still running in the worktree (a dev server, a watcher, a test run): the archive
      deletes the folder under it.
 - **Drop the closed-out workspace from the roster:** `orch-roster retire`. A stale entry is mistaken for a live seat. A
-  seat whose row says `cache-ttl=1h`: see § A seat's prompt-cache TTL, Resetting.
+  seat whose row has `cache-ttl=`, whatever the value: see § A seat's prompt-cache TTL, Resetting (any value leaves a
+  record to forget when the folder goes; a reset is owed only for a `1h` bucket).
 
 ## Writing the record
 
