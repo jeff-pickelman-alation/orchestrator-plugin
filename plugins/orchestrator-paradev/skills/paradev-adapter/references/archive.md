@@ -26,8 +26,8 @@ deletes the folder, so the reset does not apply here: write down the row's `work
 below prints `archived: <workspace id>`, run `orch-cache-ttl forget --path <worktree> --dir <records>`, also when it
 then exits non-zero for a later step (clearing the tags): the folder is gone. Key this on that line, not on the exit:
 a `--dry-run` exits 0 with the folder intact. `forget` removes the folder's prior-state record: a folder recreated at
-that path can get the same inode, and would read a record left behind as its own. With no `archived:` line (a refusal,
-a failed archive, a dry run), the folder stays and so does its setting: reset it instead when the row has a `1h` bucket.
+that path can get the same inode, and would read a record left behind as its own. With no `archived:` line, look at the
+folder: if it is still there, reset when the row has a `1h` bucket; if gone, run `forget`.
 
 Then `orch-close --dir <records> --token <yours> --archive <workspace id>`, as a background task when the worktree
 holds large dependency trees: it deletes the folder, and a large delete blocks your session for its whole run. It
