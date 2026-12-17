@@ -617,13 +617,16 @@ goes). With no record it removes the TTL keys and prints a `note:` for each, whi
 - **The seat is already retired, and its folder stays:** `--path <worktree> --ttl unset` alone, with the `worktree=` you
   wrote down before retiring; the record is found by the folder.
 - **The close-out deletes the folder** (the usual archive), for a row with any `cache-ttl=` value, `5m` included, since
-  every apply that sets a TTL leaves a record: no reset. Once the archive reports the folder deleted, run
+  every apply that sets a TTL leaves a record: no reset. Once `orch-close` prints `archived: <workspace id>` (also when
+  it then exits non-zero for a later step, such as clearing the tags: the folder is gone), run
   `orch-cache-ttl forget --path <worktree> --dir <records>`, and the same for a folder already gone (`--path` need not
-  exist; `--dir` takes the records lock an apply with `--dir` holds). It removes the folder's record and any set aside
-  beside it and changes no setting, so it is not one of the writes above and needs no plan or yes. A folder later made
-  at that path can get the same inode, and would read a record left behind as its own. An archive that fails or is
-  called off leaves the folder and its setting: reset it as above instead. Run on a folder still there, `forget` prints
-  a `note:` naming the managed keys its settings hold, since a later reset can no longer put back what the record held.
+  exist; `--dir` takes the records lock an apply with `--dir` holds). Key it on that line, never on the exit: a dry run
+  exits 0 and deletes nothing. It removes the folder's record and any set aside beside it and changes no setting, so it
+  is not one of the writes above and needs no plan or yes. A folder later made at that path can get the same inode, and
+  would read a record left behind as its own. With no `archived:` line (a refusal, a failed archive, a dry run, an
+  archive called off), the folder and its setting stay: reset it as above instead when the row has a `1h` bucket. Run
+  on a folder still there, `forget` prints a `note:` naming the managed keys its settings hold, since a later reset can
+  no longer put back what the record held.
 - **Your own folder** (no row, often your partner's main checkout): the record in the backup folder under the Claude
   config dir is the trace, and you also write the folder and `cache-ttl=1h` under *In flight* in your continuation, so a
   re-seated session finds it. Reset at close-out, or name the folder in the final report as still on 1h.

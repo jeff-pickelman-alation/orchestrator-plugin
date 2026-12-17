@@ -23,9 +23,11 @@ difference in the `--ignored` listing alone, read each new entry and copy out an
 
 A seat whose roster row has `cache-ttl=`: see `orchestrator` § A seat's prompt-cache TTL, Resetting. This archive
 deletes the folder, so the reset does not apply here: write down the row's `worktree=` now, and once `orch-close`
-below reports the folder deleted (exit 0), run `orch-cache-ttl forget --path <worktree> --dir <records>`. It removes
-the folder's prior-state record: a folder recreated at that path can get the same inode, and would read a record left
-behind as its own. If `orch-close` refuses or fails, the folder stays and so does its setting: reset it instead.
+below prints `archived: <workspace id>`, run `orch-cache-ttl forget --path <worktree> --dir <records>`, also when it
+then exits non-zero for a later step (clearing the tags): the folder is gone. Key this on that line, not on the exit:
+a `--dry-run` exits 0 with the folder intact. `forget` removes the folder's prior-state record: a folder recreated at
+that path can get the same inode, and would read a record left behind as its own. With no `archived:` line (a refusal,
+a failed archive, a dry run), the folder stays and so does its setting: reset it instead when the row has a `1h` bucket.
 
 Then `orch-close --dir <records> --token <yours> --archive <workspace id>`, as a background task when the worktree
 holds large dependency trees: it deletes the folder, and a large delete blocks your session for its whole run. It
