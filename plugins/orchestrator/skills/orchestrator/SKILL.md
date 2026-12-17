@@ -625,8 +625,8 @@ goes). With no record it removes the TTL keys and prints a `note:` for each, whi
   is not one of the writes above and needs no plan or yes. A folder later made at that path can get the same inode, and
   would read a record left behind as its own. With no `archived:` line (a refusal, a failed archive, a dry run, an
   archive called off), the folder and its setting stay: reset it as above instead when the row has a `1h` bucket. Run
-  on a folder still there, `forget` prints a `note:` naming the managed keys its settings hold, since a later reset can
-  no longer put back what the record held.
+  on a folder still there, `forget` prints a `note:` naming the managed keys its settings hold and what the record held
+  before the first apply, since a later reset can no longer put that back: read it to your partner.
 - **Your own folder** (no row, often your partner's main checkout): the record in the backup folder under the Claude
   config dir is the trace, and you also write the folder and `cache-ttl=1h` under *In flight* in your continuation, so a
   re-seated session finds it. Reset at close-out, or name the folder in the final report as still on 1h.

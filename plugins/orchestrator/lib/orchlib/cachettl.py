@@ -498,15 +498,16 @@ def forget(env, path, records=None):
     """The lines to print after removing `path`'s prior-state record and the records set aside beside it. Nothing in
     the folder and no setting changes, so there is no plan or fingerprint. It is for a folder already deleted, which is
     why `path` need not exist: a folder made later at that path can get the same inode and would read a record left
-    behind as its own. On a folder still there whose settings hold a managed key, a `note:` says that a later reset can
-    no longer put back what the record held. Every name is tried: one that cannot be removed is a `Partial` after the
-    rest, carrying the lines of those that were. With `records` it holds the records lock, as `apply` does with it, so
-    the two never interleave; an `apply` without it takes no lock."""
+    behind as its own. On a folder still there whose settings hold a managed key and whose record is its own, a `note:`
+    names the prior state the record held, which a later reset can no longer put back. Every name is tried: one that
+    cannot be removed is a `Partial` after the rest, carrying the lines of those that were. With `records` it holds the
+    records lock, as `apply` does with it, so the two never interleave; an `apply` without it takes no lock."""
     folder = _folder(path, env, gone_ok=True)
     record = record_path(env, folder)
     lines, failed, record_removed = [], [], False
     with address.locked(records) if records is not None else contextlib.nullcontext():
         there = os.path.isdir(folder)
+        note = _forget_note(env, folder) if there else []  # read before the unlink: it names what the record held
         for name in [record] + sorted(glob.glob(glob.escape(os.path.splitext(record)[0]) + ".stale-*.json")):
             try:
                 os.unlink(name)
@@ -517,23 +518,37 @@ def forget(env, path, records=None):
                 continue
             lines.append("removed %s" % name)
             record_removed = record_removed or name == record
-        if record_removed and there:
-            lines.extend(_forget_note(folder))
+        if record_removed:
+            lines.extend(note)
     if failed:
         raise Partial(lines, "not removed: %s" % "; ".join(failed))
     return lines or ["no record for %s%s" % (folder, "" if there else " (no such folder)")]
 
 
-def _forget_note(folder):
+def _forget_note(env, folder):
+    """The `note:` for removing the record of `folder`, which is still there: the managed keys its settings hold and the
+    prior state the record keeps for them. Nothing when the settings hold no managed key, or when the record is not this
+    folder's (it names another folder, or is not this command's shape): a reset already ignores or refuses such a
+    record, so removing it takes nothing a reset would have put back."""
+    try:
+        rec = _load_record(env, folder)[0]
+    except (settingsmerge.Refused, OSError):
+        return []
+    if rec is None:
+        return []
+    prior = "%s; idleWritten=%s" % (", ".join(
+        "%s=%s" % (k, json.dumps(rec.prior[k])) if k in rec.prior else "%s absent" % k
+        for k in settingsmerge.TTL_KEYS + (settingsmerge.IDLE_KEY,)), json.dumps(rec.idle_written))
     held = _held(folder)
     target = os.path.join(folder, settingsmerge.LOCAL_SETTINGS_REL)
     if held is None:
         return ["note: %s could not be read, so it may hold a key whose prior state a later `--ttl unset` can no "
-                "longer put back" % target]
+                "longer put back; the record held: %s" % (target, prior)]
     if not held:
         return []
     return ["note: %s still holds %s; with the record gone, a later `--ttl unset` cannot put back what these keys "
-            "held before the first apply: it removes the TTL keys and leaves idleCompaction" % (target, ", ".join(held))]
+            "held before the first apply: it removes the TTL keys and leaves idleCompaction; the record held: %s" % (
+                target, ", ".join(held), prior)]
 
 
 # ------------------------------------------------------------------------------------------------------- check

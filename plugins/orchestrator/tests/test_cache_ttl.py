@@ -855,15 +855,34 @@ class ApplyTests(gitfix.GitCase):
         self.assertEqual(len(notes), 1, notes)
         for part in ('promptCacheTtl="1h"', 'subagentPromptCacheTtl="1h"', "cannot put back"):
             self.assertIn(part, notes[0])
+        # the 5m set by hand was only in the record: the note names it, read before the record was removed
+        self.assertTrue(notes[0].endswith('the record held: promptCacheTtl="5m", subagentPromptCacheTtl absent, '
+                                          'idleCompaction absent; idleWritten=false'), notes[0])
         write_json(path, {"theme": "dark"})  # no managed key: nothing is lost, so no note
         self.write_record(path)
         self.assertEqual([ln for ln in cachettl.forget(os.environ, path) if ln.startswith("note: ")], [])
         with open(os.path.join(path, REL), "w", encoding="utf-8") as fh:
             fh.write("{not json")
-        self.write_record(path)
+        self.write_record(path, prior={"idleCompaction": True}, idleWritten=True)
         notes = [ln for ln in cachettl.forget(os.environ, path) if ln.startswith("note: ")]
         self.assertEqual(len(notes), 1, notes)
         self.assertIn("could not be read", notes[0])
+        self.assertIn("the record held: promptCacheTtl absent, subagentPromptCacheTtl absent, idleCompaction=true; "
+                      "idleWritten=true", notes[0])
+
+    def test_forget_on_a_folder_still_there_gives_no_note_for_a_record_that_was_never_its_own(self):
+        path, records = self.scene()
+        write_json(path, {"promptCacheTtl": "1h"})  # set by hand in a folder recreated at the path
+        record = cachettl.record_path(os.environ, path)
+        for name, body in (("another inode", None), ("not this command's shape", "{}\n")):
+            with self.subTest(name):
+                if body is None:
+                    self.write_record(path, prior={"promptCacheTtl": "5m"},
+                                      inode=cachettl._identity(path)["inode"] + 1)
+                else:
+                    self.write(os.path.dirname(record), os.path.basename(record), body)
+                self.assertEqual(cachettl.forget(os.environ, path), ["removed %s" % record])
+                self.assertFalse(os.path.exists(record))
 
     def test_forget_tries_every_name_and_reports_what_it_removed_when_one_cannot_be_removed(self):
         path, records = self.scene()

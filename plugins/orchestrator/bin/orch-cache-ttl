@@ -57,8 +57,9 @@ included, before anything is written; a failure after the settings step prints `
           folder made later at that path can get the same inode, and would read a record left behind as its own. It
           prints `removed <file>` for each, or `no record for <folder>` (with ` (no such folder)` when nothing exists
           there; a path it cannot check, such as one under a parent it may not search, is exit 2). On a folder still
-          there whose settings hold a managed key, a `note:` names them: a later reset can no longer put back what the
-          record held. A file it cannot remove does not stop the rest: it prints what it removed, then `not removed:
+          there whose settings hold a managed key, a `note:` names them and what its own record held (`prior`,
+          `idleWritten`), which a later reset can no longer put back; a record that was never this folder's gets no
+          note. A file it cannot remove does not stop the rest: it prints what it removed, then `not removed:
           <file>: <reason>` and exits 1. With --dir it holds the records lock, as apply does with --dir, so the two never interleave; an
           apply without --dir takes no lock, so never run forget beside one on the same folder.
 
