@@ -60,7 +60,7 @@ def _tail_lines(path, nbytes):
 
 
 def _count(value):
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+    return config.count_or_none(value) or 0
 
 
 def _scan(lines):

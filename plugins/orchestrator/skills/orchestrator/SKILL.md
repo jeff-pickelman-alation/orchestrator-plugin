@@ -568,6 +568,70 @@ The policy file names the model ID for each tier. Without it: top tier `opus`, m
   Record the **tier and the reason** about the work, not an ID: the ID is resolved from the policy at launch, and
   when a recorded ID and the policy disagree, the policy wins.
 - **Name the models of a seat's own subagents in the dispatch;** unnamed, they inherit the seat's tier.
+- **A seat's prompt-cache TTL is a cost question, so ask your partner:** § A seat's prompt-cache TTL has the question,
+  and the one procedure for every write.
+
+## A seat's prompt-cache TTL
+
+The cache lives 5 minutes by default, so a seat that sleeps longer than that re-writes its whole context on every wake,
+and a 1h TTL pays a higher price per write. Input to the question: a seat whose gaps run over 5 minutes and under an
+hour (cron pollers, seats waiting on your partner or on CI, you between doorbells) is the case 1h helps; a seat in
+continuous work gains nothing.
+
+**Ask your partner; no `billing` value settles it.** The personal policy's `billing` line (`orchestrator-setup` writes it)
+holds one of three answers: a subscription with a shared usage window, per-token API, or a cloud provider. None says
+what your partner is willing to pay or how the seat's gaps run, and cached-token pricing differs between them (the
+usage-credit and first-party API cases are untested here, and the cloud-provider case unchecked). So the line informs
+the question, whatever it says, and your partner answers it.
+
+**Every write is plan, show, yes, apply.** That covers setting 1h, changing it, and the reset at retire and close-out,
+for a seat's folder and your own alike; no yes carries over from another folder, another request or an earlier run.
+
+1. `orch-cache-ttl plan <flags>` reads and writes nothing: it prints the diffs, any `note:` lines and a `fingerprint:`
+   line.
+2. Show your partner the plan as printed, the notes included, and wait for a yes to that plan.
+3. `orch-cache-ttl apply <the same flags> --fingerprint <the value plan printed>`. It recomputes everything (under the
+   records lock when `--dir` is given) and refuses, writing no settings, exclude, roster or record file, when anything
+   it read or printed has changed (exit 5): run `plan` again and ask again. A missing fingerprint is refused.
+
+**Setting 1h.** On a yes, once the seat's workspace exists (its first turn is written at the default): `--path
+<worktree> --ttl 1h --dir <records> --seat <name>`, which also records `cache-ttl=1h` on the seat's row. Your own folder
+takes the same flags without `--dir` and `--seat`, since you hold an `orchestrator` row, not a `seat` row. It takes
+effect on the seat's next turn and a re-seat in the same worktree keeps it. `--idle-compaction off` only goes with `--ttl
+1h`, and only when your partner asks. `orch-cache-ttl check --path <worktree>` shows what a session wrote; a 1h seat
+shows `write_5m=0`.
+
+**Resetting.** The setting lives in the folder, so it reaches every session started there (your partner's own, `claude
+-p`, subagents) and outlasts the seat. **Reset with `--ttl unset` unless this close-out deletes the folder**: when you
+retire or close a seat that recorded `cache-ttl=1h` (or a `1h` bucket) and its folder stays, and for a folder you keep
+for your partner. The first apply on a folder records what its keys held before, and the folder's path and inode (a
+folder recreated at that path usually has another inode, and the first apply there that records the folder's state sets
+the old record aside); `unset` puts exactly that back, so a 1h your partner set by hand stays (a `note:` says so), and
+an `idleCompaction: false` your partner added by hand stays too (only one that an `--idle-compaction off` apply wrote
+goes). With no record it removes the TTL keys and prints a `note:` for each, which you read to your partner. By case:
+
+- **The seat is live** (its row has `worktree=`): read `worktree=` first and write it in your notes and continuation,
+  since the retired row no longer has it. Reset with `--path` left to the row: `--ttl unset --dir <records> --seat
+  <name>`, and retire the row after. `orch-roster retire` keeps only `name`, `workspace`, `terminal` and `archived`, so
+  afterwards `--dir --seat` exits 3 and `cache-ttl=` is gone.
+- **The seat is already retired, and its folder stays:** `--path <worktree> --ttl unset` alone, with the `worktree=` you
+  wrote down before retiring; the record is found by the folder.
+- **The close-out deletes the folder** (the usual archive), for a row with any `cache-ttl=` value, `5m` included, since
+  every apply that sets a TTL leaves a record: no reset. Once `orch-close` prints `archived: <workspace id>` (also when
+  it then exits non-zero for a later step, such as clearing the tags: the folder is gone), run
+  `orch-cache-ttl forget --path <worktree> --dir <records>`, and the same for a folder already gone (`--path` need not
+  exist; `--dir` takes the records lock an apply with the same `--dir` holds). Key it on that line, never on the exit:
+  a dry run exits 0 and deletes nothing. `forget` removes the folder's record and any set aside beside it and changes no
+  setting, so it is not one of the writes above and needs no plan or yes. A folder later made at that path can get the
+  same inode, and would read a record left behind as its own. With no `archived:` line, look at the folder: if it is
+  still there, reset it as above when the row has a `1h` bucket; if gone, run `forget`. Run on a folder still there,
+  `forget` prints a `note:` naming the managed keys its settings hold and what the record held (the keys as they were
+  before the first apply), since a later reset can no longer put that back; when the settings hold none but the record
+  kept a TTL key in its `prior`, the note says so and names what the record held: read it to your partner.
+- **Your own folder** (no row, often your partner's main checkout): the record in the backup folder under the Claude
+  config dir is the trace, and you also write the folder and `cache-ttl=1h` under *In flight* in your continuation, so a
+  re-seated session finds it. Reset at close-out, or name the folder in the final report as still on 1h.
+
 
 ## Skill-driven work
 
@@ -935,7 +999,10 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
      if the forge advanced the branch past your head, fetch and check that every local commit is in the PR's head).
   5. No process the seat started is still running in the worktree (a dev server, a watcher, a test run): the archive
      deletes the folder under it.
-- **Drop the closed-out workspace from the roster:** `orch-roster retire`. A stale entry is mistaken for a live seat.
+- **Drop the closed-out workspace from the roster:** `orch-roster retire`. A stale entry is mistaken for a live seat. A
+  seat whose row has `cache-ttl=`, whatever the value: see § A seat's prompt-cache TTL, Resetting (any value but
+  `unset` leaves a record, and any value may leave records set aside, for `forget` to remove when the folder goes; a
+  reset is owed only for a `1h` bucket).
 
 ## Writing the record
 

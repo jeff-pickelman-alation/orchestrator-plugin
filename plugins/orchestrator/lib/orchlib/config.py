@@ -361,6 +361,11 @@ def _truthy(value):
     return isinstance(value, str) and value.strip().lower() in ("1", "true", "yes", "on")
 
 
+def count_or_none(value):
+    """`value` when it is an int (a bool is not), else None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
 def autocompact_enabled(env, cwd=None, managed_path=None, legacy_path=None):
     """True (on), False (off) or None (cannot tell).
 

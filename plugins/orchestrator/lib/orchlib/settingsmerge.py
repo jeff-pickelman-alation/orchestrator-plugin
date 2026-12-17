@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 import time
 
-from . import allowrules, config, handhook, profilelines, repoid
+from . import allowrules, config, handhook, private, profilelines, repoid
 
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
 
@@ -481,9 +481,11 @@ def _restore_beside(path, old, mode):
         raise
 
 
-def apply_edit(path, old, new, verify, *, managed, backup_dir=None):
+def apply_edit(path, old, new, verify, *, managed, backup_dir=None, expect_real=None):
     """Write `new` to `path` (backing up `old` first). Returns the backup path or None. Raises WriteFailed, or Managed
-    before creating anything when `path` is one of the `managed` settings files under any spelling.
+    before creating anything when `path` is one of the `managed` settings files under any spelling. With `expect_real`
+    (the resolved path the caller checked), a `path` that now resolves anywhere else raises Changed before anything is
+    created, so a link planted after the caller's check is never followed.
 
     Every file this writes beside the target (the target, `<target>.bak-*`, a temp file, a missing directory, a
     restore) sits under the target's realpath, so the one check below covers them all; a backup in `backup_dir` is the
@@ -499,6 +501,9 @@ def apply_edit(path, old, new, verify, *, managed, backup_dir=None):
     if owner is not None:
         raise Managed(managed_message(path, owner))
     path = os.path.realpath(path)  # a symlinked settings file (dotfiles) is edited in place, never replaced by a file
+    if expect_real is not None and path != expect_real:
+        raise Changed("the settings file now resolves to %s, not the %s that was checked; nothing was written, run "
+                      "plan again" % (path, expect_real))
     backup = None
     replaced = False
     directory = os.path.dirname(path) or "."
@@ -595,6 +600,122 @@ def autocompact_override(env, cwd, managed_path, value):
         if isinstance(data, dict) and isinstance(data.get("autoCompactEnabled"), bool):
             return (path, data["autoCompactEnabled"]) if data["autoCompactEnabled"] != value else None
     return None
+
+
+# ------------------------------------------------------------------------------------------------- cache TTL writes
+
+LOCAL_SETTINGS_REL = os.path.join(".claude", "settings.local.json")
+CACHE_TTLS = ("1h", "5m", "unset")
+TTL_KEYS = ("promptCacheTtl", "subagentPromptCacheTtl")
+IDLE_KEY = "idleCompaction"
+
+
+def plan_cache_ttl(folder, main, sub, idle_off=False, prior=None, idle_written=False):
+    """[(path, old, new)] for `orch-cache-ttl apply`: the folder's `.claude/settings.local.json` with the prompt-cache
+    keys this tool owns written as asked, every other key kept in place. `main` is the main conversation's TTL and
+    `sub` the subagents'; each is `1h`, `5m` (written out, so the local file outranks a wider file that says 1h) or
+    `unset`. `idle_off` writes `idleCompaction: false`; without it `idleCompaction` is never touched, except by a reset
+    whose record says an apply wrote it (`idle_written`).
+
+    `prior` is the record of the keys' state before this tool first wrote the folder ({key: value} for the keys that
+    were there; a key it lacks was absent), or None when there is none. With a record, `unset` puts a bucket's key back
+    as recorded; and a reset of both buckets also puts `idleCompaction` back, but only when `idle_written` (the record
+    says an apply wrote the `false`) and the file still holds that `false`, so a value the person set since, or a
+    `false` the person set without such an apply, stays. With no record `unset` removes the key, which leaves whatever a
+    wider source says, and `idleCompaction` is never touched.
+    A file with nothing to change comes back as old == new, and a missing one is not created for an `unset` request."""
+    path = os.path.join(folder, LOCAL_SETTINGS_REL)
+    old = read_text(path)
+    data = parse_settings(path, old)
+    new = dict(data)
+    for key, ttl in zip(TTL_KEYS, (main, sub)):
+        if ttl != "unset":
+            new[key] = ttl
+        elif prior is not None and key in prior:
+            new[key] = prior[key]
+        else:
+            new.pop(key, None)
+    if idle_off:
+        new[IDLE_KEY] = False
+    elif prior is not None and idle_written and main == "unset" and sub == "unset" and new.get(IDLE_KEY) is False:
+        if IDLE_KEY in prior:
+            new[IDLE_KEY] = prior[IDLE_KEY]
+        else:
+            del new[IDLE_KEY]
+    if new == data:
+        return [(path, old, old)]
+    return [(path, old, render(new, old))]
+
+
+def plan_local_settings_ignore(folder):
+    """What it takes for git to ignore `<folder>/.claude/settings.local.json`, so writing it leaves `git status
+    --porcelain` empty: None when nothing is needed (not a git work tree, or an ignore rule already covers the file),
+    else (exclude file, line). The line is anchored and goes into the clone's `info/exclude`: that file is local to the
+    clone (shared by its worktrees, never committed, never pushed), so no tracked file changes and no `.gitignore` edit
+    lands in a pull request. Reads only. Raises Refused when the file is tracked (an ignore rule cannot hide a change
+    to a tracked file), when a `!` pattern un-ignores it (the exclude file ranks below `.gitignore`), or when git
+    cannot decide."""
+    inside = _git(folder, ["rev-parse", "--show-toplevel"])
+    top = inside.stdout.strip()
+    if inside.returncode != 0 or not top:
+        return None
+    top = os.path.realpath(top)
+    target = os.path.join(os.path.realpath(folder), LOCAL_SETTINGS_REL)
+    ignored = _git(folder, ["check-ignore", "-q", "--", target])
+    if ignored.returncode == 0:
+        return None
+    if ignored.returncode != 1:
+        raise Refused("git check-ignore could not decide about %s: %s; nothing was changed"
+                      % (LOCAL_SETTINGS_REL, ignored.stderr.strip() or "exit %d" % ignored.returncode))
+    if _git(folder, ["ls-files", "--error-unmatch", "--", target]).returncode == 0:
+        raise Refused("%s is tracked by git here, so a change to it would show in `git status`; nothing was changed"
+                      % LOCAL_SETTINGS_REL)
+    why = re.match(r"(.*:\d+):(!.*)$", _git(folder, ["check-ignore", "-v", "--", target]).stdout.split("\t")[0])
+    if why:
+        raise Refused("a `!` pattern (%s) un-ignores %s, and the clone's exclude file ranks below it, so no exclude line "
+                      "would hide the file; nothing was changed" % (why.group(0), LOCAL_SETTINGS_REL))
+    where = _git(folder, ["rev-parse", "--git-path", "info/exclude"]).stdout.strip()
+    if not where:
+        raise Refused("git does not name this work tree's exclude file; nothing was changed")
+    exclude = where if os.path.isabs(where) else os.path.join(folder, where)
+    # the glob characters of a git pattern are escaped, so a folder named `pkg[1]` is not read as a character class
+    line = "/" + re.sub(r"([\\\[\]*?])", r"\\\1", os.path.relpath(target, top).replace(os.sep, "/"))
+    return exclude, line
+
+
+def check_exclude_writable(exclude):
+    """Raise Refused when `add_exclude_line` would fail on `exclude` for a reason known before any write: a symlink
+    (`private.open_append` refuses it), a file that is not UTF-8, a path that is a directory, or a file or folder
+    (`.git/info`) that cannot be written."""
+    if os.path.islink(exclude):
+        raise Refused("%s: a symlink is refused" % exclude)
+    if os.path.isdir(exclude):
+        raise Refused("%s is a directory" % exclude)
+    read_text(exclude)
+    if not (writable(exclude) and writable(os.path.dirname(exclude) or ".")):
+        raise Refused("%s is not writable; nothing was changed" % exclude)
+
+
+def is_ignored(folder):
+    """True when git ignores `<folder>/.claude/settings.local.json` now."""
+    target = os.path.join(os.path.realpath(folder), LOCAL_SETTINGS_REL)
+    return _git(folder, ["check-ignore", "-q", "--", target]).returncode == 0
+
+
+def add_exclude_line(exclude, line):
+    """Append `line` to the exclude file unless it already holds that line; True when it was appended. Raises
+    WriteFailed."""
+    try:
+        private.make_dirs(os.path.dirname(exclude))
+        text = read_text(exclude) or ""
+        if line in text.splitlines():
+            return False
+        fd = private.open_append(exclude)
+        with os.fdopen(fd, "a", encoding="utf-8", newline="") as fh:
+            fh.write(("" if not text or text.endswith("\n") else "\n") + line + "\n")
+        return True
+    except (OSError, Refused) as exc:
+        raise WriteFailed("%s: %s" % (exclude, exc))
 
 
 # ------------------------------------------------------------------------------------------------- profile writes

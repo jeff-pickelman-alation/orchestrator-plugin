@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""orch-cache-ttl plan  --ttl 1h|5m|unset [--path <seat worktree>] [--subagents 1h|5m|unset] [--idle-compaction off]
+                         [--dir <records> --seat <name>]
+orch-cache-ttl apply --ttl ... (the same flags as plan) --fingerprint <hash>
+orch-cache-ttl check --path <folder> [--since <UTC time like 2026-12-14T10:00:00Z>]
+orch-cache-ttl forget --path <folder> [--dir <records>]
+
+Choose a seat's prompt-cache TTL. A seat that wakes less often than the 5-minute default re-writes its whole context on
+every wake; a 1h TTL costs more per write than a 5m one and is paid back when the gaps run between 5 minutes and an
+hour, so whether it pays depends on how the person is billed.
+
+  plan    reads and changes nothing (no lock, no file): prints the settings diff, the exclude file's diff, the record of
+          the folder's prior state, the roster change, any `note:` lines and a `fingerprint:` line, a SHA-256 over the
+          request (the TTLs, the idle flag, the resolved folder, the records folder, the seat), the settings file's
+          bytes (an absent file differs from an empty one), the exclude file and the line to add, the seat row's name,
+          worktree and cache-ttl, the managed settings files, the prior-state record, the exact bytes `apply` would
+          write and the `note:` lines it prints.
+  apply   requires `--fingerprint <the value plan printed>` and refuses (exit 2 when it is missing or malformed, 5 when
+          anything differs) writing no settings, exclude, roster or record file: it recomputes all of it, under the
+          records lock when --dir is given (the lock file may be created empty; without --dir there is no lock, and the
+          settings write is still guarded by its own compare of the bytes read). Then it prints the same diffs and
+          writes: the record of the prior state (first apply on a folder, or the one that first writes idleCompaction
+          false), the settings file, the exclude line, the roster row. A settings write that is refused removes a
+          record this run created and leaves one that was already there as it was. A missing fingerprint is refused, never treated as "no check".
+
+What a request does. `--ttl 1h` or `5m` writes promptCacheTtl (the main conversation) and subagentPromptCacheTtl
+(default: the same as --ttl) out, so the local file outranks a wider one that says otherwise. `--subagents` sets the
+subagents' value on its own. `--idle-compaction off` (only with `--ttl 1h`) also writes idleCompaction false; without it
+idleCompaction is never touched. `unset` puts the key back as the record of the folder's first apply has it (removed when
+it was absent, the earlier value when there was one; a recorded 1h stays 1h and a `note:` says so), then deletes the
+record. A reset of both buckets also puts idleCompaction back, but only when the record says an apply of
+`--idle-compaction off` wrote the false, and while the file still holds it; a false the person added any other way
+stays, with a `note:`. The record also holds the folder's real path and inode: a record that names another
+folder (a worktree recreated at this path) is ignored with a `note:`, and the first apply that records this folder's
+state copies it to a sibling `prior-state.stale-<hash>.json` (never overwritten), saying so in a `note:`; nothing
+reads that file, a reset leaves it and `forget` removes it. A run that would create the record refuses
+(exit 1, before any write, `plan` included) a settings file whose managed keys the record could not hold (a TTL other than 5m or 1h, a
+non-boolean idleCompaction), naming the key and value; a run that makes no record (`unset` with none) is not affected. A record that is not
+this command's shape is refused. With no record it removes the TTL keys, prints a `note:` naming each key and value it
+removed, and leaves idleCompaction. A `note:` also names a wider file, or
+ENABLE_PROMPT_CACHING_1H, that may keep 1h, and FORCE_PROMPT_CACHING_5M, which overrides a 1h request. A session in the
+folder switches on its next turn, and a re-seat in the same worktree needs nothing. The setting lives in the folder, so it
+reaches every session started there until it is reset. The settings backup goes under the Claude config dir, one folder
+per worktree. When git does not already ignore the settings file, and this run writes it or it holds a TTL key, one line
+goes into the clone's `info/exclude`; a tracked file, or one a `.gitignore` `!` pattern un-ignores, is refused. With --dir
+and --seat it also records `cache-ttl=<value>` on the seat's roster row, and --path defaults to that row's worktree= and
+must be it when given (a retired seat has no row: give --path alone, the worktree being the one read from its row before
+it was retired). The files and the seat are checked, writability
+included, before anything is written; a failure after the settings step prints `settings written|unchanged; ... not:
+<reason>` and exits 1, and a re-run reconciles.
+  check   read-only: tallies the newest session transcript of the folder (main conversation and subagents apart, each
+          request counted once) and prints the 5m and 1h cache-write tokens per bucket, so a 1h seat shows write_5m=0
+          and an override (managed settings, FORCE_PROMPT_CACHING_5M) shows as 5m writes. --since counts only
+          requests stamped at or after that UTC time (the trailing Z is required).
+  forget  removes the folder's prior-state record and the ones set aside beside it, and changes nothing in the folder
+          and no setting, so it takes no fingerprint. Run it once the folder is deleted (--path need not exist): a
+          folder made later at that path can get the same inode, and would read a record left behind as its own. It
+          prints `removed <file>` for each, or `no record for <folder>` (with ` (no such folder)` when nothing exists
+          there; a path it cannot check, such as one under a parent it may not search, is exit 2). On a folder still
+          there whose settings hold a managed key, a `note:` names them and what its own record held (`prior`,
+          `idleWritten`), which a later reset can no longer put back; when the settings hold none but the record
+          kept a TTL key in its `prior`, the note says so and names what the record held; a record that was never
+          this folder's gets no note. A file it cannot remove does not stop the rest: it prints what it removed,
+          then `not removed: <file>: <reason>` and exits 1. With --dir it holds the records lock, as apply does with
+          --dir, so the two never interleave when they name the same --dir; an apply without --dir, or with another
+          one, takes no lock forget waits on, so never run forget beside one on the same folder.
+
+Exit 0 done, 1 `check` found no transcript, or a write failed or a file or repo was refused, 2 usage (including a missing
+fingerprint), 3 no such seat, 5 stale (something changed since the plan; run plan again and ask again).
+"""
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+
+from orchlib import address, cachettl, cliargs, roster, settingsmerge
+
+
+def build_parser():
+    ap = cliargs.Parser(prog="orch-cache-ttl", allow_abbrev=False)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("plan", "apply"):
+        p = sub.add_parser(name, allow_abbrev=False)
+        p.add_argument("--path")
+        p.add_argument("--ttl", required=True)
+        p.add_argument("--subagents")
+        p.add_argument("--idle-compaction", dest="idle_compaction")
+        p.add_argument("--dir")
+        p.add_argument("--seat")
+        if name == "apply":
+            p.add_argument("--fingerprint")
+    p = sub.add_parser("check", allow_abbrev=False)
+    p.add_argument("--path", required=True)
+    p.add_argument("--since")
+    p = sub.add_parser("forget", allow_abbrev=False)
+    p.add_argument("--path", required=True)
+    p.add_argument("--dir")
+    return ap
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        if args.cmd in ("plan", "apply"):
+            records = cliargs.records_dir(args.dir) if args.dir is not None else None
+            if args.path is None and args.seat is None:
+                raise address.BadInput("--path is required without --seat")
+            request = (os.environ, args.path, args.ttl, args.subagents, records, args.seat, args.idle_compaction)
+            lines = cachettl.plan(*request) if args.cmd == "plan" else cachettl.apply(*request, args.fingerprint)
+            found = True
+        elif args.cmd == "forget":
+            records = cliargs.records_dir(args.dir) if args.dir is not None else None
+            lines, found = cachettl.forget(os.environ, args.path, records), True
+        else:
+            lines, found = cachettl.check(os.environ, args.path, args.since)
+        for line in lines:
+            print(line)
+        return 0 if found else 1
+    except address.BadInput as exc:
+        print("orch-cache-ttl: %s" % exc, file=sys.stderr)
+        return 2
+    except cachettl.Partial as exc:
+        for line in exc.lines:
+            print(line)
+        print("orch-cache-ttl: %s" % exc, file=sys.stderr)
+        return 1
+    except settingsmerge.Stale as exc:
+        print("orch-cache-ttl: %s; nothing was changed, run plan again and ask again" % exc, file=sys.stderr)
+        return 5
+    except roster.EditRefused as exc:
+        print("orch-cache-ttl: refused: %s" % exc, file=sys.stderr)
+        return 3
+    except (settingsmerge.Refused, settingsmerge.WriteFailed, settingsmerge.Changed, roster.RosterError, OSError) as exc:
+        print("orch-cache-ttl: %s" % exc, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

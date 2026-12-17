@@ -6,7 +6,7 @@ whitespace and `%` are percent-encoded on write (`%20`, `%09`, `%25`) and decode
 hex digits is a parse error.
 
     orchestrator name= terminal= workspace= pane=          (0 or 1, the first row)
-    seat name= from= session= workspace= terminal= worktree= branch= base= dispatch= dispatched= model= slice=
+    seat name= from= session= workspace= terminal= worktree= branch= base= dispatch= dispatched= model= slice= cache-ttl=
     retired name= workspace= terminal= archived=
     retired-terminal terminal= of= [handed=]  (the orchestrator's own replaced terminal; `handed=<time>` only when it
                                               was the address's prev_terminal as `me` replaced it: a hand-over)

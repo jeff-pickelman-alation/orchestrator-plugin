@@ -88,7 +88,9 @@ Say what this group allows and what keeps asking. Allowed, each as `Bash(orch-<c
 `lane busy`, `lane wait`, `settings-merge plan`, `nx-lane busy`, `nx-lane wait`, `nx-lane names-nx`,
 `own-workspace`, `session-alive` and `workspace-mark`. They keep asking: `close`,
 `reseat`, `seat-reseat`, `lane run` and `nx-lane run` (they run whatever command follows `--`),
-`settings-merge apply`, `boot`, `inbox token`, `inbox address set`, `questions withdraw`, `questions mode` and
+`settings-merge apply`, `cache-ttl` (a seat's cache setting, session transcripts it reads, and the prior-state
+records forget deletes),
+`boot`, `inbox token`, `inbox address set`, `questions withdraw`, `questions mode` and
 `notify send` (they change who holds the address, withdraw a question, set the notification mode or message another
 session), `questions hook-sync` and `inbox waiting hook-sync` (only hooks run them: they file and answer questions
 or move a seat's waiting state for the session a payload on stdin names, and a command line can write that
