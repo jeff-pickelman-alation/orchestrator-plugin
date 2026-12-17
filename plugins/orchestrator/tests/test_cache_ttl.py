@@ -838,6 +838,21 @@ class ApplyTests(gitfix.GitCase):
         self.assertEqual(len(notes), 1, notes)
         self.assertIn("could not be read", notes[0])
 
+    def test_forget_tries_every_name_and_reports_what_it_removed_when_one_cannot_be_removed(self):
+        path, records = self.scene()
+        set_ttl(os.environ, path, "1h")
+        record = cachettl.record_path(os.environ, path)
+        stuck = os.path.splitext(record)[0] + ".stale-a.json"
+        os.mkdir(stuck)  # unlink refuses a directory, root included
+        later = os.path.splitext(record)[0] + ".stale-b.json"
+        self.write(os.path.dirname(later), os.path.basename(later), "{}\n")
+        with self.assertRaises(cachettl.Partial) as caught:
+            cachettl.forget(os.environ, path)
+        self.assertEqual([ln for ln in caught.exception.lines if ln.startswith("removed ")],
+                         ["removed %s" % record, "removed %s" % later])
+        self.assertIn("not removed: %s" % stuck, str(caught.exception))
+        self.assertEqual((os.path.exists(record), os.path.exists(later), os.path.isdir(stuck)), (False, False, True))
+
     def test_after_forget_a_folder_at_the_path_with_the_same_inode_starts_a_record_of_its_own(self):
         path, records = self.scene()
         set_ttl(os.environ, path, "1h", idle_compaction="off")  # the record says an apply wrote idleCompaction false

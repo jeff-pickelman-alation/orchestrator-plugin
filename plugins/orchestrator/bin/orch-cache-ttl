@@ -56,7 +56,9 @@ included, before anything is written; a failure after the settings step prints `
           and no setting, so it takes no fingerprint. Run it once the folder is deleted (--path need not exist): a
           folder made later at that path can get the same inode, and would read a record left behind as its own. It
           prints `removed <file>` for each, or `no record for <folder>`. On a folder still there whose settings hold a
-          managed key, a `note:` names them: a later reset can no longer put back what the record held.
+          managed key, a `note:` names them: a later reset can no longer put back what the record held. A file it
+          cannot remove does not stop the rest: it prints what it removed, then `not removed: <file>: <reason>` and
+          exits 1.
 
 Exit 0 done, 1 `check` found no transcript, or a write failed or a file or repo was refused, 2 usage (including a missing
 fingerprint), 3 no such seat, 5 stale (something changed since the plan; run plan again and ask again).
