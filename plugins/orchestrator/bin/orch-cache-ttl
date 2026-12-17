@@ -55,10 +55,11 @@ included, before anything is written; a failure after the settings step prints `
   forget  removes the folder's prior-state record and the ones set aside beside it, and changes nothing in the folder
           and no setting, so it takes no fingerprint. Run it once the folder is deleted (--path need not exist): a
           folder made later at that path can get the same inode, and would read a record left behind as its own. It
-          prints `removed <file>` for each, or `no record for <folder>`. On a folder still there whose settings hold a
-          managed key, a `note:` names them: a later reset can no longer put back what the record held. A file it
-          cannot remove does not stop the rest: it prints what it removed, then `not removed: <file>: <reason>` and
-          exits 1. With --dir it holds the records lock, as apply does with --dir, so the two never interleave; an
+          prints `removed <file>` for each, or `no record for <folder>` (with ` (no such folder)` when nothing exists
+          there; a path it cannot check, such as one under a parent it may not search, is exit 2). On a folder still
+          there whose settings hold a managed key, a `note:` names them: a later reset can no longer put back what the
+          record held. A file it cannot remove does not stop the rest: it prints what it removed, then `not removed:
+          <file>: <reason>` and exits 1. With --dir it holds the records lock, as apply does with --dir, so the two never interleave; an
           apply without --dir takes no lock, so never run forget beside one on the same folder.
 
 Exit 0 done, 1 `check` found no transcript, or a write failed or a file or repo was refused, 2 usage (including a missing

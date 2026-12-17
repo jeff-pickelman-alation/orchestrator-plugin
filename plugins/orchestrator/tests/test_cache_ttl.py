@@ -818,7 +818,34 @@ class ApplyTests(gitfix.GitCase):
         shutil.rmtree(path)
         self.assertEqual(cachettl.forget(os.environ, path), ["removed %s" % record])
         self.assertFalse(os.path.exists(record))
-        self.assertEqual(cachettl.forget(os.environ, path), ["no record for %s" % path])
+        self.assertEqual(cachettl.forget(os.environ, path), ["no record for %s (no such folder)" % path])
+
+    def test_forget_refuses_a_path_it_cannot_check_and_keeps_the_record(self):
+        path, records = self.scene()
+        set_ttl(os.environ, path, "1h")
+        record = cachettl.record_path(os.environ, path)
+        real = os.stat
+
+        def denied(target, *args, **kwargs):
+            if target == path:  # a parent this user cannot search: the folder may still be there
+                raise PermissionError(errno.EACCES, "Permission denied", target)
+            return real(target, *args, **kwargs)
+
+        with mock.patch.object(cachettl.os, "stat", denied):
+            with self.assertRaises(address.BadInput) as caught:
+                cachettl.forget(os.environ, path)
+        self.assertIn("--path cannot be checked: %s" % path, str(caught.exception))
+        self.assertTrue(os.path.exists(record))
+
+    def test_forget_through_a_symlink_left_dangling_by_its_folders_delete_removes_that_folders_record(self):
+        path, records = self.scene()
+        set_ttl(os.environ, path, "1h")
+        record = cachettl.record_path(os.environ, path)
+        link = os.path.join(self.tmp, "link")
+        os.symlink(path, link)
+        shutil.rmtree(path)
+        self.assertEqual(cachettl.forget(os.environ, link), ["removed %s" % record])
+        self.assertFalse(os.path.exists(record))
 
     def test_forget_on_a_folder_still_there_notes_the_managed_keys_a_reset_can_no_longer_restore(self):
         path, records = self.scene()
@@ -1385,7 +1412,7 @@ class CliTests(gitfix.GitCase):
         self.assertFalse(os.path.exists(cachettl.record_path(os.environ, path)))
         absent = os.path.join(self.tmp, "absent")  # a folder already gone is what forget is for
         proc = self.run_cli("forget", "--path", absent)
-        self.assertEqual((proc.returncode, proc.stdout), (0, "no record for %s\n" % absent), proc.stderr)
+        self.assertEqual((proc.returncode, proc.stdout), (0, "no record for %s (no such folder)\n" % absent), proc.stderr)
 
     def test_a_stale_fingerprint_is_exit_5_and_touches_nothing(self):
         path = self.repo()

@@ -43,10 +43,23 @@ def _ttl(value, flag):
     return value
 
 
+def _gone(path):
+    """True when nothing exists at `path`: `stat` says no such file, or a parent is not a directory. Any other error (a
+    parent this user cannot search, an I/O error) is exit 2, since a folder that cannot be reached may still be there.
+    `stat` follows a symlink, so one left dangling by its folder's delete counts as gone, and resolves to that folder."""
+    try:
+        os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except OSError as exc:
+        raise address.BadInput("--path cannot be checked: %s: %s" % (path, exc.strerror or exc))
+    return False
+
+
 def _folder(path, env, gone_ok=False):
     """`path` made absolute; exit 2 when it is not a directory (with `gone_ok`, a path where nothing exists passes) or
     covers every project."""
-    if not path or not (os.path.isdir(path) or (gone_ok and not os.path.exists(path))):
+    if not path or not (os.path.isdir(path) or (gone_ok and _gone(path))):
         raise address.BadInput("--path is not a directory: %s" % path)
     if config.too_broad_worktree(path, env):
         raise address.BadInput("--path covers every project (the home folder, the config folder, / or a folder above "
@@ -493,6 +506,7 @@ def forget(env, path, records=None):
     record = record_path(env, folder)
     lines, failed, record_removed = [], [], False
     with address.locked(records) if records is not None else contextlib.nullcontext():
+        there = os.path.isdir(folder)
         for name in [record] + sorted(glob.glob(glob.escape(os.path.splitext(record)[0]) + ".stale-*.json")):
             try:
                 os.unlink(name)
@@ -503,11 +517,11 @@ def forget(env, path, records=None):
                 continue
             lines.append("removed %s" % name)
             record_removed = record_removed or name == record
-        if record_removed and os.path.isdir(folder):
+        if record_removed and there:
             lines.extend(_forget_note(folder))
     if failed:
         raise Partial(lines, "not removed: %s" % "; ".join(failed))
-    return lines or ["no record for %s" % folder]
+    return lines or ["no record for %s%s" % (folder, "" if there else " (no such folder)")]
 
 
 def _forget_note(folder):
