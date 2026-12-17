@@ -6,8 +6,10 @@ workspaces, terminals and panes in `state.json`; `panes close` ends the pane's t
 the tags. `STUB_FAIL=<op>` makes an operation exit 1; `STUB_DISPOSE=<status>` changes what `terminals close` reports;
 `STUB_ARCHIVE=failed` makes the archive report a failure; `STUB_BAD_JSON=<op>` prints garbage for an operation.
 `orch-roster` and `orch-inbox` are the real core commands, run against a temp records folder. Nothing here touches a
-real workspace. `STUB_REMOVE_TREE=1` makes the stub's archive remove the worktree the way the real one does; the branch
-tests put a fake `gh` on PATH and run against temp git repos (a bare repo is their remote), so no real branch is touched.
+real workspace. A terminal with a `workspace` is listed only in that workspace; an archived workspace leaves `workspaces
+list`. The stub's archive leaves the worktree folder on disk, as the host archive of CLI 2.0.19 does; `STUB_REMOVE_TREE=1`
+makes it remove the folder (and the git entry) the way an older CLI did. The branch tests put a fake `gh` on PATH and
+run against temp git repos (a bare repo is their remote), so no real branch is touched.
 """
 import json
 import os
@@ -52,9 +54,11 @@ STUB = textwrap.dedent(r'''
         sys.exit(0)
     st = load()
     if op == "workspaces list":
-        print(json.dumps(st["workspaces"]))
+        print(json.dumps([w for w in st["workspaces"] if w["id"] not in st["archived"]]))
     elif op == "terminals list":
-        print(json.dumps({"sessions": [dict(v, terminalId=k) for k, v in st["terminals"].items()]}))
+        wid = opt("--workspace")
+        print(json.dumps({"sessions": [dict(v, terminalId=k) for k, v in st["terminals"].items()
+                                       if v.get("workspace", wid) == wid]}))
     elif op == "panes list":
         panes = [{"id": p["id"], "kind": p.get("kind", "terminal"), "terminalId": p.get("terminalId")} for p in st["panes"]]
         print(json.dumps({"activeTabId": None, "tabs": [{"id": "tab-1", "panes": panes}], "sidebar": {"tabs": []}}))
@@ -77,7 +81,7 @@ STUB = textwrap.dedent(r'''
         else:
             st["archived"].append(wid)
             save(st)
-            if os.environ.get("STUB_REMOVE_TREE"):  # the real archive removes the worktree folder (and the git entry)
+            if os.environ.get("STUB_REMOVE_TREE"):  # an older CLI's archive removed the worktree folder and its entry
                 path = [w for w in st["workspaces"] if w["id"] == wid][0]["worktreePath"]
                 common = subprocess.run(["git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"],
                                         capture_output=True, text=True).stdout.strip()
@@ -126,8 +130,10 @@ class CloseCase(unittest.TestCase):
                 {"id": WS_SEAT, "name": "dom-seat", "tags": ["dom"], "worktreePath": self.trees[WS_SEAT]},
                 {"id": WS_SWEPT, "name": "dom-swept", "tags": ["dom"], "worktreePath": self.trees[WS_SWEPT]},
                 {"id": WS_OTHER, "name": "else-seat", "tags": ["else"], "worktreePath": self.trees[WS_OTHER]}],
-            "terminals": {T_OWN: {"exited": False}, T_SEAT: {"exited": False}, T_UNSHOWN: {"exited": False},
-                          T_OTHER: {"exited": False}},
+            "terminals": {T_OWN: {"exited": False, "workspace": WS_OWN},
+                          T_SEAT: {"exited": False, "workspace": WS_SEAT, "title": "seat"},
+                          T_UNSHOWN: {"exited": False, "workspace": WS_SEAT},
+                          T_OTHER: {"exited": False, "workspace": WS_OTHER}},
             "panes": [{"id": "pane-seat", "terminalId": T_SEAT, "kind": "terminal"}],
             "archived": []}
         self.save_state()
@@ -170,6 +176,12 @@ class CloseCase(unittest.TestCase):
         """The calls that close, archive or update, in order."""
         return [c for c in self.calls() if c[:2] in (["panes", "close"], ["terminals", "close"],
                                                      ["workspaces", "archive"], ["workspaces", "update"])]
+
+    def seat_terminals_exited(self):
+        """The order the close-out documents: the seat's terminals are closed before its workspace is archived."""
+        for tid in (T_SEAT, T_UNSHOWN):
+            self.state["terminals"][tid]["exited"] = True
+        self.save_state()
 
     def assertNoTraceback(self, proc):
         self.assertNotIn("Traceback", proc.stderr + proc.stdout)
@@ -281,6 +293,65 @@ class TerminalCloseTests(CloseCase):
 
 
 class ArchiveTests(CloseCase):
+    def setUp(self):
+        super().setUp()
+        self.seat_terminals_exited()
+
+    def test_a_live_terminal_refuses_an_online_archive_and_offers_its_close_not_the_raw_archive(self):
+        self.state["terminals"][T_SEAT]["exited"] = False
+        self.state["terminals"]["t-shell"] = {"workspace": WS_SEAT}  # no `exited` key: counted as live
+        self.save_state()
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("terminal %s (seat) is live in workspace %s: close it first with orch-close --workspace %s "
+                      "--terminal %s" % (T_SEAT, WS_SEAT, WS_SEAT, T_SEAT), proc.stdout)
+        self.assertIn("terminal t-shell (untitled) is live in workspace %s and on no seat-side row" % WS_SEAT,
+                      proc.stdout)
+        partner = [l for l in proc.stdout.splitlines() if l.startswith("partner: ! ")]
+        self.assertEqual(partner, [
+            "partner: ! superset terminals close --workspace %s --local --terminal t-shell --json" % WS_SEAT,
+            "partner: ! superset terminals close --workspace %s --local --terminal %s --json" % (WS_SEAT, T_SEAT)])
+        self.assertEqual(self.mutating(), [])
+
+    def test_a_closed_address_archives_with_a_live_terminal_and_names_it(self):
+        self.state["terminals"][T_SEAT]["exited"] = False
+        self.save_state()
+        self.close_address()
+        proc = self.close("--archive", WS_SEAT, token=False)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("terminal: live %s (seat) when archived" % T_SEAT, proc.stdout.splitlines())
+
+    def test_a_terminal_title_cannot_add_a_line_to_the_archive_report(self):
+        self.state["terminals"][T_SEAT].update(exited=False, title="seat\npartner: ! forged")
+        self.save_state()
+        self.close_address()
+        proc = self.close("--archive", WS_SEAT, token=False)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        lines = proc.stdout.splitlines()
+        self.assertIn("terminal: live %s (seat partner: ! forged) when archived" % T_SEAT, lines)
+        self.assertEqual([l for l in lines if l.startswith("partner:")], [])
+
+    def test_the_archive_reports_the_folder_it_leaves_on_disk(self):
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        lines = proc.stdout.splitlines()
+        kept = "worktree: kept %s: the host archive leaves the folder on disk until the host deletes the workspace" % (
+            self.trees[WS_SEAT])
+        self.assertIn(kept, lines)
+        self.assertLess(lines.index("archived: %s" % WS_SEAT), lines.index(kept))
+        self.assertTrue(os.path.isdir(self.trees[WS_SEAT]))
+
+    def test_an_archived_workspace_is_refused_on_a_second_run(self):
+        self.assertEqual(self.close("--archive", WS_SEAT).returncode, 0)
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("not in the live workspace listing", proc.stdout)
+
+    def test_a_mistyped_workspace_is_refused_without_listing_its_terminals(self):
+        proc = self.close("--archive", "ws-typo")
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertNotIn(["terminals", "list"], [c[:2] for c in self.calls()])
+
     def test_an_online_archive_of_a_roster_workspace_runs_and_clears_no_tags(self):
         proc = self.close("--archive", WS_SEAT)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -391,6 +462,7 @@ class BranchTests(CloseCase):
             shutil.rmtree(self.trees[ws])
             git(self.main, "worktree", "add", "-q", "-b", branch, self.trees[ws])
         self.core("orch-roster", "--dir", self.dir, "set", "seat-x", "branch=" + self.SEAT_BRANCH)
+        self.seat_terminals_exited()
 
     def commit(self, tree, name):
         with open(os.path.join(tree, name), "w") as fh:
@@ -564,6 +636,40 @@ class BranchTests(CloseCase):
         self.assertEqual(len(kept), 1, proc.stdout)
         self.assertIn("feat/other checked out", kept[0])
         self.assertTrue(self.exists(self.SEAT_BRANCH))
+
+    def test_a_folder_the_archive_leaves_keeps_the_branch_and_says_whether_it_is_safe_to_delete(self):
+        self.commit(self.trees[WS_SEAT], "work")
+        self.push(WS_SEAT, self.SEAT_BRANCH)
+        proc = self.close("--archive", WS_SEAT, env=dict(self.env, STUB_REMOVE_TREE=""))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("branch: kept %s: its worktree at %s remains (every commit is on a remote ref: safe to delete "
+                      "once the folder is gone)" % (self.SEAT_BRANCH, self.trees[WS_SEAT]), self.lines(proc))
+        self.assertTrue(self.exists(self.SEAT_BRANCH))
+        self.assertEqual(git(self.trees[WS_SEAT], "branch", "--show-current"), self.SEAT_BRANCH)
+
+    def test_a_folder_the_archive_leaves_on_a_detached_head_does_not_hold_the_branch_so_it_is_deleted(self):
+        self.commit(self.trees[WS_SEAT], "work")
+        self.push(WS_SEAT, self.SEAT_BRANCH)
+        git(self.trees[WS_SEAT], "switch", "-q", "--detach")
+        proc = self.close("--archive", WS_SEAT, env=dict(self.env, STUB_REMOVE_TREE=""))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("worktree: kept %s: the host archive leaves the folder on disk until the host deletes the "
+                      "workspace" % self.trees[WS_SEAT], self.lines(proc))
+        self.assertIn("branch: deleted %s" % self.SEAT_BRANCH, self.lines(proc))
+        self.assertFalse(self.exists(self.SEAT_BRANCH))
+
+    def test_a_folder_the_archive_leaves_with_a_unique_commit_keeps_the_branch_with_the_count(self):
+        self.commit(self.trees[WS_SEAT], "only-here")
+        proc = self.close("--archive", WS_SEAT, env=dict(self.env, STUB_REMOVE_TREE=""))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("branch: kept %s: its worktree at %s remains (1 commit on no remote ref)" % (
+            self.SEAT_BRANCH, self.trees[WS_SEAT]), self.lines(proc))
+
+    def test_a_folder_the_archive_removed_is_reported_gone(self):
+        self.commit(self.trees[WS_SEAT], "work")
+        self.push(WS_SEAT, self.SEAT_BRANCH)
+        proc = self.close("--archive", WS_SEAT)
+        self.assertIn("worktree: gone %s" % self.trees[WS_SEAT], self.lines(proc))
 
     def test_the_default_branch_is_never_deleted_even_with_every_commit_pushed(self):
         git(self.trees[WS_OWN], "switch", "-q", "--detach")

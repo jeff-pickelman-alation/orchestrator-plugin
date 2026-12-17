@@ -187,7 +187,7 @@ class AssessTests(RepoCase):
         git(solo, "switch", "-q", "main")
         verdict = branchdelete.assess(solo, "feat")
         self.assertFalse(verdict.delete)
-        self.assertIn("on no remote", verdict.reason)
+        self.assertEqual(verdict.reason, "no remote named origin to fetch")
 
     def test_a_stale_ref_of_a_remote_that_was_not_fetched_does_not_vouch_for_the_branch(self):
         other = os.path.join(self.tmp, "other.git")
@@ -225,6 +225,82 @@ class AssessTests(RepoCase):
         git(self.work, "push", "-q", "origin", "trunk")
         git(self.work, "remote", "set-head", "origin", "main")
         self.assertEqual(branchdelete.default_branch(self.work, "origin"), "main")
+
+
+class UrlUpstreamTests(RepoCase):
+    """`git push -u <url> <branch>` records the URL, not a remote name, as `branch.<b>.remote`."""
+
+    def squash_merged_behind_a_moving_main(self, upstream):
+        for n in range(5):
+            self.commit(self.work, "main-%d" % n)
+        git(self.work, "push", "-q", "origin", "main")
+        git(self.work, "switch", "-q", "-c", "feat")
+        self.commit(self.work, "a")
+        self.commit(self.work, "b")
+        git(self.work, "push", "-q", "-u", upstream, "feat")
+        git(self.work, "switch", "-q", "main")
+        for n in range(3):
+            self.commit(self.work, "later-%d" % n)
+        git(self.work, "push", "-q", "origin", "main")
+        self.squash_merge_and_delete_remote_branch(pr=7)
+
+    def test_a_squash_merged_branch_pushed_to_a_url_is_deleted_once_the_pr_head_is_fetched(self):
+        self.squash_merged_behind_a_moving_main(self.remote)
+        self.assertEqual(git(self.work, "config", "branch.feat.remote"), self.remote)
+        verdict = branchdelete.assess(self.work, "feat", pr_numbers=lambda: [7])
+        self.assertTrue(verdict.delete, verdict.reason)
+
+    def test_a_url_upstream_branch_with_a_commit_on_no_remote_ref_is_kept_and_counts_only_that_commit(self):
+        self.squash_merged_behind_a_moving_main(self.remote)
+        git(self.work, "switch", "-q", "feat")
+        self.commit(self.work, "only-here")
+        git(self.work, "switch", "-q", "main")
+        verdict = branchdelete.assess(self.work, "feat", pr_numbers=lambda: [7])
+        self.assertFalse(verdict.delete)
+        self.assertEqual(verdict.reason, "1 commit on no remote ref")
+
+    def test_remote_of_maps_a_url_to_the_remote_with_the_same_repository(self):
+        git(self.work, "remote", "set-url", "origin", "https://forge/Owner/repo.git")
+        git(self.work, "remote", "add", "fork", "https://forge/someone/repo.git")
+        for url in ("git@forge:Owner/repo.git", "ssh://git@forge:22/Owner/repo", "https://forge/Owner/repo/",
+                    "https://FORGE/Owner/repo.git"):
+            git(self.work, "config", "branch.feat.remote", url)
+            self.assertEqual(branchdelete.remote_of(self.work, "feat"), "origin", url)
+        git(self.work, "config", "branch.feat.remote", "git@forge:someone/repo.git")
+        self.assertEqual(branchdelete.remote_of(self.work, "feat"), "fork")
+
+    def test_remote_of_matches_a_push_url_and_a_file_url_and_falls_back_to_origin(self):
+        git(self.work, "remote", "add", "up", "https://forge/a/up.git")
+        git(self.work, "remote", "set-url", "--push", "up", "git@forge:a/up-push.git")
+        git(self.work, "config", "branch.feat.remote", "https://forge/a/up-push")
+        self.assertEqual(branchdelete.remote_of(self.work, "feat"), "up")
+        git(self.work, "config", "branch.feat.remote", "file://" + self.remote)
+        self.assertEqual(branchdelete.remote_of(self.work, "feat"), "origin")
+        git(self.work, "config", "branch.feat.remote", "https://forge/nobody/else.git")
+        self.assertEqual(branchdelete.remote_of(self.work, "feat"), "origin")
+
+    def test_remote_of_maps_an_insteadof_rewritten_url(self):
+        git(self.work, "config", "url.%s.insteadOf" % self.remote, "alias:")
+        git(self.work, "remote", "set-url", "origin", "alias:")
+        git(self.work, "config", "branch.feat.remote", self.remote)
+        self.assertEqual(branchdelete.remote_of(self.work, "feat"), "origin")
+
+    def test_stale_refs_of_a_remote_git_does_not_know_never_vouch_for_the_branch(self):
+        git(self.work, "remote", "remove", "origin")
+        self.branch_with_commit(push=False)
+        git(self.work, "update-ref", "refs/remotes/origin/old", "feat")  # stale: no remote of that name to fetch
+        verdict = branchdelete.assess(self.work, "feat")
+        self.assertFalse(verdict.delete)
+        self.assertEqual(verdict.reason, "no remote named origin to fetch")
+
+    def test_an_unmatched_url_upstream_with_no_origin_keeps_the_branch(self):
+        git(self.work, "remote", "rename", "origin", "upstream")
+        self.branch_with_commit(push=False)
+        git(self.work, "update-ref", "refs/remotes/origin/feat", "feat")
+        git(self.work, "config", "branch.feat.remote", "https://forge/nobody/else.git")
+        verdict = branchdelete.assess(self.work, "feat")
+        self.assertFalse(verdict.delete)
+        self.assertEqual(verdict.reason, "no remote named origin to fetch")
 
 
 class DeleteTests(RepoCase):
@@ -279,6 +355,21 @@ class OptionShapedNameTests(RepoCase):
         verdict = branchdelete.assess(self.work, "-x")
         self.assertFalse(verdict.delete)
         self.assertIn("option-shaped", verdict.reason)
+
+    def test_an_option_shaped_remote_name_is_never_passed_to_git_when_the_upstream_is_a_url(self):
+        git(self.work, "config", "remote.--push.url", "https://forge/a/evil.git")
+        self.assertIn("--push", branchdelete.remote_names(self.work))  # control: git lists the planted remote
+        git(self.work, "config", "branch.feat.remote", "https://forge/a/evil.git")
+        calls = []
+        real = branchdelete.git
+        branchdelete.git = lambda *a, **k: calls.append(a) or real(*a, **k)
+        try:
+            remote = branchdelete.remote_of(self.work, "feat")
+        finally:
+            branchdelete.git = real
+        self.assertNotEqual(remote, "--push")
+        self.assertEqual([a for a in calls if a[1:3] == ("remote", "get-url") and a[-1].startswith("-")], [])
+        self.assertEqual([a for a in calls if any(".--push." in str(x) for x in a)], [])
 
     def test_delete_refuses_an_option_shaped_branch_without_running_git(self):
         self.plant()

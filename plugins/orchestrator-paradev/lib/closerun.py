@@ -25,7 +25,11 @@ def quoted(cmd):
 
 
 class Refused(Exception):
-    pass
+    """`partner`: the raw commands offered to your partner in place of the target's raw form, or None."""
+
+    def __init__(self, reason, partner=None):
+        Exception.__init__(self, reason)
+        self.partner = partner
 
 
 def clean_id(flag, value):
@@ -164,10 +168,11 @@ def run(args):
         live, own = gather(call, records, target, args, env_terminal, env_workspace, session_id, rows, owned)
         verdict = closeguard.judge(target, owned, live, own)
         if not verdict.allowed:
-            raise Refused(verdict.reason)
+            raise Refused(verdict.reason, verdict.partner)
     except Refused as why:
         say("refused: %s" % why)
-        say("partner: ! %s" % quoted(raw))
+        for cmd in why.partner or [raw]:
+            say("partner: ! %s" % quoted(cmd))
         return EXIT_REFUSED
     say("allowed: %s" % verdict.reason)
     if args.dry_run:
@@ -184,10 +189,13 @@ def gather(call, records, target, args, env_terminal, env_workspace, session_id,
     wid = target["workspace"]
     if target["kind"] == "archive":
         workspaces = live_workspaces()
-        dirty = {}
+        dirty, terminals = {}, {}
         if not target.get("own") and wid in workspaces:
             dirty[wid] = worktree_dirty(workspaces[wid].get("path"))
-        return closeguard.Live(workspaces=workspaces, dirty=dirty), closeguard.Own(env_terminal, env_workspace)
+            terminals = dict((tid, s.get("title")) for tid, s in paradevws.sessions(wid).items()
+                             if tid and not s.get("exited"))
+        return (closeguard.Live(workspaces=workspaces, dirty=dirty, live_terminals=terminals),
+                closeguard.Own(env_terminal, env_workspace))
     sessions = paradevws.sessions(wid)
     listing = paradevws.json_of(["superset", "panes", "list", "--workspace", wid, "--json"], "superset panes list")
     live = closeguard.Live(sessions.keys(), closeguard.listed_panes(listing))
@@ -239,9 +247,9 @@ def act_close(call, target, live):
 
 def branch_facts(target, live, rows):
     """(repo git dir, branch, worktree path, why to keep) for the workspace being archived, read before the archive
-    removes the worktree. The branch is the roster row's `branch=`; a worktree on another branch is kept with that
-    reason (the row and the folder disagree, so neither is trusted); with no row it is the branch the worktree has
-    checked out. None parts when unreadable."""
+    (an older CLI's removed the worktree). The branch is the roster row's `branch=`; a worktree on another branch is
+    kept with that reason (the row and the folder disagree, so neither is trusted); with no row it is the branch the
+    worktree has checked out. None parts when unreadable."""
     wid = target["id"]
     path = (live.workspaces.get(wid) or {}).get("path")
     checked_out = branchdelete.current_branch(path)
@@ -255,6 +263,12 @@ def branch_facts(target, live, rows):
     return branchdelete.repo_of(path), named or checked_out, path, why
 
 
+def assess(repo, branch, own_worktree):
+    """branchdelete's verdict on `branch`, counting the head of its merged pull request as on a remote ref."""
+    return branchdelete.assess(repo, branch, pr_numbers=lambda: branchdelete.merged_pr_numbers(repo, branch),
+                               own_worktree=own_worktree)
+
+
 def branch_step(facts, own):
     """Print the one `branch:` line for the workspace being archived, deleting the branch when it is safe. For `own`
     the worktree is detached first (git will not delete a checked-out branch), which is why this runs before the
@@ -266,13 +280,38 @@ def branch_step(facts, own):
     if why_keep:
         say("branch: kept %s: %s" % (branch, why_keep))
         return
-    verdict = branchdelete.assess(repo, branch, pr_numbers=lambda: branchdelete.merged_pr_numbers(repo, branch),
-                                  own_worktree=path if own else None)
+    verdict = assess(repo, branch, path if own else None)
     if not verdict.delete:
         say("branch: kept %s: %s" % (branch, verdict.reason))
         return
     why = branchdelete.delete(repo, branch, detach_in=path if own else None)
     say("branch: kept %s: %s" % (branch, why) if why else "branch: deleted %s" % branch)
+
+
+def worktree_left(path):
+    """Print the one `worktree:` line after an archive; True when the folder is still on disk. The host archive of CLI
+    2.0.19 changes nothing on disk (`workspaces archive --help`); an older one removed the folder."""
+    if not path:
+        say("worktree: unknown: the workspace listing gave no worktree path")
+        return False
+    if not os.path.isdir(path):
+        say("worktree: gone %s" % path)
+        return False
+    say("worktree: kept %s: the host archive leaves the folder on disk until the host deletes the workspace" % path)
+    return True
+
+
+def branch_step_left(facts):
+    """The `branch:` line when the archive left the worktree. While it has the branch checked out: never a delete; the
+    check runs with that worktree excused, so the line says whether the branch may go once the folder does. A folder
+    on another branch or a detached head does not hold it, so the ordinary step runs."""
+    repo, branch, path, why_keep = facts
+    if not repo or not branch or why_keep or branchdelete.current_branch(path) != branch:
+        branch_step(facts, own=False)  # each of these keeps the branch with its own reason, or deletes it when safe
+        return
+    verdict = assess(repo, branch, path)
+    why = verdict.reason + (": safe to delete once the folder is gone" if verdict.delete else "")
+    say("branch: kept %s: its worktree at %s remains (%s)" % (branch, path, why))
 
 
 def act_archive(call, target, owned, live, rows):
@@ -282,7 +321,7 @@ def act_archive(call, target, owned, live, rows):
     facts = branch_facts(target, live, rows)
     keep = bool(target.get("keep_branch"))
     own = bool(target.get("own"))
-    if own:  # the archive ends this session: the tags are cleared first, then the branch step, and nothing runs after
+    if own:  # the archive may end this session (an older CLI's did): the tags and the branch step come first
         proc = call(clear)
         if proc.returncode != 0:
             raise Stop(EXIT_FAILED, "clearing the tags failed: %s: the archive was not run" % (
@@ -298,8 +337,14 @@ def act_archive(call, target, owned, live, rows):
         raise Stop(EXIT_FAILED if proc.returncode != 0 else EXIT_NOT_CLOSED, why)
     say("archived: %s" % wid)
     if not own:
+        for tid in sorted(live.live_terminals):  # only on a closed address: an online one refuses them
+            say("terminal: live %s (%s) when archived" % (tid, closeguard.terminal_title(live.live_terminals[tid])))
+    left = worktree_left(facts[2])
+    if not own:
         if keep:
             say("branch: kept %s: --keep-branch" % (facts[1] or "(unknown)"))
+        elif left:
+            branch_step_left(facts)
         else:
             branch_step(facts, own=False)
     if closed and not own:

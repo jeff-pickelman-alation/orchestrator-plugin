@@ -16,16 +16,25 @@ address. `--continuation`, `--session` and `--own-terminal` are the arguments `o
 prints the verdict and acts on nothing. A hand-written roster row is trusted: the guard stops a mistaken id, not a
 hostile agent.
 
-An archive then deletes the workspace's branch when every commit on it is on a remote ref (`branchdelete`: the remote
-is fetched first, and the head of the branch's merged pull request, so a squash-merged branch counts), and prints one
-line: `branch: deleted <name>` or `branch: kept <name>: <why>`. `--keep-branch` opts out. With `--own` the line comes
-before the archive, which ends this session. A branch kept for any reason is never an error: the exit is the archive's.
+An archive is refused while a terminal the workspace lists is live and the address is `online`: the refusal names each
+one (a seat's with its `orch-close --terminal` form, any other as the partner's) and its `partner:` lines close those
+terminals, not the archive. After the archive it prints `terminal: live <id> (<title>) when archived` for each one a
+closed-address archive left, then one `worktree:` line: `gone <path>`, or `kept <path>: ...` (the host archive of
+CLI 2.0.19 leaves the folder on disk until the host deletes the workspace).
+
+It then deletes the workspace's branch when the folder is gone and every commit on it is on a remote ref
+(`branchdelete`: the branch's remote is fetched first, a push URL mapped to the remote that names it, and the head of
+the branch's merged pull request, so a squash-merged branch counts), and prints one line: `branch: deleted <name>` or
+`branch: kept <name>: <why>`. While the folder remains it has the branch checked out, so the line is `branch: kept
+<name>: its worktree at <path> remains (<whether every commit is on a remote ref>)`. `--keep-branch` opts out. With
+`--own` the line comes before the archive, which an older CLI's archive ended this session with. A branch or folder
+kept for any reason is never an error: the exit is the archive's.
 
 Allowed targets: a terminal live in a roster workspace and named by a seat-side row; your own workspace's predecessor
 (`orch-own-workspace`'s classes exited, finished, gone) or a pane of a diff, file or browser kind; the one terminal a
 `orch-roster launched` row names, within 30 minutes of the row and in its workspace; a workspace on a roster row (or,
 on a closed address, any workspace carrying the effort's tag, found by the sweep) whose worktree is clean; `--own`: your
-own workspace on a closed address (its tags are cleared first, since the archive ends this session).
+own workspace on a closed address (its tags are cleared first, since an older CLI's archive ends this session).
 
 Exits: 0 done and re-listed; 1 a CLI call failed; 2 bad input; 3 refused; 6 the close ran and the re-list disagrees.
 """

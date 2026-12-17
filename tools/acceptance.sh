@@ -392,7 +392,7 @@ printf '%s\n' "paradev-adapter/create|paradev-adapter/create|Look before you cre
     "paradev-adapter/reseat|paradev-adapter/seat-reseat|The printed text is the check" \
     "paradev-adapter/reseat-by-hand|paradev-adapter/reseat|Never clear the prompt box to make the read pass" \
     "paradev-adapter/reconcile|paradev-adapter/reconcile|A restored session keeps its old context" \
-    "paradev-adapter/archive|paradev-adapter/archive|archiving removes the worktree folder" \
+    "paradev-adapter/archive|paradev-adapter/archive|the archived folder is deleted with any" \
     "paradev-adapter/archive-effort|paradev-adapter/archive|is a stored row that only the app's delete" \
     "paradev-adapter/mark|paradev-adapter/mark|The prefix belongs to this command" \
     "orchestrator/filing-a-ticket|orchestrator/filing-a-ticket|Want a ticket?" \

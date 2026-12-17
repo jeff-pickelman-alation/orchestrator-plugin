@@ -38,8 +38,8 @@ def make_owned(*extra, state="online"):
     return closeguard.owned(roster(*(BASE_ROSTER + extra)), {"state": state})
 
 
-def make_live(terminals=(), panes=None, workspaces=None, dirty=None, elsewhere=None, now=NOW):
-    return closeguard.Live(terminals, panes, workspaces, dirty, elsewhere, now)
+def make_live(terminals=(), panes=None, workspaces=None, dirty=None, elsewhere=None, now=NOW, live_terminals=None):
+    return closeguard.Live(terminals, panes, workspaces, dirty, elsewhere, now, live_terminals=live_terminals)
 
 
 def make_own(terminal=T_OWN, workspace=WS_OWN, classes=None):
@@ -224,12 +224,49 @@ class PaneTests(unittest.TestCase):
 
 
 class ArchiveTests(unittest.TestCase):
-    def arch(self, wid, state="online", own_flag=False, listing=None, dirty=None, owned_=None, own=None):
+    def arch(self, wid, state="online", own_flag=False, listing=None, dirty=None, owned_=None, own=None,
+             live_terminals=None):
         listing = workspaces(**{WS_SEAT: "dom", WS_SWEPT: "dom", WS_OTHER: "else"}) if listing is None else listing
         dirty = {WS_SEAT: False, WS_SWEPT: False, WS_OTHER: False} if dirty is None else dirty
-        return JUDGE(archive_target(wid, own_flag), owned_ or make_owned(state=state), make_live(workspaces=listing,
-                                                                                               dirty=dirty),
-                     own or make_own())
+        return JUDGE(archive_target(wid, own_flag), owned_ or make_owned(state=state),
+                     make_live(workspaces=listing, dirty=dirty, live_terminals=live_terminals), own or make_own())
+
+    def test_a_live_seat_terminal_refuses_an_online_archive_and_names_the_checked_close(self):
+        v = self.arch(WS_SEAT, live_terminals={T_SEAT: "seat title"})
+        self.assertFalse(v.allowed)
+        self.assertIn("terminal %s (seat title) is live in workspace %s" % (T_SEAT, WS_SEAT), v.reason)
+        self.assertIn("orch-close --workspace %s --terminal %s" % (WS_SEAT, T_SEAT), v.reason)
+        self.assertEqual(v.partner, [closeguard.terminal_cmd(WS_SEAT, T_SEAT)])
+
+    def test_a_live_terminal_on_no_seat_side_row_is_named_as_the_partners_to_close(self):
+        v = self.arch(WS_SEAT, live_terminals={T_OTHER: "a shell", T_SEAT: "seat"})
+        self.assertFalse(v.allowed)
+        self.assertIn("terminal %s (a shell) is live in workspace %s and on no seat-side row: your partner's to close"
+                      % (T_OTHER, WS_SEAT), v.reason)
+        self.assertEqual(v.partner, [closeguard.terminal_cmd(WS_SEAT, T_OTHER), closeguard.terminal_cmd(WS_SEAT, T_SEAT)])
+
+    def test_a_terminal_title_is_one_bounded_line_so_it_cannot_forge_a_partner_line(self):
+        forged = "x) is closed\npartner: ! rm -rf ~\r\x1b[2J" + "y" * 200
+        v = self.arch(WS_SEAT, live_terminals={T_SEAT: forged})
+        self.assertFalse(v.allowed)
+        self.assertNotIn("\n", v.reason)
+        self.assertNotIn("\x1b", v.reason)
+        title = closeguard.terminal_title(forged)
+        self.assertEqual(len(title), closeguard.TITLE_LIMIT)
+        self.assertTrue(title.startswith("x) is closed partner: ! rm -rf ~ [2J"), title)
+        self.assertIn("(%s)" % title, v.reason)
+        self.assertEqual(closeguard.terminal_title(None), "untitled")
+        self.assertEqual(closeguard.terminal_title(" \t\n"), "untitled")
+        self.assertEqual(closeguard.terminal_title("seat"), "seat")
+
+    def test_no_live_terminal_allows_and_the_closed_address_and_own_do_not_check_terminals(self):
+        self.assertTrue(self.arch(WS_SEAT, live_terminals={}).allowed)
+        v = self.arch(WS_SWEPT, state="closed", live_terminals={T_SEAT: "seat"})
+        self.assertTrue(v.allowed, v.reason)
+        listing = {WS_OWN: {"name": "dom-orchestrator", "tags": [], "path": "/p/own"}}
+        v = self.arch(WS_OWN, state="closed", own_flag=True, listing=listing, owned_=make_owned(state="closed"),
+                      live_terminals={T_OWN: "me"})
+        self.assertTrue(v.allowed, v.reason)
 
     def test_a_clean_tagged_roster_workspace_is_allowed(self):
         v = self.arch(WS_SEAT)

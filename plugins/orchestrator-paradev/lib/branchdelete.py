@@ -6,8 +6,14 @@ stale remote-tracking ref that vouches for commits the remote no longer holds. A
 branch leaves the branch's commits on the forge only under the pull request's head ref, so `assess` takes the pull
 request numbers, fetches each head into a remote-tracking ref of its own for the length of the check, and counts it.
 With no number the plain check applies: a squash-merged branch is kept with the reason, never guessed safe. Only the
-fetched remote's tracking refs count: another remote's ref may be stale, since nothing refreshed it. The remote's
-default branch is never deleted, whatever is on a remote.
+fetched remote's tracking refs count: another remote's ref may be stale, since nothing refreshed it, and a remote git
+does not know keeps the branch before any count. The remote's default branch is never deleted, whatever is on a remote.
+
+The remote is the branch's upstream. `git push -u <url> <branch>` records a URL there, not a remote name, so a URL is
+mapped to the configured remote that names the same repository (`remote_of`). A URL no remote matches falls back to
+`origin`, which is safe: the mapping only picks which remote is fetched, and deletion still needs every commit on a ref
+that fetch just wrote. Forms not mapped (they fall back the same way): a relative path, a URL that is itself an
+`insteadOf` alias.
 
 `gh` is started here on purpose: the core plugin's one-runner rule (`test_gh_runner`) covers the core plugin only, and
 this plugin installs separately.
@@ -17,6 +23,7 @@ refused, and the caller prints.
 """
 import json
 import os
+import re
 import subprocess
 
 GIT_TIMEOUT = 120
@@ -69,11 +76,58 @@ def current_branch(worktree):
     return name or None
 
 
+def url_key(url):
+    """What names a repository in `url`, for comparing two spellings of it: (host lower-cased, path) with the scheme,
+    the user, an ssh port, a trailing `/` and `.git` dropped; a local path or `file://` URL is its real path."""
+    url = url.strip()
+    if url.startswith("file://"):
+        url = url[len("file://"):]
+    if url.startswith("/"):
+        return ("", os.path.realpath(url).rstrip("/"))
+    match = re.match(r"^[a-z][a-z0-9+.-]*://(?:[^@/]*@)?([^/:]+)(?::\d+)?(/.*)?$", url, re.I)
+    if not match:
+        match = re.match(r"^(?:[^@/:]*@)?([^/:]+):(.*)$", url)  # scp form: [user@]host:path
+    if not match:
+        return None
+    path = (match.group(2) or "").strip("/")
+    if path.endswith(".git"):
+        path = path[:-len(".git")]
+    return (match.group(1).lower(), path.rstrip("/"))
+
+
+def remote_names(repo):
+    proc = git(repo, "remote")
+    return proc.stdout.split() if proc.returncode == 0 else []
+
+
+def remote_urls(repo, name):
+    """Every fetch and push URL of remote `name`: as configured and as git rewrites them (`insteadOf`)."""
+    urls = []
+    for args in (("config", "--get-all", "remote.%s.url" % name), ("config", "--get-all", "remote.%s.pushurl" % name),
+                 ("remote", "get-url", "--all", name), ("remote", "get-url", "--push", "--all", name)):
+        proc = git(repo, *args)
+        if proc.returncode == 0:
+            urls.extend(line.strip() for line in proc.stdout.splitlines() if line.strip())
+    return urls
+
+
 def remote_of(repo, branch):
-    """The remote the branch tracks, else `origin`."""
+    """The remote the branch tracks: its upstream when that is a remote name, the remote whose URL names the same
+    repository when the upstream is a URL (`origin` first), else `origin`."""
     proc = git(repo, "config", "--get", "branch.%s.remote" % branch)
-    name = proc.stdout.strip() if proc.returncode == 0 else ""
-    return name if name and name != "." else "origin"
+    upstream = proc.stdout.strip() if proc.returncode == 0 else ""
+    if not upstream or upstream == ".":
+        return "origin"
+    names = remote_names(repo)
+    if upstream in names or upstream.startswith("-"):
+        return upstream  # an option-shaped value is returned as it is, so `assess` refuses it by name
+    key = url_key(upstream)
+    if key is not None:
+        # an option-shaped remote name is never passed to git (`git remote get-url --all <name>` reads it as an option)
+        for name in sorted((n for n in names if not n.startswith("-")), key=lambda n: n != "origin"):
+            if any(url_key(url) == key for url in remote_urls(repo, name)):
+                return name
+    return "origin"
 
 
 def checkouts(repo, branch):
@@ -155,15 +209,16 @@ def assess(repo, branch, pr_numbers=None, own_worktree=None):
     if branch in (default_branch(repo, remote), "main", "master"):
         return Verdict(False, "the default branch is never deleted")
     drop_pr_heads(repo)  # a ref a killed run left would vouch for commits no remote holds
-    if git(repo, "remote", "get-url", remote).returncode == 0:
-        fetched = git(repo, "fetch", "--quiet", "--prune", remote, "+refs/heads/*:refs/remotes/%s/*" % remote)
-        if fetched.returncode != 0:
-            return Verdict(False, "could not fetch %s: %s" % (remote, one_line(fetched.stderr, fetched.returncode)))
+    if git(repo, "remote", "get-url", remote).returncode != 0:
+        return Verdict(False, "no remote named %s to fetch" % remote)  # its leftover tracking refs would vouch unfetched
+    fetched = git(repo, "fetch", "--quiet", "--prune", remote, "+refs/heads/*:refs/remotes/%s/*" % remote)
+    if fetched.returncode != 0:
+        return Verdict(False, "could not fetch %s: %s" % (remote, one_line(fetched.stderr, fetched.returncode)))
     try:
         count = unique_commits(repo, branch, remote)
         if count and pr_numbers is not None:
             numbers = pr_numbers()
-            if numbers and git(repo, "remote", "get-url", remote).returncode == 0:
+            if numbers:
                 fetch_pr_heads(repo, remote, numbers)
                 count = unique_commits(repo, branch, remote, with_prs=True)
     finally:

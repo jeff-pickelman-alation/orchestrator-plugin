@@ -803,6 +803,15 @@ Superset CLI 2.0.9 and Superset.app 2.0.9, Claude Code 2.1.333.
 - Read in the app's code, not seen: a sidebar tag folder is derived from the tags of workspaces that are not archived;
   a folder ever collapsed, renamed or recoloured becomes a stored row, which only the app's own delete removes. The CLI
   has no folder command.
+- **CLI 2.0.19 changed the host archive (read in `--help`, 2026-12-17).** `workspaces archive --help`: "On a host
+  nothing on disk changes: the workspace leaves the sidebar, and the host deletes it 15 days later, keeping its branch
+  and saving uncommitted changes (not gitignored files) to refs/paradev/archived/<workspace-id>". `workspaces delete` is
+  now its own command: "the project's teardown runs, then the worktree folder is removed with any uncommitted changes,
+  and the workspace cannot be restored. Its branch stays." Observed on 2.0.19 by close-outs: after `archived:` the
+  folder was still on disk and in `git worktree list`, and a live seat session in the workspace ran on for minutes,
+  out of reach of `orch-close --terminal` ("Workspace not found on host"). `orch-close --archive` therefore refuses a live
+  terminal while `online` and reports the folder it leaves (`paradev-adapter`'s `references/archive.md`). The first
+  bullet's "its folder is removed" is the 2.0.9 behaviour.
 
 ## The question tool's multi-select answer (documented and probed)
 

@@ -84,8 +84,10 @@ Exit 0 is done and re-listed; 1 a `superset` call failed; 2 bad input; 3 refused
 disagrees (look before any retry). A refusal prints `refused: <the failed condition>` and `partner: ! <the raw
 command>`: that line is for your partner to type at your prompt, never yours to run. The other two forms: `orch-close
 --dir <records> [--token <yours>] --archive <workspace id>` (a clean worktree on a roster row, or any tagged workspace
-once the address is `closed`; no token needed then) and `--archive <your workspace id> --own` (closed address only;
-it clears your tags first, since the archive ends your session).
+once the address is `closed`; no token needed then; while `online`, no live terminal in the workspace: close the seat's
+first, and its refusal's `partner:` lines close any other) and `--archive <your workspace id> --own` (closed address
+only; it clears your tags first, since an older CLI's archive ends your session). An archive prints a `worktree:` line
+and a `branch:` line saying what it left (`references/archive.md`).
 
 `orch-close` enforces this rule: close only terminals on your records (the roster file's `seat` rows, a `retired` row's
 terminal, a `retired-terminal` row with `seat=`, or one `orch-roster launched` row's terminal within 30 minutes of the
@@ -113,7 +115,7 @@ command line the hook reads.
 | Show a terminal | `superset panes new-tab --workspace <id> --terminal <tid> --json`, then `superset panes focus --workspace <id> --pane <paneId> --json` | `references/create.md` (§ Make a session visible) |
 | Reconcile after a restart | `panes list` + `terminals list` per `seat` row of the roster file and your own; close by pane only a recorded retired terminal (a `retired` / `retired-terminal` row) (or your predecessor's, once positively identified); report the rest | `references/reconcile.md`, `references/reseat.md` |
 | Close | `orch-close --dir <records> --token <yours> --workspace <id> --terminal <tid>` (or `--pane <pid>`) | this file, § Close through the pane |
-| Archive | `orch-close --dir <records> --token <yours> --archive <id>` after the close-out gate | `references/archive.md` |
+| Archive | `orch-close --dir <records> --token <yours> --archive <id>` after the close-out gate and the seat's terminal closed | `references/archive.md` |
 
 ## Common mistakes
 

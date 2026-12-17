@@ -5,8 +5,9 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
 ## Archive a workspace
 
 This is the command core's close-out rule calls (`orchestrator` § *One workspace per slice*). Run it only once every
-condition there holds, each re-checked right before acting, because archiving removes the worktree folder with any
-uncommitted change in it:
+condition there holds, each re-checked right before acting, because the archived folder is deleted with any
+uncommitted change in it: by the host, 15 days after the archive (CLI 2.0.19, per its archive help text), or by the
+archive itself on an older CLI:
 
 1. The PR has merged, read from the forge.
 2. The seat validated its continuation, or had nothing to hand over.
@@ -14,33 +15,39 @@ uncommitted change in it:
 4. `git -C <worktree> status --porcelain` is empty, and the local head equals the merged PR's head (`git -C
    <worktree> rev-parse HEAD` against the PR's `headRefOid`; if the forge advanced the branch past your head, fetch and check that every local
    commit is in the PR's head).
-5. No process the seat started is still running in the worktree.
+5. No process the seat started is still running in the worktree, and the seat's terminal is closed
+   (`paradev-adapter` § Close through the pane): on an `online` address `orch-close` refuses the archive while any terminal the
+   workspace lists is live, naming each, since the host archive leaves a live session running where no checked close
+   reaches it.
 
 A seat with no PR (a review seat, a brainstorm seat): conditions 1 and the PR-head half of 4 do not apply;
 `git -C <worktree> status --porcelain` is empty and every local commit is on a remote ref; a brainstorm seat's `git -C
 <worktree> rev-parse HEAD` must also equal the `base=` on its roster row (it commits nothing). A brainstorm seat's `git status --porcelain --ignored` equals the baseline file written at its start; on a
 difference in the `--ignored` listing alone, read each new entry and copy out any only copy first.
 
-A seat whose roster row has `cache-ttl=`: see `orchestrator` § A seat's prompt-cache TTL, Resetting. This archive
-deletes the folder, so the reset does not apply here: write down the row's `worktree=` now, and once `orch-close`
-below prints `archived: <workspace id>`, run `orch-cache-ttl forget --path <worktree> --dir <records>`, also when it
-then exits non-zero for a later step (clearing the tags): the folder is gone. Key this on that line, not on the exit:
-a `--dry-run` exits 0 with the folder intact. `forget` removes the folder's prior-state record: a folder recreated at
-that path can get the same inode, and would read a record left behind as its own. With no `archived:` line, look at the
-folder: if it is still there, reset when the row has a `1h` bucket; if gone, run `forget`.
+A seat whose roster row has `cache-ttl=`: write down the row's `worktree=` now, and after `orch-close` below follow
+`orchestrator` § A seat's prompt-cache TTL, Resetting, keyed on the `worktree:` line it prints: `gone` is the case
+where the close-out deletes the folder, `kept` the case where the folder stays.
 
 Then `orch-close --dir <records> --token <yours> --archive <workspace id>`, as a background task when the worktree
-holds large dependency trees: it deletes the folder, and a large delete blocks your session for its whole run. It
-judges the workspace first (the effort's tag, a roster row or a closed address, a clean worktree), runs `superset
-workspaces archive <id> --local --json`, checks that the id is in `deleted` and that `failed` is empty (exit 6
-otherwise), and clears the tags only when the address is `closed`. Then run `orch-roster retire --dir <records> <name> archived=<iso>`, which keeps the workspace id in the file's `retired` row; copy it to the history file under its own `##` heading when the record is trimmed (`orchestrator` § *Writing the record*): an
-effort's close-out finds archived workspaces only by those ids. The archive keeps the branch on purpose, and `orch-close` deletes it for you afterwards when that is safe: every commit on it
-is on a remote ref, after it fetched the remote and the head of the branch's merged pull request (so a squash-merged
-branch counts; the pull request is found by the branch name, and with none found a squash-merged branch is kept, never
-guessed safe). The branch is the roster row's `branch=` (the worktree's checked-out branch when the row names none); a worktree on a different branch than the row names keeps it. The remote's default branch is never deleted. It prints one
+holds large dependency trees: an older CLI's archive deletes the folder, and a large delete blocks your session for its
+whole run. It judges the workspace first (the effort's tag, a roster row or a closed address, a clean worktree, no live
+terminal while `online`), runs `superset workspaces archive <id> --local --json`, checks that the id is in `deleted` and
+that `failed` is empty (exit 6 otherwise), and clears the tags only when the address is `closed`. It prints one
+`worktree:` line: `gone <path>`, or `kept <path>: the host archive leaves the folder on disk until the host deletes the
+workspace` (CLI 2.0.19). A kept folder is not an error: removing it sooner deletes what the host would keep for 15
+days, so it is your partner's call, never a step you add. Then run `orch-roster retire --dir <records> <name> archived=<iso>`, which keeps the workspace id in the file's `retired` row; copy it to the history file under its own `##` heading when the record is trimmed (`orchestrator` § *Writing the record*): an
+effort's close-out finds archived workspaces only by those ids. The archive keeps the branch on purpose, and `orch-close` deletes it for you afterwards when that is safe: the folder
+is gone and every commit on it is on a remote ref, after it fetched the branch's remote (a push URL the branch tracks is
+mapped to the remote that names the same repository; a remote git does not know keeps the branch) and the head of the
+branch's merged pull request (so a squash-merged branch counts; the pull request is found by the branch name, and with
+none found a squash-merged branch is kept, never guessed safe). While the folder remains, it still has the branch
+checked out, so the line is `branch: kept <name>: its worktree at <path> remains (...)`, saying whether every commit is
+on a remote ref, so the branch can go once the folder does. The branch is the roster row's `branch=` (the worktree's checked-out branch when the row names none); a worktree on a different branch than the row names keeps it. The remote's default branch is never deleted. It prints one
 line, `branch: deleted <name>` or `branch: kept <name>: <why>` (commits on no remote ref, still checked out in another
 worktree, no such branch, the remote could not be fetched); a kept branch is not an error. `--keep-branch` opts out.
-A brainstorm seat's branch holds only its base commit, so the same check deletes it; it needs no exception.
+A brainstorm seat's branch holds only its base commit, so the same check deletes it once the folder is gone; it needs
+no exception.
 
 ## Closing out the effort
 
@@ -52,7 +59,11 @@ removes.
 
 - **Each remaining domain workspace, one at a time, as one unit:** record its id in your continuation, re-check the
   conditions above, then `orch-close --dir <records> --archive <id>` (no token on a `closed` address): it archives,
-  checks the id is in `deleted`, and runs `superset workspaces update <id> --local --clear-tags`. Never clear the tags of a workspace you are not archiving in that unit: the tag is how a later look
+  checks the id is in `deleted`, and runs `superset workspaces update <id> --local --clear-tags`. A `closed` address
+  does not refuse a live terminal (`--terminal` needs `online`, so a refusal would leave no checked way on): it prints
+  `terminal: live <id> (<title>) when archived` for each; name each to your partner in your reply, since the final
+  report has gone out by then. Ask your partner to close them while still `online` (`orchestrator`'s
+  `references/effort-lifecycle.md` (§ Closing out the effort), **The roster is empty**). Never clear the tags of a workspace you are not archiving in that unit: the tag is how a later look
   finds it, and a seat your partner keeps keeps its tags.
 - **Workspaces archived earlier:** clear the tags by id of each one whose id you still have (the history file, the
   continuation), and report any you cannot identify: an un-archive would bring its tag, and the folder, back.
@@ -62,19 +73,22 @@ removes.
   ```
   superset workspaces archive <your workspace id> --local --json
   superset workspaces update <your workspace id> --local --clear-tags
-  rmdir <the branch-prefix parent the archive left empty>
   ```
 
   "After they run, look at the sidebar: if the `<domain>` folder is still there, delete it there (delete, not
-  hide)." `rmdir` only a parent the archive left empty, never `rm -r`. If your partner named you to run it: one
+  hide)." On CLI 2.0.19 the folder stays on disk until the host deletes the workspace; on an older CLI the archive
+  removes it and leaves the branch-prefix parent empty: then add `rmdir <that parent>`, never `rm -r`. If your partner named you to run it: one
   call as your literal last call, from outside the worktree: `cd <outside the worktree> && orch-close --dir <records>
   --archive <id> --own` (it checks the branch first, deletes it when every commit is on a remote ref, and prints the one
-  `branch:` line; then it clears the tags and archives; on a closed address it needs no token). The archive ends the session that runs it, so nothing chained after it runs; the `rmdir` and the look stay your partner's.
+  `branch:` line; then it clears the tags and archives; on a closed address it needs no token). Nothing is chained after it: an older CLI's
+  archive ends the session that runs it; on CLI 2.0.19 the session may outlive it and print the `worktree:` line. The
+  look stays your partner's.
 
   **The branch.** Run through `orch-close --own`, it is deleted for you or the line says why not. The commands above
   are the partner-run form, which does not delete it, so the final report adds the branch delete only then, or when a
   `branch: kept <name>` line said the branch was kept. Run the check first: `git worktree list | grep -F <worktree path>`
   prints nothing (run `git worktree prune` first when the folder is gone), because git refuses to delete a branch a
-  worktree still has checked out, and the folder is gone only once the archive has finished. Then `git -C <another
+  worktree still has checked out, and on CLI 2.0.19 the folder stays until the host deletes the workspace: until then
+  the branch stays too. Then `git -C <another
   checkout of the repo> branch -D <your branch>`; for a branch kept for unique commits, push or merge them first, or
   say they are to be discarded.

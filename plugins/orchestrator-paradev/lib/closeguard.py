@@ -169,15 +169,18 @@ class Live(object):
     """`terminals`: ids listed in the target workspace (an exited one is listed); `panes`: pane id ->
     {"terminalId", "kind"} for every pane of the listing; `workspaces`: id -> {"name", "tags", "path"};
     `dirty`: workspace id -> True, False or None (not readable); `elsewhere`: terminal id -> True when another
-    records folder names it; `now`: epoch seconds."""
+    records folder names it; `now`: epoch seconds; `live_terminals`: for an archive, terminal id -> title of every
+    terminal the workspace lists that has not exited."""
 
-    def __init__(self, terminals=(), panes=None, workspaces=None, dirty=None, elsewhere=None, now=None):
+    def __init__(self, terminals=(), panes=None, workspaces=None, dirty=None, elsewhere=None, now=None,
+                 live_terminals=None):
         self.terminals = set(terminals)
         self.panes = panes or {}
         self.workspaces = workspaces or {}
         self.dirty = dirty or {}
         self.elsewhere = elsewhere or {}
         self.now = time.time() if now is None else now
+        self.live_terminals = live_terminals or {}
 
 
 class Own(object):
@@ -191,9 +194,12 @@ class Own(object):
 
 
 class Verdict(object):
-    def __init__(self, allowed, reason):
+    """`partner`: the raw commands a refusal offers your partner in place of the raw form of the target, or None."""
+
+    def __init__(self, allowed, reason, partner=None):
         self.allowed = allowed
         self.reason = reason
+        self.partner = partner
 
 
 def _yes(note):
@@ -359,8 +365,39 @@ def _archive(wid, target, owned_, live, own):
         return _no("the worktree of %s could not be checked with git status --porcelain" % wid)
     if dirty:
         return _no("the worktree of %s has uncommitted changes (git status --porcelain is not empty)" % wid)
+    if live.live_terminals and not closed:
+        return _live_terminals(wid, owned_, live.live_terminals)
     return _yes("workspace %s carries tag %s, is %s, and its worktree is clean" % (
         wid, tag, "on a roster row" if wid in owned_.workspaces else "swept on a closed address"))
+
+
+TITLE_LIMIT = 60
+
+
+def terminal_title(raw):
+    """A terminal's title as one printable line of at most TITLE_LIMIT characters, or `untitled`. Whatever runs in the
+    terminal sets its title, so a raw one could carry a newline that forges a `partner:` line in this command's output."""
+    text = " ".join("".join(c if c.isprintable() else " " for c in (raw if isinstance(raw, str) else "")).split())
+    if len(text) > TITLE_LIMIT:
+        text = text[:TITLE_LIMIT - 3] + "..."
+    return text or "untitled"
+
+
+def _live_terminals(wid, owned_, terminals):
+    """The refusal of an online archive while a terminal in the workspace is live: the host archive leaves its session
+    running in a workspace no listing names any more, where no checked close reaches it. A closed address is not
+    refused: `--terminal` needs an online address, so a refusal there would leave no checked way on."""
+    order = sorted(terminals, key=lambda t: (t in owned_.seat_terminals, t))  # the partner's terminals first
+    named = []
+    for tid in order:
+        title = terminal_title(terminals[tid])
+        if tid in owned_.seat_terminals:
+            named.append("terminal %s (%s) is live in workspace %s: close it first with orch-close --workspace %s "
+                         "--terminal %s" % (tid, title, wid, wid, tid))
+        else:
+            named.append("terminal %s (%s) is live in workspace %s and on no seat-side row: your partner's to close"
+                         % (tid, title, wid))
+    return Verdict(False, "; ".join(named), partner=[terminal_cmd(wid, tid) for tid in order])
 
 
 def judge(target, owned_, live, own):

@@ -189,5 +189,6 @@ its stop report or something was typed since; a draft means hold and tell your p
 per slice's for a seat with no PR, plus `git status --porcelain --ignored` equal to the baseline file. On a difference in the `--ignored` listing alone (a `!!` entry),
 read each new entry, copy out any only copy, then archive; an untracked or modified entry fails the empty-status
 condition: stop and tell your partner. The archive's branch step (the `paradev-adapter` skill's `references/archive.md` (§ Archive a workspace)) deletes
-the branch, which holds no commit of its own. Without it, delete the branch only when `git rev-parse <branch>` equals the
+the branch, which holds no commit of its own, once the folder is gone (while it remains, the line says it is safe to
+delete then). Without it, delete the branch only when `git rev-parse <branch>` equals the
 row's `base=`. Without a backend, `orch-roster retire` only.
