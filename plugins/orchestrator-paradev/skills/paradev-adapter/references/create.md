@@ -75,10 +75,11 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    `ListAgents` (`This session is <name> [<ref>]`). Record `<name> [<ref>]` from its first message, or from
    `ListAgents` yourself.
 
-**Cache TTL (after step 5 leaves the session standing).** When the partner has chosen the 1h TTL for the seat, follow
-`orchestrator` § A seat's prompt-cache TTL for the new worktree: plan, show the partner, yes, apply. The seat's first
+**Cache TTL (after step 5 leaves the session standing).** When your partner has chosen the 1h TTL for the seat, follow
+`orchestrator` § A seat's prompt-cache TTL for the new worktree: plan, show your partner, yes, apply. The seat's first
 turn is already written at the default 5m and its next turn picks the setting up (`docs/platform-notes.md` § Prompt-cache
-TTL). The setting outlasts the seat: the same section says how to reset it, and `archive.md` says when.
+TTL). The setting outlasts the seat: the same section says how and when to reset it, and `archive.md` what to run
+before an archive.
 
 A session started this way runs in whatever permission mode your partner's defaults give it. **The plugin never sets
 a permission mode,** and neither do you. Messages between sessions of different permission-mode classes are held

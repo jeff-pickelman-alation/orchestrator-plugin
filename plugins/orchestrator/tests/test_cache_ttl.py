@@ -766,7 +766,7 @@ class ApplyTests(gitfix.GitCase):
         set_ttl(os.environ, path, "unset")
         self.assertEqual(read_json(path), {"promptCacheTtl": "5m", "idleCompaction": True})
 
-    def test_a_record_for_another_folder_at_this_path_is_ignored_with_a_note_and_replaced(self):
+    def test_a_record_for_another_folder_at_this_path_is_ignored_with_a_note_and_set_aside_by_the_next_write(self):
         path, records = self.scene()
         write_json(path, {"theme": "dark"})
         for name, change in (("inode", {"inode": cachettl._identity(path)["inode"] + 1}),
@@ -878,6 +878,26 @@ class ApplyTests(gitfix.GitCase):
                 set_ttl(os.environ, path, "unset")  # no record is made, so it keeps working as before
                 self.assertEqual(read_json(path), {k: v for k, v in bad.items() if k not in sm.TTL_KEYS})
                 self.assertFalse(os.path.exists(cachettl.record_path(os.environ, path)))
+
+    def test_a_value_the_record_could_not_hold_is_refused_also_under_a_key_the_run_does_not_touch(self):
+        path, records = self.scene()
+        write_json(path, {"idleCompaction": None})
+        for ttl, sub in (("5m", None), ("unset", "5m")):
+            with self.subTest(ttl=ttl, sub=sub):
+                with self.assertRaises(sm.Refused) as ctx:
+                    cachettl.plan(os.environ, path, ttl, sub)
+                self.assertIn("idleCompaction=null", str(ctx.exception))
+        self.assertFalse(os.path.exists(cachettl.record_path(os.environ, path)))
+
+    def test_a_value_the_record_could_not_hold_is_accepted_once_a_valid_record_exists(self):
+        path, records = self.scene()
+        set_ttl(os.environ, path, "1h")  # the record now holds the prior state, so later runs record nothing new
+        data = read_json(path)
+        data["idleCompaction"] = None
+        write_json(path, data)
+        set_ttl(os.environ, path, "5m")
+        set_ttl(os.environ, path, "unset")
+        self.assertEqual(read_json(path), {"idleCompaction": None})
 
     def test_a_hand_added_false_is_not_claimed_by_an_idle_off_apply_that_changes_nothing_to_it(self):
         path, records = self.scene()

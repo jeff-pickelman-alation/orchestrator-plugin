@@ -568,28 +568,28 @@ The policy file names the model ID for each tier. Without it: top tier `opus`, m
   Record the **tier and the reason** about the work, not an ID: the ID is resolved from the policy at launch, and
   when a recorded ID and the policy disagree, the policy wins.
 - **Name the models of a seat's own subagents in the dispatch;** unnamed, they inherit the seat's tier.
-- **A seat's prompt-cache TTL is a cost question, so ask the partner:** § A seat's prompt-cache TTL has the question,
+- **A seat's prompt-cache TTL is a cost question, so ask your partner:** § A seat's prompt-cache TTL has the question,
   and the one procedure for every write.
 
 ## A seat's prompt-cache TTL
 
 The cache lives 5 minutes by default, so a seat that sleeps longer than that re-writes its whole context on every wake,
 and a 1h TTL pays a higher price per write. Input to the question: a seat whose gaps run over 5 minutes and under an
-hour (cron pollers, seats waiting on the partner or on CI, you between doorbells) is the case 1h helps; a seat in
+hour (cron pollers, seats waiting on your partner or on CI, you between doorbells) is the case 1h helps; a seat in
 continuous work gains nothing.
 
-**Ask the partner; no `billing` value settles it.** The personal policy's `billing` line (`orchestrator-setup` writes it)
+**Ask your partner; no `billing` value settles it.** The personal policy's `billing` line (`orchestrator-setup` writes it)
 holds one of three answers: a subscription with a shared usage window, per-token API, or a cloud provider. None says
-what the partner is willing to pay or how the seat's gaps run, and cached-token pricing differs between them (the
+what your partner is willing to pay or how the seat's gaps run, and cached-token pricing differs between them (the
 usage-credit and first-party API cases are untested here, and the cloud-provider case unchecked). So the line informs
-the question, whatever it says, and the partner answers it.
+the question, whatever it says, and your partner answers it.
 
 **Every write is plan, show, yes, apply.** That covers setting 1h, changing it, and the reset at retire and close-out,
 for a seat's folder and your own alike; no yes carries over from another folder, another request or an earlier run.
 
 1. `orch-cache-ttl plan <flags>` reads and writes nothing: it prints the diffs, any `note:` lines and a `fingerprint:`
    line.
-2. Show the partner the plan as printed, the notes included, and wait for a yes to that plan.
+2. Show your partner the plan as printed, the notes included, and wait for a yes to that plan.
 3. `orch-cache-ttl apply <the same flags> --fingerprint <the value plan printed>`. It recomputes everything (under the
    records lock when `--dir` is given) and refuses, writing no settings, exclude, roster or record file, when anything
    it read or printed has changed (exit 5): run `plan` again and ask again. A missing fingerprint is refused.
@@ -598,17 +598,17 @@ for a seat's folder and your own alike; no yes carries over from another folder,
 <worktree> --ttl 1h --dir <records> --seat <name>`, which also records `cache-ttl=1h` on the seat's row. Your own folder
 takes the same flags without `--dir` and `--seat`, since you hold an `orchestrator` row, not a `seat` row. It takes
 effect on the seat's next turn and a re-seat in the same worktree keeps it. `--idle-compaction off` only goes with `--ttl
-1h`, and only when the partner asks. `orch-cache-ttl check --path <worktree>` shows what a session wrote; a 1h seat
+1h`, and only when your partner asks. `orch-cache-ttl check --path <worktree>` shows what a session wrote; a 1h seat
 shows `write_5m=0`.
 
-**Resetting.** The setting lives in the folder, so it reaches every session started there (the person's own, `claude
+**Resetting.** The setting lives in the folder, so it reaches every session started there (your partner's own, `claude
 -p`, subagents) and outlasts the seat. **Reset with `--ttl unset` unless this close-out deletes the folder**: when you
 retire or close a seat that recorded `cache-ttl=1h` (or a `1h` bucket) and its folder stays, and for a folder you keep
-for the partner. The first apply on a folder records what its keys held before, and the folder's path and inode (a
+for your partner. The first apply on a folder records what its keys held before, and the folder's path and inode (a
 folder recreated at that path usually has another inode, and its first write sets the old record aside); `unset` puts
-exactly that back, so a 1h the person set by hand stays (a `note:` says so), and an `idleCompaction: false` the person
+exactly that back, so a 1h your partner set by hand stays (a `note:` says so), and an `idleCompaction: false` your partner
 added by hand stays too (only one that an `--idle-compaction off` apply wrote goes). With no record it removes the TTL
-keys and prints a `note:` for each, which you read to the partner. By case:
+keys and prints a `note:` for each, which you read to your partner. By case:
 
 - **The seat is live** (its row has `worktree=`): read `worktree=` first and write it in your notes and continuation,
   since the retired row no longer has it. Reset with `--path` left to the row: `--ttl unset --dir <records> --seat
@@ -621,7 +621,7 @@ keys and prints a `note:` for each, which you read to the partner. By case:
   is not one of the writes above and needs no plan or yes. A folder later made at that path can get the same inode, and
   would read a record left behind as its own. A folder that is already gone cannot be reset or forgotten (`--path`
   exits 2): its record stays, and a folder recreated there usually, not always, has another inode and sets it aside.
-- **Your own folder** (no row, often the partner's main checkout): the record in the backup folder under the Claude
+- **Your own folder** (no row, often your partner's main checkout): the record in the backup folder under the Claude
   config dir is the trace, and you also write the folder and `cache-ttl=1h` under *In flight* in your continuation, so a
   re-seated session finds it. Reset at close-out, or name the folder in the final report as still on 1h.
 
