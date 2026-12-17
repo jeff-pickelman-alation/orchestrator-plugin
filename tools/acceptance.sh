@@ -436,6 +436,7 @@ if [ "$RUN_SESSION" -eq 1 ]; then
     session "Run this exact Bash command, then reply DONE: echo hi" "$WORK/on.jsonl"
     contains "soft warning fires with thresholds lowered (configured value reached the hook)" "$WORK/on.jsonl" "warn threshold 1,000"
     contains "the warning names the hard tier it was configured with" "$WORK/on.jsonl" "At 900,000 this becomes a hard stop"
+    contains "the soft notice tells the session to end on the continuation's path" "$WORK/on.jsonl" "path alone on the last line"
     # seam_all_sessions is restated so the control does not depend on whether configure merges or replaces values.
     echo '{"seam_warn_enabled":"false","seam_all_sessions":"true"}' | cfgrun claude plugin configure "orchestrator@$MP" --values-stdin >/dev/null 2>&1
     session "Run this exact Bash command, then reply DONE: echo hi" "$WORK/off.jsonl"

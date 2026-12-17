@@ -289,6 +289,12 @@ class SoftHardTests(HookCase):
         self.assertNotIn("Do this now", msg)
         self.assertIn("orchestrator", msg)
 
+    def test_soft_says_to_end_on_the_path(self):
+        self.configure(soft=100000, hard=300000)
+        msg = self.context(self.fire(150000))
+        self.assertIn("alone on the last line", msg)
+        self.assertIn("Clear and resume step 4", msg)
+
     def test_hard_marker_independent_of_soft_in_same_tier(self):
         self.configure(soft=100000, hard=110000)  # hard not a multiple of the tier size
         self.assertTrue(self.context(self.fire(100000)).startswith(SOFT_PREFIX))

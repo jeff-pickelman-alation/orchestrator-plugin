@@ -257,9 +257,10 @@ def main():
             "sessions is installed, follow orchestrator-reseat instead of asking for /clear, and decide that before "
             "you write anything to your address file. Otherwise, and for every seat: (2) tell your "
             "human (and your orchestrator, if you have one) you are near the seam, and ask your human to run /clear "
-            "when the continuation is validated. A continuation is due even if the work is finished. Do not start a new "
-            "workstream at this size. At {h:,} this becomes a hard stop. The context-continuation skill holds the "
-            "procedure: invoke it now."
+            "when the continuation is validated, and end your reply with the continuation's absolute path alone on the "
+            "last line (context-continuation skill, Clear and resume step 4). A continuation is due even if "
+            "the work is finished. Do not start a new workstream at this size. At {h:,} this becomes a hard stop. The "
+            "context-continuation skill holds the procedure: invoke it now."
         ).format(t=tokens, s=soft, c=compaction_sentence("held" if held else state), h=hard)
         try:  # imported here so an older lib/ beside a newer hook still prints the notice
             from orchlib import seamhint

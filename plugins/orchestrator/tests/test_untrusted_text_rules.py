@@ -66,6 +66,35 @@ class UntrustedTextRulesTests(unittest.TestCase):
         for path in (CARRY, SEAT):
             self.assertEqual(missing(" ".join(read(path).split()), words), [], path)
 
+    def test_review_items_run_in_order_with_the_execution_gate_fifth(self):
+        """The list reads 1 to 8 with the execution gate as 5, so "items 1 to 5" never skips the gate."""
+        def numbers(body):
+            return [int(n) for n in re.findall(r"^(\d+)\. \*\*", body, re.M)]
+
+        text = read(SEAT)
+        start = text.index("## Reviewing someone else's PR")
+        body = text[start:text.index("## Posting a review on someone else's PR")]
+        self.assertEqual(numbers(body), list(range(1, 9)))
+        self.assertTrue(re.search(r"^5\. \*\*Executing head code", body, re.M))
+        # planted violation: an out-of-order list (item 5 last) must fail the number check
+        lines = body.splitlines(keepends=True)
+        gate = next(i for i, ln in enumerate(lines) if ln.startswith("5. **Executing"))
+        nxt = next(i for i in range(gate + 1, len(lines)) if re.match(r"\d+\. \*\*", lines[i]))
+        moved = "".join(lines[:gate] + lines[nxt:] + lines[gate:nxt])
+        self.assertNotEqual(numbers(moved), list(range(1, 9)))
+
+    def test_the_skill_keeps_the_path_last_rule_the_soft_notice_points_at(self):
+        """The notice cites "Clear and resume step 4": that numbered step holds the rule."""
+        def step_four(text):
+            body = text[text.index("## Clear and resume"):]
+            match = re.search(r"^4\. (.*?)(?=^\S)", body, re.M | re.S)
+            return " ".join(match.group(1).split()) if match else ""
+
+        text = read(CONT)
+        self.assertIn("alone on the last line", step_four(text))
+        planted = text.replace("alone on the last line", "")
+        self.assertNotIn("alone on the last line", step_four(planted))
+
     def test_the_section_sits_before_posting(self):
         text = read(SEAT)
         self.assertLess(text.index("## Reviewing someone else's PR"), text.index("## Posting a review on someone else's PR"))
