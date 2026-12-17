@@ -1,7 +1,7 @@
 {
   "name": "orchestrator-paradev",
   "description": "Preset for the orchestrator plugin: a Superset/Paradev workspace adapter and orchestrator self-re-seat.",
-  "version": "3.10.11",
+  "version": "3.11.0",
   "author": {
     "name": "Ryan McGinty"
   },

@@ -2,6 +2,19 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.11.0 (2026-12-17)
+
+### Features
+
+- add orch-cache-ttl to choose a seat's prompt-cache TTL ([badb762](https://github.com/ryan-mcginty/orchestrator-plugin/commit/badb7629158398f4b8d7dd82ab415041757872e6))
+
+### Fixes
+
+- end the soft seam notice on the continuation path; README marketplace declarations; outside-PR review order ([abdc393](https://github.com/ryan-mcginty/orchestrator-plugin/commit/abdc39369577eb090be05b9cd66884c4d8314f29))
+- keep a settings file's other values off the cache-TTL output, and tidy its notes ([48b3dd0](https://github.com/ryan-mcginty/orchestrator-plugin/commit/48b3dd0d2d338ad410b1612e01c351f2274fdca3))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.10.11...v3.11.0
+
 ## 3.10.11 (2026-12-16)
 
 ### Fixes
