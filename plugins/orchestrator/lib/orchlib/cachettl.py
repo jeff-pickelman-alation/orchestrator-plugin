@@ -528,7 +528,8 @@ def forget(env, path, records=None):
 
 def _forget_note(env, folder):
     """The `note:` for removing the record of `folder`, which is still there: the managed keys its settings hold and the
-    prior state the record keeps for them. Nothing when the settings hold no managed key, or when the record is not this
+    prior state the record keeps for them. Also when the settings hold no managed key but the record keeps prior state
+    or an `idleCompaction` it wrote. Nothing when the record keeps neither, or when the record is not this
     folder's (it names another folder, or is not this command's shape): a reset already ignores or refuses such a
     record, so removing it takes nothing a reset would have put back."""
     try:
@@ -546,7 +547,10 @@ def _forget_note(env, folder):
         return ["note: %s could not be read, so it may hold a key whose prior state a later `--ttl unset` can no "
                 "longer put back; the record held: %s" % (target, prior)]
     if not held:
-        return []
+        if not rec.prior and not rec.idle_written:
+            return []
+        return ["note: %s holds no managed key now, but the record held prior state a later `--ttl unset` would have "
+                "put back, and with the record gone it cannot; the record held: %s" % (target, prior)]
     return ["note: %s still holds %s; with the record gone, a later `--ttl unset` cannot put back what these keys "
             "held before the first apply: it removes the TTL keys and leaves idleCompaction; the record held: %s" % (
                 target, ", ".join(held), prior)]
