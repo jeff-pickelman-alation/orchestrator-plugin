@@ -13,6 +13,7 @@ import json
 import time
 import urllib.parse
 
+import closeverbs
 import launcher
 import orcname
 import paradevws
@@ -31,6 +32,14 @@ CLOSABLE = ("exited", "finished", "gone")   # the predecessor classes `orch-own-
 OPEN_PANE_KINDS = ("diff", "file", "browser")
 CHAT_PANE_KIND = "chat"
 LAUNCHED_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+# `superset sessions list` (CLI 2.0.19): the host lists a workspace's chat sessions newest update first, closed ones
+# included, cuts the list at the limit, then drops rows of an unknown harness. Read from the host's source in the app
+# bundle, not seen on a populated listing; docs/platform-notes.md § Close guard hook.
+CHATS_LIMIT = 200
+NO_CHAT_RUNTIME = "chat sessions are not available on this host"  # the host's error when it has no chat runtime
+# What stands in for an id that does not look like one (`closeverbs.ID`): a chat id is any non-empty string the host was
+# given.
+UNPRINTABLE_ID = "<unprintable id>"
 
 
 def call_default(cmd, timeout=CALL_TIMEOUT):
@@ -168,12 +177,15 @@ def older_predecessors(rows, address, own=None):
 class Live(object):
     """`terminals`: ids listed in the target workspace (an exited one is listed); `panes`: pane id ->
     {"terminalId", "kind"} for every pane of the listing; `workspaces`: id -> {"name", "tags", "path"};
-    `dirty`: workspace id -> True, False or None (not readable); `elsewhere`: terminal id -> True when another
-    records folder names it; `now`: epoch seconds; `live_terminals`: for an archive, terminal id -> title of every
-    terminal the workspace lists that has not exited."""
+    `dirty`: workspace id -> "" (clean), one line naming the work its worktree holds (`worktreework.held_work`), or
+    None (not readable); `elsewhere`: terminal id -> True when another records folder names it; `now`: epoch seconds;
+    `live_terminals`: for an archive, terminal id -> title of every terminal the workspace lists that has not exited;
+    `live_chats`: for an archive, chat session id -> {"title", "terminal"} of every chat session the workspace lists as
+    live (`live_chats_of`); `chats_unread`: the Stop of a chat listing that failed on an online address, raised by the
+    caller only once the judge allows, so every other refusal is still printed."""
 
     def __init__(self, terminals=(), panes=None, workspaces=None, dirty=None, elsewhere=None, now=None,
-                 live_terminals=None):
+                 live_terminals=None, live_chats=None, chats_unread=None):
         self.terminals = set(terminals)
         self.panes = panes or {}
         self.workspaces = workspaces or {}
@@ -181,6 +193,8 @@ class Live(object):
         self.elsewhere = elsewhere or {}
         self.now = time.time() if now is None else now
         self.live_terminals = live_terminals or {}
+        self.live_chats = live_chats or {}
+        self.chats_unread = chats_unread
 
 
 class Own(object):
@@ -362,11 +376,11 @@ def _archive(wid, target, owned_, live, own):
             return _no(why)
     dirty = live.dirty.get(wid)
     if dirty is None:
-        return _no("the worktree of %s could not be checked with git status --porcelain" % wid)
+        return _no("the worktree of %s could not be read as its own git checkout, so its work could not be checked" % wid)
     if dirty:
-        return _no("the worktree of %s has uncommitted changes (git status --porcelain is not empty)" % wid)
-    if live.live_terminals and not closed:
-        return _live_terminals(wid, owned_, live.live_terminals)
+        return _no("the worktree of %s holds work the archive could lose: %s" % (wid, dirty))
+    if (live.live_terminals or live.live_chats) and not closed:
+        return _live_sessions(wid, owned_, live.live_terminals, live.live_chats)
     return _yes("workspace %s carries tag %s, is %s, and its worktree is clean" % (
         wid, tag, "on a roster row" if wid in owned_.workspaces else "swept on a closed address"))
 
@@ -383,10 +397,50 @@ def terminal_title(raw):
     return text or "untitled"
 
 
-def _live_terminals(wid, owned_, terminals):
-    """The refusal of an online archive while a terminal in the workspace is live: the host archive leaves its session
-    running in a workspace no listing names any more, where no checked close reaches it. A closed address is not
-    refused: `--terminal` needs an online address, so a refusal there would leave no checked way on."""
+def shown_id(value):
+    """`value` when it looks like an id (`closeverbs.ID`), else UNPRINTABLE_ID: a host id is printed in a verdict line and a
+    `partner:` command, where a newline in it would start a forged line."""
+    return closeverbs.literal(value, UNPRINTABLE_ID)
+
+
+def live_chats_of(data):
+    """{session id: {"title", "terminal"}} of every row a `sessions list` JSON shows as live, or None when the JSON is
+    not a list of objects each with a string `sessionId` and a boolean `live`: a row missing `live` must not read as
+    stopped. `live` is "in the host's live registry", which keeps a chat whose agent died until it is closed."""
+    if not isinstance(data, list):
+        return None
+    chats = {}
+    for row in data:
+        if not isinstance(row, dict) or not isinstance(row.get("sessionId"), str) or not row["sessionId"]:
+            return None
+        if not isinstance(row.get("live"), bool):
+            return None
+        if row["live"]:
+            terminal = row.get("terminalId")
+            chats[row["sessionId"]] = {"title": row.get("title"),
+                                       "terminal": terminal if isinstance(terminal, str) and terminal else None}
+    return chats
+
+
+def chat_label(sid, chat, lead="chat session "):
+    """`chat session S (title)`, with ` on terminal T` when the host names the terminal it runs on."""
+    terminal = chat.get("terminal")
+    return "%s%s (%s)%s" % (lead, shown_id(sid), terminal_title(chat.get("title")),
+                                       " on terminal %s" % shown_id(terminal) if terminal else "")
+
+
+def chats_on(chats, tid):
+    """The ids of the chats in `chats` the host ends with a close of terminal `tid`: those it lists on that terminal
+    (the host's own test: `terminalId`, else the session id)."""
+    return sorted(sid for sid, chat in chats.items() if (chat.get("terminal") or sid) == tid)
+
+
+def _live_sessions(wid, owned_, terminals, chats):
+    """The refusal of an online archive while a terminal or a chat session in the workspace is live: the host archive
+    leaves it running in a workspace no listing names any more, where no checked close reaches it. A closed address is
+    not refused: `--terminal` needs an online address, so a refusal there would leave no checked way on. `orch-close`
+    has no chat close: a chat on a terminal named here ends with that terminal's close (`chats_on`), so it gets no line
+    of its own to close; any other chat is the partner's, and one whose id cannot be printed gets no `partner:` line."""
     order = sorted(terminals, key=lambda t: (t in owned_.seat_terminals, t))  # the partner's terminals first
     named = []
     for tid in order:
@@ -397,7 +451,17 @@ def _live_terminals(wid, owned_, terminals):
         else:
             named.append("terminal %s (%s) is live in workspace %s and on no seat-side row: your partner's to close"
                          % (tid, title, wid))
-    return Verdict(False, "; ".join(named), partner=[terminal_cmd(wid, tid) for tid in order])
+    partner = [terminal_cmd(wid, tid) for tid in order]
+    ending = dict((sid, tid) for tid in order for sid in chats_on(chats, tid))
+    for sid in sorted(chats):
+        if sid in ending:
+            named.append("%s is listed live in workspace %s: the close of terminal %s ends it" % (
+                chat_label(sid, chats[sid]), wid, ending[sid]))
+            continue
+        named.append("%s is listed live in workspace %s: your partner's to close" % (chat_label(sid, chats[sid]), wid))
+        if shown_id(sid) == sid:
+            partner.append(chat_close_cmd(wid, sid))
+    return Verdict(False, "; ".join(named), partner=partner)
 
 
 def judge(target, owned_, live, own):
@@ -495,6 +559,15 @@ def cleanup_panes(call, workspace, predecessor, closed_pane, say):
             else:
                 say("dead pane %s -> %s: report it" % (pane, tid))
     return listing
+
+
+def chats_cmd(wid):
+    """The read-only listing of `wid`'s chat sessions (it starts and messages nothing)."""
+    return ["superset", "sessions", "list", "--workspace", wid, "--local", "--json", "--limit", str(CHATS_LIMIT)]
+
+
+def chat_close_cmd(wid, sid):
+    return ["superset", "sessions", "close", "--workspace", wid, "--local", "--session", sid, "--json"]
 
 
 def archive_cmd(wid):

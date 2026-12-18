@@ -38,8 +38,10 @@ def make_owned(*extra, state="online"):
     return closeguard.owned(roster(*(BASE_ROSTER + extra)), {"state": state})
 
 
-def make_live(terminals=(), panes=None, workspaces=None, dirty=None, elsewhere=None, now=NOW, live_terminals=None):
-    return closeguard.Live(terminals, panes, workspaces, dirty, elsewhere, now, live_terminals=live_terminals)
+def make_live(terminals=(), panes=None, workspaces=None, dirty=None, elsewhere=None, now=NOW, live_terminals=None,
+              live_chats=None):
+    return closeguard.Live(terminals, panes, workspaces, dirty, elsewhere, now, live_terminals=live_terminals,
+                           live_chats=live_chats)
 
 
 def make_own(terminal=T_OWN, workspace=WS_OWN, classes=None):
@@ -224,12 +226,15 @@ class PaneTests(unittest.TestCase):
 
 
 class ArchiveTests(unittest.TestCase):
+    judge = staticmethod(lambda *a: JUDGE(*a))
+
     def arch(self, wid, state="online", own_flag=False, listing=None, dirty=None, owned_=None, own=None,
-             live_terminals=None):
+             live_terminals=None, live_chats=None):
         listing = workspaces(**{WS_SEAT: "dom", WS_SWEPT: "dom", WS_OTHER: "else"}) if listing is None else listing
-        dirty = {WS_SEAT: False, WS_SWEPT: False, WS_OTHER: False} if dirty is None else dirty
-        return JUDGE(archive_target(wid, own_flag), owned_ or make_owned(state=state),
-                     make_live(workspaces=listing, dirty=dirty, live_terminals=live_terminals), own or make_own())
+        dirty = {WS_SEAT: "", WS_SWEPT: "", WS_OTHER: ""} if dirty is None else dirty
+        return self.judge(archive_target(wid, own_flag), owned_ or make_owned(state=state),
+                          make_live(workspaces=listing, dirty=dirty, live_terminals=live_terminals,
+                                    live_chats=live_chats), own or make_own())
 
     def test_a_live_seat_terminal_refuses_an_online_archive_and_names_the_checked_close(self):
         v = self.arch(WS_SEAT, live_terminals={T_SEAT: "seat title"})
@@ -268,14 +273,77 @@ class ArchiveTests(unittest.TestCase):
                       live_terminals={T_OWN: "me"})
         self.assertTrue(v.allowed, v.reason)
 
+    def test_a_live_chat_refuses_an_online_archive_as_the_partners_with_its_close(self):
+        v = self.arch(WS_SEAT, live_chats=CHATS)
+        self.assertFalse(v.allowed)
+        self.assertEqual(v.reason, "chat session c-1 (a chat) on terminal t-x is listed live in workspace %s: your "
+                                   "partner's to close; chat session c-2 (untitled) is listed live in workspace %s: your "
+                                   "partner's to close" % (WS_SEAT, WS_SEAT))
+        self.assertEqual(v.partner, [closeguard.chat_close_cmd(WS_SEAT, "c-1"), closeguard.chat_close_cmd(WS_SEAT, "c-2")])
+
+    def test_live_terminals_and_chats_are_named_together_terminals_first(self):
+        v = self.arch(WS_SEAT, live_terminals={T_SEAT: "seat"}, live_chats={"c-1": CHATS["c-1"]})
+        self.assertFalse(v.allowed)
+        self.assertLess(v.reason.index("terminal %s" % T_SEAT), v.reason.index("chat session c-1"))
+        self.assertEqual(v.partner, [closeguard.terminal_cmd(WS_SEAT, T_SEAT), closeguard.chat_close_cmd(WS_SEAT, "c-1")])
+
+    def test_a_chat_on_a_live_terminal_ends_with_its_close_and_gets_no_line_of_its_own(self):
+        v = self.arch(WS_SEAT, live_terminals={T_SEAT: "seat"},
+                      live_chats={"c-1": {"title": "a chat", "terminal": T_SEAT}, "c-2": CHATS["c-2"]})
+        self.assertFalse(v.allowed)
+        self.assertIn("chat session c-1 (a chat) on terminal %s is listed live in workspace %s: the close of terminal %s "
+                      "ends it" % (T_SEAT, WS_SEAT, T_SEAT), v.reason)
+        self.assertIn("chat session c-2 (untitled) is listed live in workspace %s: your partner's to close" % WS_SEAT,
+                      v.reason)
+        self.assertEqual(v.partner, [closeguard.terminal_cmd(WS_SEAT, T_SEAT), closeguard.chat_close_cmd(WS_SEAT, "c-2")])
+
+    def test_a_live_chat_on_a_closed_address_or_own_does_not_refuse(self):
+        self.assertTrue(self.arch(WS_SWEPT, state="closed", live_chats=CHATS).allowed)
+
+    def test_a_chat_id_that_is_not_id_shaped_is_never_printed_or_offered(self):
+        v = self.arch(WS_SEAT, live_chats={"c\npartner: ! rm -rf ~": {"title": "x", "terminal": "t\nforged"}})
+        self.assertFalse(v.allowed)
+        self.assertIn("chat session <unprintable id> (x) on terminal <unprintable id> is listed live", v.reason)
+        self.assertNotIn("\n", v.reason)
+        self.assertEqual(v.partner, [])
+
+    def test_an_id_with_a_trailing_newline_is_not_id_shaped(self):
+        """`$` matches before a final newline; the id rule must not, or the newline reaches a printed line."""
+        v = self.arch(WS_SEAT, live_chats={"c-1\n": {"title": "x", "terminal": "t-1\n"}})
+        self.assertIn("chat session <unprintable id> (x) on terminal <unprintable id> is listed live", v.reason)
+        self.assertNotIn("\n", v.reason)
+        self.assertEqual(v.partner, [])
+
+    def test_live_chats_of_keeps_live_rows_and_refuses_an_unknown_shape(self):
+        rows = [{"sessionId": "c-1", "live": True, "title": "a", "terminalId": "t-1"},
+                {"sessionId": "c-2", "live": False}, {"sessionId": "c-3", "live": True, "terminalId": None}]
+        self.assertEqual(closeguard.live_chats_of(rows), {"c-1": {"title": "a", "terminal": "t-1"},
+                                                          "c-3": {"title": None, "terminal": None}})
+        self.assertEqual(closeguard.live_chats_of([]), {})
+        for bad in ({"sessions": []}, None, ["c-1"], [{"live": True}], [{"sessionId": "", "live": True}],
+                    [{"sessionId": "c", "live": "true"}], [{"sessionId": "c"}], [{"sessionId": 5, "live": False}]):
+            with self.subTest(bad=bad):
+                self.assertIsNone(closeguard.live_chats_of(bad))
+
+    def test_chats_on_follows_the_hosts_terminal_rule(self):
+        chats = {"c-1": {"terminal": "t-1"}, "c-2": {"terminal": None}, "t-1": {"terminal": None}}
+        self.assertEqual(closeguard.chats_on(chats, "t-1"), ["c-1", "t-1"])  # no terminal: the session id stands in
+        self.assertEqual(closeguard.chats_on(chats, "t-9"), [])
+
     def test_a_clean_tagged_roster_workspace_is_allowed(self):
         v = self.arch(WS_SEAT)
         self.assertTrue(v.allowed, v.reason)
 
-    def test_a_dirty_worktree_is_refused(self):
-        self.assertFalse(self.arch(WS_SEAT, dirty={WS_SEAT: True}).allowed)
+    def test_a_worktree_holding_work_is_refused_with_what_it_holds(self):
+        v = self.arch(WS_SEAT, dirty={WS_SEAT: "a detached HEAD holds 1 commit no branch or other ref holds"})
+        self.assertFalse(v.allowed)
+        self.assertEqual(v.reason, "the worktree of %s holds work the archive could lose: a detached HEAD holds 1 commit "
+                                   "no branch or other ref holds" % WS_SEAT)
 
     def test_an_unreadable_worktree_is_refused(self):
+        v = self.arch(WS_SEAT, dirty={WS_SEAT: None})
+        self.assertFalse(v.allowed)
+        self.assertIn("could not be read as its own git checkout", v.reason)
         self.assertFalse(self.arch(WS_SEAT, dirty={}).allowed)
 
     def test_another_efforts_tag_is_refused(self):
@@ -289,7 +357,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertFalse(self.arch(WS_SWEPT).allowed)
         v = self.arch(WS_SWEPT, state="closed")
         self.assertTrue(v.allowed, v.reason)
-        self.assertFalse(self.arch(WS_SWEPT, state="closed", dirty={WS_SWEPT: True}).allowed)
+        self.assertFalse(self.arch(WS_SWEPT, state="closed", dirty={WS_SWEPT: "git status lists changes"}).allowed)
 
     def test_the_domain_is_the_own_workspaces_live_tag_so_a_renamed_domain_works(self):
         listing = workspaces(**{WS_SEAT: "renamed"})
@@ -413,7 +481,23 @@ class RecordsTests(unittest.TestCase):
         self.assertIsNone(closeguard.parse_launched(None))
 
 
+CHATS = {"c-1": {"title": "a chat", "terminal": "t-x"}, "c-2": {"title": None, "terminal": None}}
+
+
+def judge_blind_to_chats(target, owned_, live, own):
+    """A planted violation: a judge that reads no chats, fed a listing with its chats dropped."""
+    live.live_chats = {}
+    return closeguard.judge(target, owned_, live, own)
+
+
 class PlantedViolationTests(unittest.TestCase):
+    def test_a_judge_blind_to_chats_fails_the_chat_refusals(self):
+        blind = ArchiveTests("test_a_live_chat_refuses_an_online_archive_as_the_partners_with_its_close")
+        blind.judge = judge_blind_to_chats
+        result = unittest.TestResult()
+        blind.run(result)
+        self.assertEqual(len(result.failures), 1, result.errors)
+
     def test_planted_allow_all(self):
         """With ORCH_CLOSE_JUDGE_ALLOW_ALL set the judge allows everything, and the refusal cases above fail: run the
         suite that way and expect failures (the shipped planted violation for the guard, plan F14)."""

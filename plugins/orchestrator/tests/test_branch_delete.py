@@ -5,17 +5,20 @@ and `HOME` points there too.
 The remote is a local bare repo; its `refs/pull/<n>/head` ref is made by hand, the way the forge keeps a pull request's
 head after a squash merge deletes the branch.
 """
+import io
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PARADEV_LIB = os.path.join(os.path.dirname(os.path.dirname(HERE)), "orchestrator-paradev", "lib")
 sys.path.insert(0, PARADEV_LIB)
 import branchdelete  # the lib path is inserted just above
+import closerun  # the lib path is inserted just above
 
 
 def git(cwd, *args, check=True):
@@ -426,6 +429,55 @@ class FactTests(RepoCase):
         self.assertFalse(self.exists("feat"))
 
 
+class RunnerTests(RepoCase):
+    """`branchdelete.git` reads the folder it is given, whatever the caller's environment points git at."""
+
+    def setUp(self):
+        RepoCase.setUp(self)
+        self.other = os.path.join(self.tmp, "other")
+        subprocess.run(["git", "init", "-q", "-b", "main", self.other], check=True)
+        self.saved = dict(os.environ)
+        self.addCleanup(self.restore)
+
+    def restore(self):
+        os.environ.clear()
+        os.environ.update(self.saved)
+
+    def test_a_redirecting_variable_in_the_callers_environment_does_not_move_the_read(self):
+        os.environ.update(GIT_DIR=os.path.join(self.other, ".git"), GIT_WORK_TREE=self.other,
+                          GIT_INDEX_FILE=os.path.join(self.other, ".git", "index"),
+                          GIT_COMMON_DIR=os.path.join(self.other, ".git"))
+        proc = branchdelete.git(self.work, "rev-parse", "--show-toplevel")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(os.path.realpath(proc.stdout.strip()), self.work)
+        self.assertEqual(branchdelete.current_branch(self.work), "main")
+
+    def test_config_given_through_the_environment_still_reaches_git(self):
+        """A container's safe.directory or credentials come this way; a core.worktree given this way is the
+        worktree check's to catch (its toplevel comparison)."""
+        os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="orch.probe", GIT_CONFIG_VALUE_0="seen")
+        self.assertEqual(branchdelete.git(self.work, "config", "orch.probe").stdout.strip(), "seen")
+
+    def test_the_callers_own_override_and_stdin_reach_git(self):
+        index = os.path.join(self.tmp, "index.copy")
+        shutil.copyfile(os.path.join(self.work, ".git", "index"), index)
+        proc = branchdelete.git(self.work, "update-index", "--force-remove", "-z", "--stdin", stdin="base\0",
+                                env={"GIT_INDEX_FILE": index})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(branchdelete.git(self.work, "ls-files", env={"GIT_INDEX_FILE": index}).stdout, "")
+        self.assertEqual(branchdelete.git(self.work, "ls-files").stdout, "base\n")  # the real index is untouched
+
+    def test_output_that_is_not_utf8_is_read_without_an_error_and_round_trips(self):
+        """A Latin-1 path or file reaches the reader as bytes; a crash there would be a traceback from orch-close."""
+        raw = os.path.join(self.tmp, "raw")
+        with open(raw, "wb") as fh:
+            fh.write(b"caf\xe9\r\n")
+        blob = git(self.work, "hash-object", "-w", raw)
+        proc = branchdelete.git(self.work, "cat-file", "blob", blob)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.encode("utf-8", "surrogateescape"), b"caf\xe9\r\n")
+
+
 class PrLookupTests(unittest.TestCase):
     def fake(self, stdout="", code=0, raises=None):
         calls = []
@@ -451,6 +503,20 @@ class PrLookupTests(unittest.TestCase):
                        {"stdout": '[{"number": "x"}, {"nope": 1}]'}):
             run, _ = self.fake(**kwargs)
             self.assertEqual(branchdelete.merged_pr_numbers("/repo", "feat", run), [], kwargs)
+
+
+
+class PrintedGitTextTests(unittest.TestCase):
+    def test_a_byte_that_is_not_utf8_prints_escaped_on_a_strict_stdout(self):
+        """git's text is decoded with surrogateescape, so a Latin-1 branch reaches a verdict line as a lone surrogate:
+        printed raw, a strict stdout raises mid-close, after the archive has run."""
+        name = branchdelete.decoded(b"caf\xe9")
+        raw = io.BytesIO()
+        strict = io.TextIOWrapper(raw, encoding="utf-8", errors="strict")
+        with mock.patch.object(sys, "stdout", strict):
+            closerun.say("branch: kept %s: commits on no remote ref" % name)
+        strict.flush()
+        self.assertEqual(raw.getvalue(), b"branch: kept caf\\udce9: commits on no remote ref\n")
 
 
 if __name__ == "__main__":

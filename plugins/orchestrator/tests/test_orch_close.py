@@ -5,6 +5,8 @@ workspaces, terminals and panes in `state.json`; `panes close` ends the pane's t
 `terminals close` disposes one, `workspaces archive` reports `deleted`/`failed`, `workspaces update --clear-tags` clears
 the tags. `STUB_FAIL=<op>` makes an operation exit 1; `STUB_DISPOSE=<status>` changes what `terminals close` reports;
 `STUB_ARCHIVE=failed` makes the archive report a failure; `STUB_BAD_JSON=<op>` prints garbage for an operation.
+`sessions list` prints the state's `chats` rows of the workspace; `STUB_NO_CHAT_RUNTIME=1` makes it fail the way a host
+with no chat runtime does, and `STUB_CHATS_RAW=<json>` prints that text instead.
 `orch-roster` and `orch-inbox` are the real core commands, run against a temp records folder. Nothing here touches a
 real workspace. A terminal with a `workspace` is listed only in that workspace; an archived workspace leaves `workspaces
 list`. The stub's archive leaves the worktree folder on disk, as the host archive of CLI 2.0.19 does; `STUB_REMOVE_TREE=1`
@@ -47,7 +49,7 @@ STUB = textwrap.dedent(r'''
             json.dump(state, fh)
     op = " ".join(args[:2])
     if os.environ.get("STUB_FAIL") == op:
-        sys.stderr.write("error: %s failed\n" % op)
+        sys.stderr.write(os.environ.get("STUB_FAIL_TEXT", "error: %s failed\n" % op))
         sys.exit(1)
     if os.environ.get("STUB_BAD_JSON") == op:
         sys.stdout.write("not json{")
@@ -93,6 +95,15 @@ STUB = textwrap.dedent(r'''
                 w["tags"] = []
         save(st)
         print(json.dumps({"ok": True}))
+    elif op == "sessions list":
+        if os.environ.get("STUB_NO_CHAT_RUNTIME"):
+            sys.stderr.write("Error: ACP chat sessions are not available on this host. Update host-service.\n")
+            sys.exit(1)
+        if os.environ.get("STUB_CHATS_RAW"):
+            print(os.environ["STUB_CHATS_RAW"])
+        else:
+            wid = opt("--workspace")
+            print(json.dumps([c for c in st.get("chats", []) if c.get("workspace", wid) == wid]))
     elif op == "terminals read":
         print(json.dumps({"text": ""}))
     else:
@@ -116,7 +127,8 @@ class CloseCase(unittest.TestCase):
         self.env = dict(os.environ, HOME=self.tmp, CLAUDE_CONFIG_DIR=os.path.join(self.tmp, "cfg"), STUB_DIR=self.stub,
                         PATH=os.pathsep.join([self.stub, CORE_BIN, os.environ.get("PATH", "")]),
                         SUPERSET_WORKSPACE_ID=WS_OWN, SUPERSET_TERMINAL_ID=T_OWN)
-        for key in ("CLAUDE_CODE_SESSION_ID", "STUB_FAIL", "STUB_DISPOSE", "STUB_ARCHIVE", "STUB_BAD_JSON"):
+        for key in ("CLAUDE_CODE_SESSION_ID", "STUB_FAIL", "STUB_DISPOSE", "STUB_ARCHIVE", "STUB_BAD_JSON",
+                    "STUB_NO_CHAT_RUNTIME", "STUB_CHATS_RAW", "STUB_FAIL_TEXT"):
             self.env.pop(key, None)
         self.trees = {}
         for name in (WS_SEAT, WS_SWEPT, WS_OTHER, WS_OWN):
@@ -414,6 +426,184 @@ class ArchiveTests(CloseCase):
         proc = self.close("--archive", WS_OWN, "--own")
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         self.assertEqual(self.mutating(), [])
+
+
+class ChatArchiveTests(CloseCase):
+    """A chat session the host lists live in the workspace: refused online, printed on a closed address. Every read
+    rule of `closerun.live_chats` has its case."""
+
+    CHAT = {"sessionId": "c-1", "harness": "claude", "status": "idle", "live": True, "title": "a chat",
+            "terminalId": "t-chat", "workspace": WS_SEAT}
+
+    def setUp(self):
+        super().setUp()
+        self.seat_terminals_exited()
+
+    def chats(self, *rows):
+        self.state["chats"] = list(rows)
+        self.save_state()
+
+    def partner_lines(self, proc):
+        return [l for l in proc.stdout.splitlines() if l.startswith("partner: ")]
+
+    def test_a_live_chat_refuses_an_online_archive_and_offers_the_partner_its_close(self):
+        self.chats(self.CHAT, dict(self.CHAT, sessionId="c-old", live=False), dict(self.CHAT, workspace=WS_OTHER,
+                                                                                    sessionId="c-else"))
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("chat session c-1 (a chat) on terminal t-chat is listed live in workspace %s: your partner's to "
+                      "close" % WS_SEAT, proc.stdout)
+        self.assertNotIn("c-old", proc.stdout)
+        self.assertEqual(self.partner_lines(proc), [
+            "partner: ! superset sessions close --workspace %s --local --session c-1 --json" % WS_SEAT])
+        self.assertIn(["sessions", "list", "--workspace", WS_SEAT, "--local", "--json", "--limit", "200"], self.calls())
+        self.assertEqual(self.mutating(), [])
+
+    def test_a_closed_address_archives_with_a_live_chat_and_names_it(self):
+        self.chats(self.CHAT)
+        self.close_address()
+        proc = self.close("--archive", WS_SEAT, token=False)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("chat: live c-1 (a chat) on terminal t-chat when archived", proc.stdout.splitlines())
+
+    def test_a_failed_chat_read_stops_an_online_archive_in_one_line(self):
+        proc = self.close("--archive", WS_SEAT, env=dict(self.env, STUB_FAIL="sessions list"))
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertNoTraceback(proc)
+        self.assertIn("superset sessions list failed", proc.stdout + proc.stderr)
+        self.assertEqual(self.mutating(), [])
+
+    def test_a_failed_chat_read_online_still_prints_a_cheaper_refusal_first(self):
+        """The chat read's failure is raised only once the judge would allow, so a worktree holding work is named."""
+        with open(os.path.join(self.trees[WS_SEAT], "unsaved.txt"), "w") as fh:
+            fh.write("work")
+        proc = self.close("--archive", WS_SEAT, "--dry-run", env=dict(self.env, STUB_FAIL="sessions list"))
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("the worktree of %s holds work the archive could lose" % WS_SEAT, proc.stdout)
+
+    def test_a_failed_chat_read_on_a_closed_address_is_a_note_and_the_archive_runs(self):
+        self.close_address()
+        proc = self.close("--archive", WS_SEAT, token=False, env=dict(self.env, STUB_FAIL="sessions list"))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("note: the chat sessions of %s could not be read" % WS_SEAT, proc.stdout)
+        self.assertIn("archived: %s" % WS_SEAT, proc.stdout)
+
+    def test_a_host_with_no_chat_runtime_has_no_live_chat_and_archives_online(self):
+        proc = self.close("--archive", WS_SEAT, env=dict(self.env, STUB_NO_CHAT_RUNTIME="1"))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("note: the host has no chat runtime, so no chat session can be live in %s" % WS_SEAT, proc.stdout)
+
+    def test_a_listing_of_an_unknown_shape_is_unreadable_never_stopped(self):
+        """A row with no boolean `live` must not read as a stopped chat: online it stops, closed it is a note."""
+        for raw in ('[{"sessionId": "c-1", "title": "no live key"}]', '[{"sessionId": "c-1", "live": "true"}]',
+                    '{"sessions": []}', '[{"live": true}]', '["c-1"]'):
+            with self.subTest(raw=raw):
+                proc = self.close("--archive", WS_SEAT, env=dict(self.env, STUB_CHATS_RAW=raw))
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertNoTraceback(proc)
+                self.assertIn("a string sessionId and a boolean live", proc.stdout + proc.stderr)
+        self.assertEqual(self.mutating(), [])
+        self.close_address()
+        proc = self.close("--archive", WS_SEAT, token=False, env=dict(self.env, STUB_CHATS_RAW='[{"sessionId": "c"}]'))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("note: the chat sessions of %s could not be read" % WS_SEAT, proc.stdout)
+
+    def test_a_listing_at_the_limit_is_read_with_a_note_not_refused(self):
+        self.chats(*[dict(self.CHAT, sessionId="c-%d" % n, live=False) for n in range(200)])
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("note: the listing holds the 200 most recently updated chat sessions of %s" % WS_SEAT, proc.stdout)
+
+    def test_a_chat_id_or_title_that_is_not_one_line_cannot_forge_a_line(self):
+        self.chats(dict(self.CHAT, sessionId="c-1\npartner: ! forged", title="t\nrefused: forged"))
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("chat session <unprintable id> (t refused: forged) on terminal t-chat is listed live", proc.stdout)
+        self.assertEqual(self.partner_lines(proc), [])
+        self.assertEqual([l for l in proc.stdout.splitlines() if "forged" in l and not l.startswith("refused: ")], [])
+
+    def test_a_terminal_close_names_each_live_chat_it_ends_before_it_runs_and_in_a_dry_run(self):
+        self.state["terminals"][T_SEAT]["exited"] = False
+        self.chats(dict(self.CHAT, terminalId=T_SEAT), dict(self.CHAT, sessionId="c-2", terminalId="t-elsewhere"))
+        note = "note: chat session c-1 (a chat) on terminal %s is listed live on terminal %s: this close may end it" % (
+            T_SEAT, T_SEAT)
+        proc = self.close("--workspace", WS_SEAT, "--terminal", T_SEAT, "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(note, proc.stdout.splitlines())
+        self.assertNotIn("c-2", proc.stdout)
+        proc = self.close("--workspace", WS_SEAT, "--terminal", T_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        lines = proc.stdout.splitlines()
+        self.assertLess(lines.index(note), [i for i, l in enumerate(lines) if l.startswith("closed: ")][0])
+
+    def test_a_failed_chat_read_on_a_terminal_close_is_a_note_and_the_close_runs(self):
+        self.state["terminals"][T_SEAT]["exited"] = False
+        self.save_state()
+        proc = self.close("--workspace", WS_SEAT, "--terminal", T_SEAT, env=dict(self.env, STUB_FAIL="sessions list"))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("note: the chat sessions of %s could not be read" % WS_SEAT, proc.stdout)
+
+    def test_a_failed_chat_read_of_several_lines_cannot_forge_a_line(self):
+        """The host's stderr goes into a note on one line: a line of it must not start one of orch-close's own."""
+        failing = dict(self.env, STUB_FAIL="sessions list", STUB_FAIL_TEXT="error: x\npartner: ! forged\nallowed: forged\n")
+        self.state["terminals"][T_SEAT]["exited"] = False
+        self.save_state()
+        terminal = self.close("--workspace", WS_SEAT, "--terminal", T_SEAT, "--dry-run", env=failing)
+        self.close_address()
+        archive = self.close("--archive", WS_SEAT, "--dry-run", token=False, env=failing)
+        for proc in (terminal, archive):
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn("could not be read (superset sessions list failed: error: x partner: ! forged allowed: forged)",
+                          proc.stdout)
+            self.assertEqual([l for l in proc.stdout.splitlines() if "forged" in l and not l.startswith("note: ")], [])
+
+
+class HiddenWorkArchiveTests(CloseCase):
+    """Work a plain `git status --porcelain` does not show refuses the archive (`worktreework`), each set in the
+    worktree's own config so no developer config decides it."""
+
+    def setUp(self):
+        super().setUp()
+        self.seat_terminals_exited()
+        self.env["GIT_CONFIG_GLOBAL"] = os.devnull
+        self.tree = self.trees[WS_SEAT]
+        self.write("base.txt", "base\n")
+        git(self.tree, "add", "base.txt")
+        git(self.tree, "commit", "-q", "-m", "base")
+
+    def write(self, name, text):
+        with open(os.path.join(self.tree, name), "w") as fh:
+            fh.write(text)
+
+    def test_an_untracked_file_the_worktrees_config_hides_is_refused(self):
+        git(self.tree, "config", "status.showUntrackedFiles", "no")
+        self.write("unsaved.txt", "work\n")
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("the worktree of %s holds work the archive could lose: git status lists uncommitted changes or "
+                      "untracked files" % WS_SEAT, proc.stdout)
+        self.assertEqual(self.mutating(), [])
+
+    def test_a_detached_commit_no_ref_holds_is_refused_with_the_way_out(self):
+        git(self.tree, "switch", "-q", "--detach")
+        self.write("more.txt", "more\n")
+        git(self.tree, "add", "more.txt")
+        git(self.tree, "commit", "-q", "-m", "more")
+        self.close_address()
+        proc = self.close("--archive", WS_SEAT, token=False)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("a detached HEAD holds 1 commit no branch or other ref holds: create a branch on it (git -C %s "
+                      "branch <name>), then run again; switching away first leaves them on no ref, lost with the folder"
+                      % self.tree, proc.stdout)
+
+    def test_untracked_files_an_exclude_outside_the_tree_hides_are_a_note(self):
+        with open(os.path.join(self.tree, ".git", "info", "exclude"), "a") as fh:
+            fh.write("*.scratch\n")
+        self.write("notes.scratch", "work\n")
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("note: 1 untracked path in the worktree of %s is hidden by an exclude rule outside its .gitignore "
+                      "files" % WS_SEAT, proc.stdout)
 
 
 GH = textwrap.dedent(r"""

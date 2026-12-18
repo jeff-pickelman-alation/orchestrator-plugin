@@ -7,17 +7,20 @@ and the re-list disagrees.
 """
 import os
 import shlex
-import subprocess
 
 import branchdelete
 import closeguard
 import ownworkspace
 import paradevws
+import worktreework
 from closeguard import EXIT_BAD, EXIT_FAILED, EXIT_NOT_CLOSED, EXIT_REFUSED
 from paradevws import Stop
 
 
-say = paradevws.out_line
+def say(line):
+    """One output line. git's text is decoded with surrogateescape (`branchdelete.decoded`), so a byte that is not UTF-8
+    (a Latin-1 branch or path) is printed as its escape: stdout's strict encoder would raise on it mid-close."""
+    paradevws.out_line(line.encode("utf-8", "backslashreplace").decode("utf-8"))
 
 
 def quoted(cmd):
@@ -25,7 +28,8 @@ def quoted(cmd):
 
 
 class Refused(Exception):
-    """`partner`: the raw commands offered to your partner in place of the target's raw form, or None."""
+    """`partner`: the raw commands offered to your partner in place of the target's raw form, or None (offer that
+    form). An empty list offers nothing."""
 
     def __init__(self, reason, partner=None):
         Exception.__init__(self, reason)
@@ -119,17 +123,71 @@ def elsewhere(call, records, tid):
     return found
 
 
-def worktree_dirty(path):
-    """True/False from `git status --porcelain` of `path`, None when it cannot be read."""
-    if not path or not os.path.isdir(path):
-        return None
+def worktree_work(wid, path):
+    """`worktreework.held_work` of `path` for the judge, with a note when an exclude rule outside the tree's `.gitignore`
+    files hides untracked files: a note, not a refusal, since a global rule (`.DS_Store`) would refuse every archive."""
+    held = worktreework.held_work(path)
+    if held == "":
+        hidden = worktreework.excluded_untracked(path)
+        if hidden:
+            say("note: %d untracked path%s in the worktree of %s %s hidden by an exclude rule outside its .gitignore "
+                "files (.git/info/exclude or core.excludesFile): nothing keeps them once the host deletes the folder" % (
+                    hidden, "" if hidden == 1 else "s", wid, "is" if hidden == 1 else "are"))
+    return held
+
+
+def flat(stop):
+    """A failure's text on one line: a host's stderr can span lines, and a line of it must not start one of ours."""
+    return " ".join(str(stop).splitlines())
+
+
+def live_chats(wid, closed):
+    """The chat sessions `superset sessions list` shows live in `wid` (`closeguard.live_chats_of`). A host with no chat
+    runtime has none. Any other failed or unreadable listing is a Stop 1 on an online address, which `run` raises once
+    the judge allows (so a cheaper refusal is still printed), and a printed note on a closed one, where a live chat is only printed (the close-out has no other checked path)."""
     try:
-        proc = subprocess.run(["git", "-C", path, "status", "--porcelain"], capture_output=True, text=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if proc.returncode != 0:
-        return None
-    return bool(proc.stdout.strip())
+        data = paradevws.json_of(closeguard.chats_cmd(wid), "superset sessions list")
+        chats = closeguard.live_chats_of(data)
+        if chats is None:
+            raise Stop(EXIT_FAILED, "superset sessions list printed rows that are not objects with a string sessionId "
+                                    "and a boolean live")
+    except Stop as stop:
+        if closeguard.NO_CHAT_RUNTIME in str(stop):
+            say("note: the host has no chat runtime, so no chat session can be live in %s" % wid)
+            return {}
+        if not closed:
+            raise
+        say("note: the chat sessions of %s could not be read (%s); on a closed address they are not refused" % (
+            wid, flat(stop)))
+        return {}
+    if len(data) >= closeguard.CHATS_LIMIT:
+        say("note: the listing holds the %d most recently updated chat sessions of %s; older ones were not read" % (
+            closeguard.CHATS_LIMIT, wid))
+    return chats
+
+
+def chats_ending(target, live):
+    """For an allowed terminal or pane close, before it runs and in a dry run: a note for each chat session the host
+    lists live on the terminal it ends (the host's pane close ends the chats on that terminal). A note, never a refusal;
+    a failed read is a note too. A pane closed with `--keep-terminal` ends none."""
+    wid = target["workspace"]
+    if target["kind"] == "pane":
+        tid = None if target.get("keep_terminal") else (live.panes.get(target["id"]) or {}).get("terminalId")
+    else:
+        tid = target["id"]
+    if not tid:
+        return
+    try:
+        chats = closeguard.live_chats_of(paradevws.json_of(closeguard.chats_cmd(wid), "superset sessions list"))
+    except Stop as stop:
+        say("note: the chat sessions of %s could not be read (%s), so none on terminal %s could be named" % (
+            wid, flat(stop), tid))
+        return
+    if chats is None:
+        say("note: superset sessions list printed rows of an unknown shape, so no chat on terminal %s could be named" % tid)
+        return
+    for sid in closeguard.chats_on(chats, tid):
+        say("note: %s is listed live on terminal %s: this close may end it" % (closeguard.chat_label(sid, chats[sid]), tid))
 
 
 def live_workspaces():
@@ -169,12 +227,16 @@ def run(args):
         verdict = closeguard.judge(target, owned, live, own)
         if not verdict.allowed:
             raise Refused(verdict.reason, verdict.partner)
+        if live.chats_unread is not None:  # a chat could be live: never an allow, but after every cheaper refusal
+            raise live.chats_unread
     except Refused as why:
         say("refused: %s" % why)
-        for cmd in why.partner or [raw]:
+        for cmd in [raw] if why.partner is None else why.partner:  # [] offers nothing: never the raw form in its place
             say("partner: ! %s" % quoted(cmd))
         return EXIT_REFUSED
     say("allowed: %s" % verdict.reason)
+    if target["kind"] != "archive":
+        chats_ending(target, live)
     if args.dry_run:
         say("dry run: nothing was closed. The command: %s" % quoted(raw))
         return 0
@@ -189,12 +251,17 @@ def gather(call, records, target, args, env_terminal, env_workspace, session_id,
     wid = target["workspace"]
     if target["kind"] == "archive":
         workspaces = live_workspaces()
-        dirty, terminals = {}, {}
+        dirty, terminals, chats, unread = {}, {}, {}, None
         if not target.get("own") and wid in workspaces:
-            dirty[wid] = worktree_dirty(workspaces[wid].get("path"))
+            dirty[wid] = worktree_work(wid, workspaces[wid].get("path"))
             terminals = dict((tid, s.get("title")) for tid, s in paradevws.sessions(wid).items()
                              if tid and not s.get("exited"))
-        return (closeguard.Live(workspaces=workspaces, dirty=dirty, live_terminals=terminals),
+            try:
+                chats = live_chats(wid, owned.state == "closed")
+            except Stop as stop:
+                unread = stop
+        return (closeguard.Live(workspaces=workspaces, dirty=dirty, live_terminals=terminals, live_chats=chats,
+                                chats_unread=unread),
                 closeguard.Own(env_terminal, env_workspace))
     sessions = paradevws.sessions(wid)
     listing = paradevws.panes_listing(wid)
@@ -339,6 +406,8 @@ def act_archive(call, target, owned, live, rows):
     if not own:
         for tid in sorted(live.live_terminals):  # only on a closed address: an online one refuses them
             say("terminal: live %s (%s) when archived" % (tid, closeguard.terminal_title(live.live_terminals[tid])))
+        for sid in sorted(live.live_chats):  # the same: an online address refuses them
+            say("chat: live %s when archived" % closeguard.chat_label(sid, live.live_chats[sid], lead=""))
     left = worktree_left(facts[2])
     if not own:
         if keep:

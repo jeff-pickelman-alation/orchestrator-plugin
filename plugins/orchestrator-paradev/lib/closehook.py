@@ -5,7 +5,8 @@ guarded session (`guardsession.is_guarded`: a records folder names the session),
 
   close_guard_mode `log` (the default)  exit 0; one line appended to `$CLAUDE_PLUGIN_DATA/close-guard/would-refuse.log`
   close_guard_mode `refuse`             exit 2 with one stderr paragraph: what was refused, the `orch-close` form when the
-                                        words parse, `partner: ! <raw command>`, the text-only advice, the resumed-session line
+                                        words parse (else a fixed sentence per pair: `no_form_sentences`),
+                                        `partner: ! <raw command>`, the text-only advice, the resumed-session line
 
 A later release flips only the default, once the logged raw closes fall below about 10 a day (a week of log-only data first). The log line holds the time, the session id, the verb pair and its `orch-close` form (literal ids only), and the
 reason a raw read was used; never any other part of the command. The hook never reads the transcript: a refused close is
@@ -108,6 +109,34 @@ def append_log(env, line):
         os.close(fd)
 
 
+# The sentence a pair with no `orch-close` form gets in place of the plain "nothing in orch-close does it". Fixed text only:
+# it reaches the session as the refusal.
+NO_FORM = {
+    "workspaces delete": ("`workspaces delete` removes the worktree folder with any uncommitted changes, and the workspace "
+                          "cannot be restored: a delete is the partner's decision, never a step you add. `orch-close "
+                          "--archive <id>` is the checked way to put a workspace away; it keeps the folder, so it is a "
+                          "different action, not the same one checked."),
+}
+READ_RAW = ("`orch-close` does `%s`, but the call's text was read raw, so no form could be offered: write the call so "
+            "its words parse (no wrapper) to get one.")
+
+
+def no_form_sentences(pairs):
+    """One sentence for each pair (once) that has no `orch-close` form: a pair `orch-close` does (`closeverbs.FORMED`)
+    gets here only when read raw; any other is the partner's, with its own sentence in NO_FORM when it has one."""
+    sentences, seen = [], set()
+    for pair in pairs:
+        name = closeverbs.pair_name(pair)
+        if pair.form or name in seen:
+            continue
+        seen.add(name)
+        if (pair.group, pair.verb) in closeverbs.FORMED:
+            sentences.append(READ_RAW % name)
+        else:
+            sentences.append(NO_FORM.get(name, "Nothing in `orch-close` does `%s`: it is the partner's." % name))
+    return sentences
+
+
 def refusal(command, pairs, reason):
     """The stderr paragraph of a refusal."""
     names = ", ".join("`%s`" % closeverbs.pair_name(p) for p in pairs)
@@ -118,8 +147,8 @@ def refusal(command, pairs, reason):
         text += " (Matched raw because: %s. The whole call text was read.)" % reason
     if forms:
         text += " Use `orch-close`, which checks the id against the roster and the live listing: %s." % "; ".join(forms)
-    else:
-        text += " Nothing in `orch-close` does this verb: it is the partner's."
+    for sentence in no_form_sentences(pairs):
+        text += " " + sentence
     shown = command if len(command) <= MAX_RAW else command[:MAX_RAW] + " ..."
     return "%s\npartner: ! %s\n%s\n" % (text, shown, ADVICE)
 

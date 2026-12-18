@@ -368,9 +368,13 @@ What the close guard hook (`orchestrator-paradev/hooks/close_guard.py`) rests on
   The default flips to `refuse` in a later release, once the logged raw closes fall below about 10 a day. A line count over the
   week is `wc -l`; the pairs are `cut -f3 | sort | uniq -c`.
 - **What it matches** (`lib/closeverbs.py`): the program words `superset` and `paradev` (or a path to either), after the
-  global options (`--json`, `--quiet`, `--api-key <v>`) and the aliases (`term`, `ws`, `delete` for `archive`):
-  `panes close`, `terminals close`, `workspaces archive`, `workspaces restart`, `workspaces sleep`, `sessions close`,
-  `hosts remove`, `environments replace`, `environments save`, and `stop` as the first non-option word. A pair with `-h` or
+  global options (`--json`, `--quiet`, `--api-key <v>`) and the aliases (`term`, `ws`):
+  `panes close`, `terminals close`, `workspaces archive`, `workspaces delete`, `workspaces restart`, `workspaces sleep`,
+  `sessions close`, `hosts remove`, `environments replace`, `environments save`, and `stop` as the first non-option word.
+  `workspaces delete` is its own pair, not an alias of `archive` (CLI 2.0.19 made it its own command, § Archiving and the
+  sidebar): `orch-close` has no form for it, and a refusal says the delete removes the folder and is the partner's
+  decision, with `orch-close --archive` named as a different action. A pair `orch-close` does that the call's raw read
+  found gets "read raw, so no form" in place of a form. A pair with `-h` or
   `--help` among its words is not destructive. The call is read in three passes: a word test (no program word, allowed at
   once), a parse (the Nx wait hook's splitter, copied into `lib/shellsplit.py`), and a raw read of the whole text when the
   call holds something that can run text the parse did not read (a shell it cannot unwrap, a pipe into one, `xargs`,
@@ -810,8 +814,29 @@ Superset CLI 2.0.9 and Superset.app 2.0.9, Claude Code 2.1.333.
   and the workspace cannot be restored. Its branch stays." Observed on 2.0.19 by close-outs: after `archived:` the
   folder was still on disk and in `git worktree list`, and a live seat session in the workspace ran on for minutes,
   out of reach of `orch-close --terminal` ("Workspace not found on host"). `orch-close --archive` therefore refuses a live
-  terminal while `online` and reports the folder it leaves (`paradev-adapter`'s `references/archive.md`). The first
-  bullet's "its folder is removed" is the 2.0.9 behaviour.
+  terminal or chat session while `online` and reports the folder it leaves (`paradev-adapter`'s `references/archive.md`).
+  The first bullet's "its folder is removed" is the 2.0.9 behaviour.
+- **Chat sessions (CLI 2.0.19, read from the host's source in the app bundle, 2026-12-18; not seen on a populated
+  listing).** `superset sessions list --workspace <id> --local --json` lists a workspace's chat sessions, each with a
+  `sessionId`, a `live` boolean and the `terminalId` it runs on; it starts and messages nothing. `live` means "in the
+  host's live registry", so a chat whose agent died stays `live` until it is closed. The host orders rows newest update
+  first, includes closed ones, cuts the list at `--limit` (1-200, read in `--help`; the command has no paging) and only
+  then drops rows of an unknown harness, so a cut page can hide older rows and can come back shorter than the limit:
+  `orch-close` asks for 200 and prints a `note:` when it gets that many, and a workspace past 200 chat sessions with
+  rows of an unknown harness among the newest can hide an older live one from it unnoticed (a known limit). The close
+  a refusal offers, `superset sessions close --workspace <id> --local --session <id> --json`, is the form `sessions
+  close --help` gives. A host with no chat runtime
+  answers "chat sessions are not available on this host", which `orch-close` reads as no chats. Closing a pane, or a
+  terminal, ends the chat sessions the host lists on that terminal (a row with no `terminalId` counts as on the terminal
+  of its own id): `orch-close` prints a `note:` for each before such a close, and refuses none.
+- **What the archive's worktree check reads (git 2.54, probed 2026-12-18 by `test_worktree_work`'s planted repos).**
+  `git status --porcelain`
+  reads clean with `status.showUntrackedFiles=no`, with a submodule's `ignore=all`, and for a file marked skip-worktree or
+  assume-unchanged that differs from the index; `--untracked-files=normal --ignore-submodules=none` outrank the config,
+  and `git update-index` applies one of `--no-skip-worktree` and `--no-assume-unchanged` per call, so the check clears
+  both on a copy of the index in two calls. Commits on a detached HEAD that no ref holds are lost with the folder. Not
+  read: a mode change under `core.fileMode=false`, commits reachable only from the HEAD reflog, and work inside a
+  submodule. The list and its reasons: `lib/worktreework.py`.
 
 ## The question tool's multi-select answer (documented and probed)
 

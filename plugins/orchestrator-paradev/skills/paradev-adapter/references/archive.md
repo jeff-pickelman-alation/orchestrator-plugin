@@ -12,16 +12,26 @@ archive itself on an older CLI:
 1. The PR has merged, read from the forge.
 2. The seat validated its continuation, or had nothing to hand over.
 3. Every only-copy in the worktree was copied out and the copy verified.
-4. `git -C <worktree> status --porcelain` is empty, and the local head equals the merged PR's head (`git -C
-   <worktree> rev-parse HEAD` against the PR's `headRefOid`; if the forge advanced the branch past your head, fetch and check that every local
-   commit is in the PR's head).
+4. The worktree holds no work, and the local head equals the merged PR's head (`git -C <worktree> rev-parse HEAD`
+   against the PR's `headRefOid`; if the forge advanced the branch past your head, fetch and check that every local
+   commit is in the PR's head). Read the first half with `orch-close --dir <records> --token <yours> --archive
+   <workspace id> --dry-run`, not a plain `git -C <worktree> status --porcelain`, which reads clean when the worktree's
+   git config hides untracked files, a skip-worktree or assume-unchanged file differs, or a submodule's change is
+   ignored: the judge reads past each, and checks the worktree before any live terminal or chat, so a refusal for one of
+   those means the worktree holds no work. It also refuses commits on a detached HEAD that no ref holds: create a branch on them
+   (`git -C <worktree> branch <name>`), then run it again: switching back to the workspace's branch first leaves them
+   on no ref, lost with the folder. A `note:` counting
+   untracked files hidden by `.git/info/exclude` or `core.excludesFile` does not refuse: read them, and copy out any
+   only copy (condition 3).
 5. No process the seat started is still running in the worktree, and the seat's terminal is closed
-   (`paradev-adapter` § Close through the pane): on an `online` address `orch-close` refuses the archive while any terminal the
-   workspace lists is live, naming each, since the host archive leaves a live session running where no checked close
-   reaches it.
+   (`paradev-adapter` § Close through the pane): on an `online` address `orch-close` refuses the archive while any
+   terminal or chat session the workspace lists is live, naming each, since the host archive leaves a live session
+   running where no checked close reaches it. `orch-close` has no chat close of its own: a chat on a terminal the
+   refusal names ends with that terminal's close; for any other chat whose id it can print, the refusal offers a
+   `partner:` line, your partner's to type or to close in the app.
 
 A seat with no PR (a review seat, a brainstorm seat): conditions 1 and the PR-head half of 4 do not apply;
-`git -C <worktree> status --porcelain` is empty and every local commit is on a remote ref; a brainstorm seat's `git -C
+the worktree holds no work (the `--dry-run` of condition 4) and every local commit is on a remote ref; a brainstorm seat's `git -C
 <worktree> rev-parse HEAD` must also equal the `base=` on its roster row (it commits nothing). A brainstorm seat's `git status --porcelain --ignored` equals the baseline file written at its start; on a
 difference in the `--ignored` listing alone, read each new entry and copy out any only copy first.
 
@@ -31,8 +41,8 @@ where the close-out deletes the folder, `kept` the case where the folder stays.
 
 Then `orch-close --dir <records> --token <yours> --archive <workspace id>`, as a background task when the worktree
 holds large dependency trees: an older CLI's archive deletes the folder, and a large delete blocks your session for its
-whole run. It judges the workspace first (the effort's tag, a roster row or a closed address, a clean worktree, no live
-terminal while `online`), runs `superset workspaces archive <id> --local --json`, checks that the id is in `deleted` and
+whole run. It judges the workspace first (the effort's tag, a roster row or a closed address, a worktree holding no work
+(condition 4), no live terminal or chat session while `online`), runs `superset workspaces archive <id> --local --json`, checks that the id is in `deleted` and
 that `failed` is empty (exit 6 otherwise), and clears the tags only when the address is `closed`. It prints one
 `worktree:` line: `gone <path>`, or `kept <path>: the host archive leaves the folder on disk until the host deletes the
 workspace` (CLI 2.0.19). A kept folder is not an error: removing it sooner deletes what the host would keep for 15
@@ -60,10 +70,14 @@ removes.
 - **Each remaining domain workspace, one at a time, as one unit:** record its id in your continuation, re-check the
   conditions above, then `orch-close --dir <records> --archive <id>` (no token on a `closed` address): it archives,
   checks the id is in `deleted`, and runs `superset workspaces update <id> --local --clear-tags`. A `closed` address
-  does not refuse a live terminal (`--terminal` needs `online`, so a refusal would leave no checked way on): it prints
-  `terminal: live <id> (<title>) when archived` for each; name each to your partner in your reply, since the final
-  report has gone out by then. Ask your partner to close them while still `online` (`orchestrator`'s
-  `references/effort-lifecycle.md` (§ Closing out the effort), **The roster is empty**). Never clear the tags of a workspace you are not archiving in that unit: the tag is how a later look
+  does not refuse a live terminal or chat session (`--terminal` needs `online`, so a refusal would leave no checked way
+  on): it prints `terminal: live <id> (<title>) when archived` or `chat: live <id> (<title>) when archived` (with
+  `on terminal <id>` when the host names one) for each, and a chat listing it cannot read is a `note:`; name each to
+  your partner in your reply, since the final report has gone out by then. Ask your partner to close them while still
+  `online` (`orchestrator`'s `references/effort-lifecycle.md` (§ Closing out the effort), **The roster is empty**); that
+  step names live terminals, so raise each live chat session there too. Read them with `superset sessions list
+  --workspace <id> --local --json` (read-only; a row with `"live": true` is live): a `--dry-run` names them only for a
+  workspace on a roster row, since it refuses any other while `online` before it reads the chats. Never clear the tags of a workspace you are not archiving in that unit: the tag is how a later look
   finds it, and a seat your partner keeps keeps its tags.
 - **Workspaces archived earlier:** clear the tags by id of each one whose id you still have (the history file, the
   continuation), and report any you cannot identify: an un-archive would bring its tag, and the folder, back.

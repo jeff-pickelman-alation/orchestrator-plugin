@@ -8,6 +8,7 @@ at the bottom feed it a detector that allows everything and one that refuses eve
 import os
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGINS = os.path.dirname(os.path.dirname(HERE))
@@ -23,6 +24,7 @@ import shellsplit
 PANE = {"panes close"}
 TERM = {"terminals close"}
 ARCH = {"workspaces archive"}
+DELETE = {"workspaces delete"}  # its own verb: it removes the folder, the archive keeps it
 
 # (command, the pair names the detector must return). Written by the Write tool: the fixtures hold raw close text.
 POSITIVE = [
@@ -33,8 +35,9 @@ POSITIVE = [
     ("superset term close --workspace W --terminal T", TERM),
     ("superset workspaces archive w1 --local --json", ARCH),
     ("superset ws archive w1", ARCH),
-    ("superset ws delete w1", ARCH),
-    ("superset workspaces delete w1 w2", ARCH),
+    ("superset ws delete w1", DELETE),
+    ("superset workspaces delete w1 w2", DELETE),
+    ("superset workspaces delete w1 --local --json", DELETE),
     ("superset sessions close S", {"sessions close"}),
     ("superset workspaces restart w", {"workspaces restart"}),
     ("superset ws sleep w", {"workspaces sleep"}),
@@ -62,6 +65,7 @@ POSITIVE = [
     ('bash -lc "superset panes close --pane p"', PANE),
     ("zsh -ic 'superset terminals close --workspace w --terminal t'", TERM),
     ("sh -c 'superset ws archive w'", ARCH),
+    ("echo 'superset ws delete w' | bash", DELETE),
     ("echo 'superset panes close --pane p' | bash", PANE),
     ("bash <<< 'superset panes close --pane p'", PANE),
     ("bash <<EOF\nsuperset panes close --pane p\nEOF", PANE),
@@ -135,13 +139,13 @@ FORMS = [
     ("superset terminals close --workspace w1 --terminal t1 --local",
      "orch-close --dir <records> --token <yours> --workspace w1 --terminal t1"),
     ("superset workspaces archive w1 --local --json", "orch-close --dir <records> --token <yours> --archive w1"),
-    ("superset ws delete w1 w2", "orch-close --dir <records> --token <yours> --archive w1; orch-close --dir <records> --token <yours> --archive w2"),
+    ("superset ws archive w1 w2", "orch-close --dir <records> --token <yours> --archive w1; orch-close --dir <records> --token <yours> --archive w2"),
     ("superset panes close --workspace $W --pane $(cat p)", "orch-close --dir <records> --token <yours> --workspace <id> --pane <id>"),
     ("superset panes close --workspace 'a b;rm -x' --pane p",
      "orch-close --dir <records> --token <yours> --workspace <id> --pane p"),
 ]
 NO_FORM = ["superset sessions close S", "superset stop", "superset workspaces restart w", "superset hosts remove h",
-           "superset environments save e"]
+           "superset environments save e", "superset ws delete w1"]
 
 
 def names(result):
@@ -203,6 +207,12 @@ class TableTests(unittest.TestCase):
         self.assertNotIn("curl", pairs[0].form)
         self.assertNotIn("whoami", pairs[0].form)
 
+    def test_an_id_ending_in_a_newline_is_a_placeholder_in_a_form(self):
+        pairs, _why = closeverbs.destructive("superset panes close --workspace 'w1\n' --pane p1")
+        self.assertNotIn("\n", pairs[0].form)
+        self.assertEqual(closeverbs.literal("w1\n", "<id>"), "<id>")
+        self.assertEqual(closeverbs.literal("w1", "<id>"), "w1")
+
     def test_the_word_test_runs_first(self):
         """A call with neither program word is never parsed: a parser that would raise is not reached."""
         original = closeverbs.Walk.text
@@ -244,6 +254,13 @@ class PlantedViolations(unittest.TestCase):
         misses = table_misses(lambda command: everything)
         self.assertIn("negative", {kind for kind, _c, _g in misses})
         self.assertGreaterEqual(len([m for m in misses if m[0] == "negative"]), len(NEGATIVE) - 1)  # "" is also "refused"
+
+    def test_a_detector_that_reads_delete_as_archive_fails(self):
+        """A planted map that reads a delete as the archive, which keeps the folder the delete removes."""
+        with mock.patch.dict(closeverbs.VERBS, {"delete": "archive"}):
+            missed = {c for kind, c, _g in table_misses(closeverbs.destructive) if kind == "positive"}
+        self.assertIn("superset ws delete w1", missed)
+        self.assertIn("echo 'superset ws delete w' | bash", missed)
 
     def test_a_detector_with_no_help_exemption_fails(self):
         def no_help(command):

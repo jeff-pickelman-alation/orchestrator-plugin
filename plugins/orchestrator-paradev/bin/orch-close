@@ -71,7 +71,7 @@ def main(argv):
     try:
         return closerun.run(args)
     except Stop as stop:
-        sys.stderr.write("orch-close: %s\n" % " ".join(str(stop).splitlines()))
+        sys.stderr.write("orch-close: %s\n" % closerun.flat(stop))
         return stop.code
 
 

@@ -84,8 +84,8 @@ Exit 0 is done and re-listed; 1 a `superset` call failed; 2 bad input; 3 refused
 disagrees (look before any retry). A refusal prints `refused: <the failed condition>` and `partner: ! <the raw
 command>`: that line is for your partner to type at your prompt, never yours to run. The other two forms: `orch-close
 --dir <records> [--token <yours>] --archive <workspace id>` (a clean worktree on a roster row, or any tagged workspace
-once the address is `closed`; no token needed then; while `online`, no live terminal in the workspace: close the seat's
-first, and its refusal's `partner:` lines close any other) and `--archive <your workspace id> --own` (closed address
+once the address is `closed`; no token needed then; while `online`, no live terminal or chat session in the workspace:
+close the seat's first, and its refusal's `partner:` lines close any other) and `--archive <your workspace id> --own` (closed address
 only; it clears your tags first, since an older CLI's archive ends your session). An archive prints a `worktree:` line
 and a `branch:` line saying what it left (`references/archive.md`).
 
@@ -95,7 +95,7 @@ row); the one other case is your own predecessor's, once positively identified (
 workspace*). A session you don't own is hands off, even when it looks idle.
 
 A Bash hook of this plugin watches for the raw destructive verbs (closing a pane, a terminal or a chat session,
-archiving a workspace, stopping the host) in a session an orchestrator records folder names. For now it only logs them (one line in the plugin's data folder, which the partner reads); once it refuses, its message names
+archiving or deleting a workspace, stopping the host) in a session an orchestrator records folder names. For now it only logs them (one line in the plugin's data folder, which the partner reads); once it refuses, its message names
 the `orch-close` form and a `partner: ! <command>` line, which is the partner's to type, never yours. A call that only
 mentions the text of a verb (a note, a commit message) is not a close: write that text with the Write tool, not on a
 command line the hook reads.

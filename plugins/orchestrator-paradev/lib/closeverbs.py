@@ -1,9 +1,12 @@
 """Which raw destructive `superset`/`paradev` verbs a Bash call runs: the detector of the close guard hook.
 
 `destructive(command) -> (pairs, raw_reason)`. `pairs` is a list of `Pair(group, verb, form)`: the destructive
-group+verb pairs the call runs (`panes close`, `terminals close`, `workspaces archive`, `sessions close`,
-`workspaces restart|sleep`, `hosts remove`, `environments replace|save`, and the top-level `stop`), with the `orch-close`
-form that does the same when the words parse (`form` is None for the verbs the partner runs). `raw_reason` is None when
+group+verb pairs the call runs (`panes close`, `terminals close`, `workspaces archive`, `workspaces delete`,
+`sessions close`, `workspaces restart|sleep`, `hosts remove`, `environments replace|save`, and the top-level `stop`), with
+the `orch-close` form that does the same when the words parse (`form` is None for the verbs the partner runs; `FORMED`
+names the pairs that have one). `workspaces delete` is its own verb, never read as the archive: it removes the worktree
+folder with any uncommitted changes and cannot be restored, where the archive keeps the folder, and nothing in
+`orch-close` deletes. `raw_reason` is None when
 every pair was read from parsed shell words, else the reason the whole call text was read raw (the same shape as the
 Nx wait hook's "matched raw because"): then `pairs` holds what the raw text read named. A pair with `-h` or `--help`
 among its words is not destructive.
@@ -37,15 +40,17 @@ FAST = re.compile(r"(?<![.\w])(superset|paradev)\b")
 
 GROUPS = {"panes": "panes", "terminals": "terminals", "term": "terminals", "workspaces": "workspaces",
           "ws": "workspaces", "sessions": "sessions", "hosts": "hosts", "environments": "environments"}
-VERBS = {"close": "close", "archive": "archive", "delete": "archive", "restart": "restart", "sleep": "sleep",
+VERBS = {"close": "close", "archive": "archive", "delete": "delete", "restart": "restart", "sleep": "sleep",
          "remove": "remove", "replace": "replace", "save": "save"}
-DESTRUCTIVE = frozenset((("panes", "close"), ("terminals", "close"), ("workspaces", "archive"),
+DESTRUCTIVE = frozenset((("panes", "close"), ("terminals", "close"), ("workspaces", "archive"), ("workspaces", "delete"),
                          ("workspaces", "restart"), ("workspaces", "sleep"), ("sessions", "close"),
                          ("hosts", "remove"), ("environments", "replace"), ("environments", "save")))
+FORMED = frozenset((("panes", "close"), ("terminals", "close"), ("workspaces", "archive")))  # the pairs `form_for` forms
 VALUE_OPTS = frozenset(("--api-key",))  # the global options that take a value
 FORM_VALUE_OPTS = frozenset(("--api-key", "--workspace", "--pane", "--terminal", "--host"))
 HELP = frozenset(("-h", "--help"))
-ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
+# `\Z`, not `$`: `$` also matches before a final newline, which would carry a line break into a printed id.
+ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}\Z")
 MAX_DEPTH = 6
 
 # Words that start a command position without being a program.

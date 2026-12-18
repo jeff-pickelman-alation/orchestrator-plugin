@@ -311,6 +311,44 @@ class SwitchTests(Hook):
         self.assertIn("partner: ! superset stop --terminals", res.stderr)
         self.assertNotIn("orch-close --dir", res.stderr)
 
+    def test_a_workspace_delete_is_refused_as_its_own_verb_with_what_it_does(self):
+        """A delete named and formed as the archive points the session at an action that keeps the folder the delete
+        removes."""
+        self.guarded_effort()
+        self.refuse()
+        res = self.run_hook("superset workspaces delete w1 --local --json")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("(`workspaces delete`)", res.stderr)
+        self.assertIn("removes the worktree folder with any uncommitted changes", res.stderr)
+        self.assertIn("cannot be restored", res.stderr)
+        self.assertIn("the partner's decision", res.stderr)
+        self.assertIn("`orch-close --archive <id>` is the checked way to put a workspace away", res.stderr)
+        self.assertIn("different action", res.stderr)
+        self.assertNotIn("--archive w1", res.stderr)
+        self.assertNotIn("workspaces archive", res.stderr)
+
+    def test_a_mixed_call_names_the_pair_with_no_form(self):
+        self.guarded_effort()
+        self.refuse()
+        res = self.run_hook("superset ws archive w1; superset ws delete w2")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("--archive w1", res.stderr)
+        self.assertIn("`workspaces delete` removes the worktree folder", res.stderr)
+
+    def test_a_raw_read_of_a_pair_orch_close_does_says_so(self):
+        self.guarded_effort()
+        self.refuse()
+        res = self.run_hook("echo 'superset ws archive w1' | bash")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("`orch-close` does `workspaces archive`, but the call's text was read raw", res.stderr)
+        self.assertNotIn("Nothing in `orch-close`", res.stderr)
+
+    def test_a_workspace_delete_is_logged_as_its_own_pair_with_no_form(self):
+        self.guarded_effort()
+        self.run_hook("superset ws delete w1")
+        fields = self.log_lines()[0].split("\t")
+        self.assertEqual(fields[2:4], ["pair=workspaces delete", "form=-"])
+
     def test_refuse_leaves_an_unguarded_session_alone(self):
         self.guarded_effort("S1")
         self.refuse()

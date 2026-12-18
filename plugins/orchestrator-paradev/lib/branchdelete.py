@@ -39,16 +39,57 @@ class Verdict(object):
         self.reason = reason
 
 
-def git(repo, *args):
-    """`git -C <repo> <args>` as a CompletedProcess; a git that cannot start or times out is exit 127 / 124."""
+# The variables git reads as "use this repo, index, object store or history, not the folder's own" (`git rev-parse
+# --local-env-vars` on git 2.54, which `local_env_vars` also asks the running git for), plus GIT_NAMESPACE. A caller that
+# exported one (a hook run inside another repo, a shell with GIT_DIR set) would make every read here describe that repo.
+REDIRECTING = ("GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_CONFIG", "GIT_DIR", "GIT_GRAFT_FILE",
+               "GIT_IMPLICIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_NAMESPACE", "GIT_NO_REPLACE_OBJECTS",
+               "GIT_OBJECT_DIRECTORY", "GIT_PREFIX", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE", "GIT_WORK_TREE")
+# Kept: config given on the command line of an outer git reaches the child this way (a container's safe.directory, a
+# credential helper the branch step's fetch needs); a core.worktree given this way is `worktreework`'s toplevel check's to
+# catch. GIT_CEILING_DIRECTORIES and GIT_CONFIG_GLOBAL are not on git's list and pass through.
+CONFIG_CARRIERS = ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT")
+_LOCAL_ENV = []
+
+
+def local_env_vars():
+    """The variables `git` drops from a child's environment: REDIRECTING and whatever the installed git adds to it."""
+    if not _LOCAL_ENV:
+        names = set(REDIRECTING)
+        env = dict((k, v) for k, v in os.environ.items() if k not in names)
+        try:
+            proc = subprocess.run(["git", "rev-parse", "--local-env-vars"], capture_output=True, timeout=GIT_TIMEOUT,
+                                  stdin=subprocess.DEVNULL, env=env)
+            if proc.returncode == 0:
+                names.update(proc.stdout.decode("ascii", "replace").split())
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        _LOCAL_ENV.append(frozenset(names - set(CONFIG_CARRIERS)))
+    return _LOCAL_ENV[0]
+
+
+def decoded(data):
+    """git's output as text that never fails to decode: a byte that is not UTF-8 (a Latin-1 path) becomes a lone
+    surrogate, which `subprocess` and `encode(..., "surrogateescape")` turn back into the same byte."""
+    return (data or b"").decode("utf-8", "surrogateescape")
+
+
+def git(repo, *args, stdin=None, env=None):
+    """`git -C <repo> <args>` as a CompletedProcess with text output (`decoded`, line ends as git wrote them); a git that
+    cannot start or times out is exit 127 / 124. `stdin`: text fed to git, else none. `env`: variables set for this
+    call on top of the caller's environment, from which `local_env_vars` are dropped first."""
+    child = dict((k, v) for k, v in os.environ.items() if k not in local_env_vars())
+    child["GIT_TERMINAL_PROMPT"] = "0"  # no tty prompt: a remote that asks for credentials is "could not fetch"
+    child.update(env or {})
+    feed = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin.encode("utf-8", "surrogateescape")}
     try:
-        # no tty prompt: a remote that asks for credentials is "could not fetch", not a hung session
-        return subprocess.run(["git", "-C", repo] + list(args), capture_output=True, text=True, timeout=GIT_TIMEOUT,
-                              stdin=subprocess.DEVNULL, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+        proc = subprocess.run(["git", "-C", repo] + list(args), capture_output=True, timeout=GIT_TIMEOUT, env=child,
+                              **feed)
     except OSError as exc:
         return subprocess.CompletedProcess(args, 127, "", "could not run git: %s" % exc)
     except subprocess.TimeoutExpired:
         return subprocess.CompletedProcess(args, 124, "", "timed out after %ss" % GIT_TIMEOUT)
+    return subprocess.CompletedProcess(proc.args, proc.returncode, decoded(proc.stdout), decoded(proc.stderr))
 
 
 def one_line(text, fallback):
