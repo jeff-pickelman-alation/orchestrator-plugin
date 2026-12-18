@@ -848,13 +848,18 @@ SDK documentation ("Handle approvals and user input", `https://code.claude.com/d
   with `", "` in one string. A free-text "Other" answer is the user's own text as the value.
 - **Probed:** the tool result's answer is one string. Two labels ticked and text typed came back as `"Apple, Plum,
   kiwi"`: the labels in option order, then the typed text. A question left unanswered on a submitted form has no key.
+- **Observed on a real form, not probed (2026-12):** a pick list submitted with nothing ticked also has no key. So
+  within a submitted form an unticked pick list and one the person skipped past look the same; a form dismissed
+  before submit fires no `PostToolUse` at all (§ The question tool's hooks).
 - **Not probed, so not relied on:** whether the labels follow the option order or the order they were ticked in, and
   what a pick list answered with typed text alone returns.
 - **So the mapping is built to be exact whatever the shape:** `orch-questions` refuses a `multiSelect: true` question
   whose label contains a comma or an edge space, the answer is split on `,`, each part that is an exact label is
-  recorded as a pick and any remainder goes in `notes`. A reply with no label leaves the question open. The hook files
-  a form's pick list as the form holds it; a pick list with a comma in any label (`add` refuses one, the tool does not)
-  cannot be split back reliably, so the hook records nothing and the question stays open with a by-hand line. A pick list never carries "none".
+  recorded as a pick and any remainder goes in `notes`. A reply with no label (no key, a blank string, an empty list
+  or text alone) is an answer with no pick only when the form shows it was reached (`orchestrator` § Surfacing a
+  decision holds the rule). The hook files a form's pick list as the form holds it; a pick list with a comma in any
+  label (`add` refuses one, the tool does not) cannot be split back reliably, so the hook records nothing for a reply
+  with text and the question stays open with a by-hand line.
 
 ## The question tool's hooks (probed)
 

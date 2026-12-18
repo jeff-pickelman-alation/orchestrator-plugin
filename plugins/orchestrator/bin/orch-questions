@@ -12,8 +12,9 @@
   list --dir <records> --count              one integer: how many open questions, by the footer's own name scan (an
                                             unreadable file counts); takes no lock and writes nothing
   list --all [--root <dir>]                 one row per domain under the records root that has open questions
-  answer <id|path> --dir <records> --token <t> --choice <label> [--choice <label> ...] [--other] [--notes <text>]
+  answer <id|path> --dir <records> --token <t> (--choice <label> [--choice <label> ...] | --none) [--other] [--notes <text>]
                                             more than one --choice only for a pick list (`multiSelect: true`);
+                                            --none (a pick list only) records it answered with nothing picked;
                                             --other is not for a pick list: typed text goes in --notes
   acted <id|path> --dir <records> --token <t>
   withdraw <id|path> --dir <records> --reason <text> (--token <t> | --orphan)
@@ -139,7 +140,8 @@ def cmd_list(args):
 
 def cmd_answer(args):
     records = cliargs.records_dir(args.dir)
-    print(questions.answer(records, args.item, args.token, args.choice, notes=args.notes, other=args.other))
+    print(questions.answer(records, args.item, args.token, args.choice, notes=args.notes, other=args.other,
+                           none=args.none))
     sys.stderr.write(questions.mark_step(records) + "\n")
     return 0
 
@@ -234,8 +236,11 @@ def parser():
         else:
             p.add_argument("--token", required=True)
         if name == "answer":
-            p.add_argument("--choice", required=True, action="append",
-                           help="the option label; repeat it only for a pick list (`multiSelect: true`)")
+            picked = p.add_mutually_exclusive_group(required=True)
+            picked.add_argument("--choice", action="append",
+                                help="the option label; repeat it only for a pick list (`multiSelect: true`)")
+            picked.add_argument("--none", action="store_true",
+                                help="a pick list answered with nothing picked (submitted with nothing ticked)")
             p.add_argument("--other", action="store_true", help="the choice is free text, not an option label")
             p.add_argument("--notes")
     p = add("how", cmd_how)

@@ -302,6 +302,28 @@ class PickListTests(QuestionsCase):
         self.cli("answer", path, "--token", "tok", "--choice", " ", expect=EXIT_BAD)
         self.assertEqual(self.names("answered"), [])
 
+    def test_none_records_an_empty_pick(self):
+        out = self.cli("answer", self.asked(), "--token", "tok", "--none", "--notes", "none fit", expect=0)
+        answer = self.load(out.stdout.strip())["answer"]
+        self.assertEqual((answer["choice"], answer["choices"]), (questions.NONE_PICKED, []))
+        self.assertEqual((answer["notes"], answer["other"]), ("none fit", False))
+        self.assertIn(questions.NONE_PICKED, self.cli("list", expect=0).stdout)
+
+    def test_none_refused_off_a_pick_list_and_with_other_flags(self):
+        single = self.add_q(question())
+        proc = self.cli("answer", single, "--token", "tok", "--none", expect=EXIT_BAD)
+        self.assertEqual(len(proc.stderr.splitlines()), 1)
+        path = self.asked()
+        for label, args in {"with choice": ["--none", "--choice", "One"], "with other": ["--none", "--other"],
+                            "neither": []}.items():
+            with self.subTest(label):
+                proc = self.cli("answer", path, "--token", "tok", *args, expect=EXIT_BAD)
+                self.assertEqual(len(proc.stderr.splitlines()), 1, proc.stderr)
+        self.assertEqual(self.names("answered"), [])
+        with self.assertRaises(questions.BadInput):
+            questions.answer(self.records, path, "tok", ["One"], none=True)
+        self.cli("answer", path, "--token", "tok", "--none", expect=0)  # control
+
     def test_typed_text_goes_in_notes(self):
         out = self.cli("answer", self.asked(), "--token", "tok", "--choice", "One", "--notes", "and also the typo",
                        expect=0)

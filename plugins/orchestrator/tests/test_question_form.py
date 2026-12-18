@@ -214,12 +214,13 @@ class RecordFormTests(FormCase):
         self.assertEqual(questions.map_reply(item(), ["A"]), (None, "the reply is not text"))
         self.assertEqual(questions.map_reply(item(), None), (None, "unanswered"))
 
-    def test_pick_list_without_a_label_left_open(self):
+    def test_pick_list_without_a_label_left_open_when_the_form_was_not_reached(self):
         fruit = item("Which fruit?", "Fruit", ("Apple", "Pear"), multi=True)
-        self.file([fruit])
-        out = self.record([fruit], {"Which fruit?": "kiwi"})
-        self.assertEqual(out[0]["status"], "left open")
-        self.assertEqual(len(self.names("open")), 1)
+        self.file([item(), fruit])
+        out = self.record([item(), fruit], {"Which fruit?": "kiwi"})  # the single-select has no reply
+        self.assertEqual([r["status"] for r in out], ["left open", "left open"])
+        self.assertEqual(len(self.names("open")), 2)
+
 
     def test_no_binding_records_nothing(self):
         questions.add(self.records, "tok", item())
@@ -270,6 +271,155 @@ class RecordFormTests(FormCase):
         with self.assertRaises(address.Refused):
             self.record([item()], {"Which way?": "A"}, session="other")
         self.assertEqual(self.names("answered"), [])
+
+
+FRUIT = item("Which fruit?", "Fruit", ("Apple", "Pear"), multi=True)
+
+
+class EmptyPickTests(FormCase):
+    """A pick list submitted with nothing ticked is answered with no pick, when the form shows it was reached: every
+    single-select in the form has an answer of its own, a label or typed text but not `skip` (the tool result cannot
+    tell an unticked pick list from one the person never reached)."""
+
+    def assert_none_picked(self, row, notes=None):
+        self.assertEqual((row["status"], row["choice"], row["notes"]), ("recorded", questions.NONE_PICKED, notes))
+        data = self.load("answered", row["id"])
+        self.assertEqual(data["answer"]["choices"], [])
+        self.assertEqual(data["answer"]["choice"], questions.NONE_PICKED)
+        self.assertEqual(data["answer"]["notes"], notes)
+        self.assertIs(data["answer"]["other"], False)
+
+    def test_missing_key_is_none_picked(self):
+        self.file([FRUIT])
+        self.assert_none_picked(self.record([FRUIT], {})[0])
+        self.assertEqual(self.names("open"), [])
+
+    def test_blank_string_is_none_picked(self):
+        self.file([FRUIT])
+        self.assert_none_picked(self.record([FRUIT], {"Which fruit?": "  "})[0])
+
+    def test_empty_list_is_none_picked(self):
+        self.file([FRUIT])
+        self.assert_none_picked(self.record([FRUIT], {"Which fruit?": []})[0])
+
+    def test_text_with_no_label_is_none_picked_with_notes(self):
+        self.file([FRUIT])
+        self.assert_none_picked(self.record([FRUIT], {"Which fruit?": "kiwi"})[0], notes="kiwi")
+
+    def test_issue_form_single_select_answered_and_two_pick_lists_empty(self):
+        a = item("Which veg?", "Veg", ("Leek", "Kale"), multi=True)
+        b = item("Which nut?", "Nut", ("Pecan", "Cashew"), multi=True)
+        form = [item(), FRUIT, a, b]
+        self.file(form)
+        out = self.record(form, {"Which way?": "B", "Which fruit?": "Pear"})
+        self.assertEqual([r["status"] for r in out], ["recorded"] * 4)
+        self.assertEqual([r["choice"] for r in out], ["B", "Pear", questions.NONE_PICKED, questions.NONE_PICKED])
+        self.assertEqual(self.names("open"), [])
+
+    def test_unanswered_single_select_keeps_an_empty_pick_list_open(self):
+        form = [item(), FRUIT]
+        self.file(form)
+        out = self.record(form, {})
+        self.assertEqual([r["status"] for r in out], ["left open", "left open"])
+        self.assertIn("single-select", out[1]["why"])
+        self.assertEqual(len(self.names("open")), 2)
+
+    def test_skip_on_the_single_select_keeps_an_empty_pick_list_open(self):  # `skip` defers, so it shows no walk
+        form = [item(), FRUIT]
+        self.file(form)
+        for reply in ("skip", " SKIP "):
+            with self.subTest(reply=reply):
+                out = self.record(form, {"Which way?": reply})
+                self.assertEqual([r["status"] for r in out], ["left open", "left open"])
+                self.assertIn("single-select", out[1]["why"])
+        self.assertEqual(self.names("answered"), [])
+        out = self.record(form, {"Which way?": "typed text"})  # control: typed text is an answer, so it was reached
+        self.assertEqual([(r["status"], r["choice"]) for r in out],
+                         [("typed", "typed text"), ("recorded", questions.NONE_PICKED)])
+
+    def test_no_answers_dict_records_nothing(self):  # a Post that carried no answers is not a submitted form
+        self.file([FRUIT])
+        for answers in (None, [], "Pear"):
+            with self.subTest(answers=answers):
+                out = self.record([FRUIT], answers)
+                self.assertEqual(out[0]["status"], "left open")
+        self.assertEqual(self.names("answered"), [])
+
+    def test_comma_label_with_an_empty_reply_is_none_picked(self):  # nothing to split: the comma does not matter
+        q = item("Which plan?", "Plan", ("Yes, but later", "No"), multi=True)
+        self.file([q])
+        self.assert_none_picked(self.record([q], {})[0])
+
+    def test_found_answered_by_the_other_hook_reports_none_picked(self):
+        self.file([FRUIT])
+        self.record([FRUIT], {})
+        self.assert_none_picked(self.record([FRUIT], {})[0])
+
+    def test_typed_notes_on_an_empty_pick_get_the_clarify_hint(self):
+        self.file([FRUIT])
+        out = self.record([FRUIT], {"Which fruit?": "what is Pear?"})
+        line = questions.form_recorded_line(self.records, out)
+        self.assertIn("= %s + what is Pear?" % questions.NONE_PICKED, line)
+        self.assertIn("if they ask for clarification", line)
+        self.assertIn("read the text before you act on none: it may name picks", line)
+        self.assertIn("acted %s --dir %s --token <yours> (it is recorded, so it cannot be withdrawn)"
+                      % (out[0]["id"], self.records), line)
+        self.file([FRUIT], call="toolu_2")  # control: an empty pick with no notes gets no hint
+        rows = self.record([FRUIT], {}, call="toolu_2")
+        self.assertEqual(rows[0]["status"], "recorded")
+        self.assertNotIn("clarification", questions.form_recorded_line(self.records, rows))
+
+    def test_post_failure_line_names_none(self):  # a failed Post leaves the by-hand step: an empty pick has no label
+        line = questions.form_failed_line(self.records, "PostToolUse", "toolu_1", "boom")
+        self.assertIn("--choice <label> (--none for a pick list submitted with nothing ticked, when every "
+                      "single-select in its form has an answer other than skip)", line)
+
+    def test_skip_alone_on_a_pick_list_stays_open(self):  # as on a single-select: `skip` defers, it does not answer
+        self.file([FRUIT])
+        for reply in ("skip", " SKIP "):
+            with self.subTest(reply=reply):
+                out = self.record([FRUIT], {"Which fruit?": reply})
+                self.assertEqual((out[0]["status"], out[0]["why"]), ("left open", "skip"))
+        self.assertEqual(self.names("answered"), [])
+        out = self.record([FRUIT], {"Which fruit?": "Pear, skip"})  # control: a label with it is an answer
+        self.assertEqual((out[0]["status"], out[0]["choice"], out[0]["notes"]), ("recorded", "Pear", "skip"))
+
+    def test_list_prints_none_picked(self):
+        self.file([FRUIT])
+        self.record([FRUIT], {})
+        from orchlib import bootrows
+        rows = bootrows.question_rows(self.records, None)
+        self.assertEqual([k for k, _l, _f in rows], ["answered"])
+        self.assertTrue(rows[0][1][0].endswith("Fruit %s" % questions.NONE_PICKED), rows[0][1][0])
+
+    def test_list_shows_typed_text_on_an_empty_pick(self):  # a request to clarify must not read as a bare none
+        veg = item("Which veg?", "Veg", ("Leek", "Kale"), multi=True)
+        self.file([FRUIT, veg])
+        self.record([FRUIT, veg], {"Which fruit?": "what is Pear?", "Which veg?": "Kale, and soon"})
+        from orchlib import bootrows
+        lines = sorted(r[1][0] for r in bootrows.question_rows(self.records, None))
+        self.assertTrue(any(l.endswith("Fruit %s + what is Pear?" % questions.NONE_PICKED) for l in lines), lines)
+        self.assertTrue(any(l.endswith("Veg Kale") for l in lines), lines)  # control: a pick's notes stay as before
+
+
+class FormReachedTests(unittest.TestCase):
+    def test_reached(self):
+        reached = questions.form_reached
+        self.assertTrue(reached([FRUIT], {}))
+        self.assertTrue(reached([item(), FRUIT], {"Which way?": "A"}))
+        self.assertFalse(reached([item(), FRUIT], {"Which way?": "skip"}))  # `skip` defers: no walk shown
+        self.assertFalse(reached([item(), FRUIT], {"Which way?": " Skip "}))
+        self.assertTrue(reached([item(), FRUIT], {"Which way?": "skip it, A"}))  # not `skip` alone: typed text
+        self.assertTrue(reached([item(), FRUIT], {"Which way?": "typed text"}))
+        self.assertFalse(reached([item(), FRUIT], {}))
+        self.assertFalse(reached([item(), FRUIT], {"Which way?": " "}))
+        self.assertFalse(reached([item(), FRUIT], {"Which way?": ["A"]}))  # not text: not a reply of its own
+        self.assertFalse(reached([FRUIT], None))
+        self.assertFalse(reached([FRUIT], []))
+        self.assertFalse(reached(None, {}))
+
+    def test_a_shared_single_select_text_is_not_reached(self):  # the tool returns one answer for both
+        self.assertFalse(questions.form_reached([item(), item(header="Other"), FRUIT], {"Which way?": "A"}))
 
 
 class LineTests(FormCase):

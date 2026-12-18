@@ -32,6 +32,12 @@ Refused = address.Refused
 FOOTER_STAMP = "footer-seen"
 FOOTER_WINDOW_SECONDS = 6 * 3600
 HEADER_MAX = 12
+# The stored `choice` of a pick list answered with nothing picked (`choices` is then []). Text, so a reader that
+# prints `choice` (`orch-questions list`, an older plugin's included) shows what was answered.
+NONE_PICKED = "(none picked)"
+# Why an empty pick list stays open: `form_reached` is false, so the person may never have reached it.
+NOT_REACHED = ("unanswered: the form does not show it was reached (no answers came back, or a single-select in it "
+               "has no answer other than skip)")
 # A folder's ids are removed when the same id is in one of these later folders.
 _LATER = {"open": ("answered", "acted", "withdrawn"), "answered": ("acted",), "withdrawn": ("acted",)}
 
@@ -287,13 +293,16 @@ def list_orphaned(records):
         return out
 
 
-def answer(records, qid, token, choice, notes=None, other=False, now=None):
+def answer(records, qid, token, choice, notes=None, other=False, none=False, now=None):
     """Record the answer. `choice` is a label (or free text with `other`); for a pick list (`multiSelect: true`) a
-    non-empty list of distinct labels, each validated, never with `other` (typed text goes in `notes`). The stored
-    `choice` stays a string (a pick list: the labels joined with ", " in option order) and `choices` is added only
-    for a pick list, so every reader of `choice` keeps working."""
+    non-empty list of distinct labels, each validated, never with `other` (typed text goes in `notes`). `none` (with
+    no `choice`) records a pick list answered with nothing picked. The stored `choice` stays a string (a pick list:
+    the labels joined with ", " in option order, or `NONE_PICKED`) and `choices` is added only for a pick list, so
+    every reader of `choice` keeps working."""
     name = _name(qid)
-    picks = _picks(choice)
+    if none and choice:
+        raise BadInput("--none takes no --choice")
+    picks = [] if none else _picks(choice)
     ts = _now(now)
     with address.locked(records):
         addr = _holder(records, token)
@@ -309,8 +318,14 @@ def _picks(choice):
     return picks
 
 
+def _choice_text(picks):
+    """The stored `choice` of a pick list: its labels joined with ", ", or `NONE_PICKED` for none."""
+    return ", ".join(picks) if picks else NONE_PICKED
+
+
 def _answer_locked(records, name, addr, picks, notes, other, ts):
-    """The answer move, for a caller that holds the lock, has checked the holder (`addr`) and has repaired."""
+    """The answer move, for a caller that holds the lock, has checked the holder (`addr`) and has repaired. Empty
+    `picks` is a pick list answered with nothing picked."""
     folder, path = _find(records, name, ("open",))
     if folder is None:
         where, _ = _find(records, name, ("answered", "acted", "withdrawn"))
@@ -321,6 +336,8 @@ def _answer_locked(records, name, addr, picks, notes, other, ts):
     except (KeyError, TypeError):
         raise BadInput("%s is not a question file (no question options)" % name)
     multi = question.get("multiSelect") is True
+    if not picks and not multi:
+        raise BadInput("--none is for a pick list (`multiSelect: true`); this question takes one --choice")
     if len(picks) > 1 and not multi:
         raise BadInput("more than one --choice is for a pick list (`multiSelect: true`); this question takes one")
     if multi and other:
@@ -332,7 +349,7 @@ def _answer_locked(records, name, addr, picks, notes, other, ts):
     ordered = [l for l in labels if l in picks] if multi else picks
 
     def mutate(data):
-        data["answer"] = {"choice": ", ".join(ordered) if multi else picks[0], "notes": notes, "at": _iso(ts),
+        data["answer"] = {"choice": _choice_text(ordered) if multi else picks[0], "notes": notes, "at": _iso(ts),
                           "epoch": addr["epoch"], "session_name": addr["name"], "other": bool(other)}
         if multi:
             data["answer"]["choices"] = ordered
@@ -749,25 +766,53 @@ def file_form(records, session, call, items, now=None):
         return rows
 
 
-def map_reply(question, reply):
+def form_reached(items, answers):
+    """Whether a returned form shows the person reached its pick lists: `answers` is a dict (a Post that carried
+    none is not a submitted form) and every single-select in `items` has a text answer under a text no other item
+    shares: non-blank and not `skip` alone (any case), which defers the question rather than answers it. The tool
+    result has no key for a pick list submitted with nothing ticked, and none for a question the person skipped past
+    (`docs/platform-notes.md` § The question tool's multi-select answer), so only an answered single-select shows the
+    form was walked; a form of pick lists only is taken as reached."""
+    if not isinstance(answers, dict) or not isinstance(items, list):
+        return False
+    texts = [i.get("question") for i in items if isinstance(i, dict)]
+    for i in items:
+        if not isinstance(i, dict) or i.get("multiSelect") is True:
+            continue
+        reply = answers.get(i.get("question"))
+        if texts.count(i.get("question")) > 1 or not isinstance(reply, str) or reply.strip().lower() in ("", "skip"):
+            return False
+    return True
+
+
+def map_reply(question, reply, reached=False):
     """(picks, notes, other) for the form's reply to `question`, or (None, why) when it records nothing. A
     single-select: an exact label, else `skip` (any case) leaves it open, else the typed text with `other`. A pick
-    list: the parts that are labels, in option order, with the rest in `notes`; no label leaves it open. A pick list
-    with a comma in a label records nothing, because the tool joins labels with ", " and the reply cannot be split
-    back reliably (`add` refuses such a label, so only a form built against the rule reaches this)."""
-    if reply is None or (isinstance(reply, str) and not reply.strip()):
-        return None, "unanswered"
+    list: the parts that are labels, in option order, with the rest in `notes`. On a pick list with no label (no
+    reply, a blank one, an empty list, or text only), `reached` (`form_reached`) records it with no pick, typed text
+    in `notes`, except `skip` alone (any case), which leaves it open as on a single-select; otherwise it stays open.
+    A pick list with a comma in a label and text in the reply records nothing, because the tool joins labels with
+    ", " and the reply cannot be split back reliably (`add` refuses such a label, so only a form built against the
+    rule reaches this)."""
+    multi = question.get("multiSelect") is True
+    empty = reply is None or reply == [] or (isinstance(reply, str) and not reply.strip())
+    if empty and multi and reached:
+        return ([], None, False), None
+    if empty:
+        return None, "unanswered" if reached or not multi else NOT_REACHED
     if not isinstance(reply, str):
         return None, "the reply is not text"
     labels = [o["label"] for o in question["options"]]
-    if question.get("multiSelect") is True:
+    if multi:
         comma = next((l for l in labels if "," in l), None)
         if comma is not None:
             return None, 'ambiguous: a pick list with a comma in a label ("%s") cannot be split reliably' % comma
         parts = [p.strip() for p in reply.strip().split(",")]
         picks = [l for l in labels if l in parts]
-        if not picks:
-            return None, "no option picked"
+        if not picks and reply.strip().lower() == "skip":
+            return None, "skip"
+        if not picks and not reached:
+            return None, "no option picked: %s" % NOT_REACHED
         rest = [p for p in parts if p and p not in labels]
         return (picks, ", ".join(rest) or None, False), None
     if reply in labels or reply.strip() in labels:
@@ -780,12 +825,14 @@ def map_reply(question, reply):
 def record_form(records, session, call, items, answers, now=None):
     """Record the form's replies (`answers`, keyed by question text, as the tool returns them) on the files this call
     bound; return one row per bound item: {text, header, status, id, choice, notes, why, where}. Statuses: `recorded`
-    (a label, or found already answered: the other plugin's hook recorded it), `typed` (free text on a single-select,
+    (a label, a pick list with nothing picked in a form `form_reached` says was walked, or found already answered:
+    the other plugin's hook recorded it), `typed` (free text on a single-select,
     recorded with `other`), `left open` (`why`), `not open` (withdrawn or acted meanwhile; `where`), `skipped` (never
     filed), `not bound` (no binding for this call, or the item is not the one bound), `failed` (`why`: that file could
     not be recorded; the others stand). Nothing is matched by text alone. The binding stays for `file_form`'s
     one-day prune, so the other plugin's hook recording the same call reads `recorded`, not `not bound`."""
     path = _bind_path(records, call)
+    reached = form_reached(items, answers)
     answers = answers if isinstance(answers, dict) else {}
     items = items if isinstance(items, list) else []
     ts = _now(now)
@@ -831,7 +878,7 @@ def record_form(records, session, call, items, answers, now=None):
                 row.update(status="not open", where=folder or "gone")
                 continue
             try:
-                mapped, why = map_reply(_question_file(fpath)["question"], answers.get(row["text"]))
+                mapped, why = map_reply(_question_file(fpath)["question"], answers.get(row["text"]), reached)
                 if mapped is None:
                     row.update(status="left open", why=why)
                     continue
@@ -840,7 +887,7 @@ def record_form(records, session, call, items, answers, now=None):
             except (BadInput, Refused, OSError, KeyError, TypeError) as exc:  # one bad file never undoes the others
                 row.update(status="failed", why=str(exc) or type(exc).__name__)
                 continue
-            row.update(status="typed" if other else "recorded", choice=", ".join(picks), notes=notes)
+            row.update(status="typed" if other else "recorded", choice=_choice_text(picks), notes=notes)
         return rows
 
 
@@ -884,6 +931,13 @@ def form_filed_line(records, rows):
     return " ".join(parts)
 
 
+def _clarify_step(qid, records):
+    """What to do with typed text recorded as an answer that may be a request to clarify."""
+    return ("if they ask for clarification rather than answer, run orch-questions acted %s --dir %s --token <yours> "
+            "(it is recorded, so it cannot be withdrawn), answer in prose, then ask it again as a new question the way "
+            "orch-questions how says." % (qid, records))
+
+
 def form_recorded_line(records, rows, mark=None):
     """The `additionalContext` the Post hook prints after `record_form`; `mark` is the by-hand mark step to add when
     the replies changed the open count and no mark hook is running."""
@@ -898,10 +952,11 @@ def form_recorded_line(records, rows, mark=None):
             parts.append(mark)
     for r in rows:
         if r["status"] == "typed":
-            parts.append("%s = typed text \"%s\": if they ask for clarification rather than answer, run orch-questions "
-                         "acted %s --dir %s --token <yours> (it is recorded, so it cannot be withdrawn), answer in "
-                         "prose, then ask it again as a new question the way orch-questions how says."
-                         % (_label(r), r["choice"], r["id"], records))
+            parts.append("%s = typed text \"%s\": %s" % (_label(r), r["choice"], _clarify_step(r["id"], records)))
+        elif r["status"] == "recorded" and r["choice"] == NONE_PICKED and r.get("notes"):
+            parts.append("%s = nothing picked, with typed text \"%s\": read the text before you act on none: it may "
+                         "name picks or ask for something else; %s"
+                         % (_label(r), r["notes"], _clarify_step(r["id"], records)))
     left = [r for r in rows if r["status"] == "left open"]
     if left:
         parts.append("Left open (the sidebar mark and the footers keep showing them; /orch-questions answers them "
@@ -936,7 +991,9 @@ def form_failed_line(records, event, call, error, filed=None):
         return said
     ids = bound_ids(records, call) if records else []
     return ("orch-questions: replies NOT recorded (%s): run orch-questions answer <id> --dir %s --token <yours> "
-            "--choice <label> for each of %s" % (error, records, ", ".join(ids) or "the bound questions"))
+            "--choice <label> (--none for a pick list submitted with nothing ticked, when every single-select in "
+            "its form has an answer other than skip) for each of %s"
+            % (error, records, ", ".join(ids) or "the bound questions"))
 
 
 def hooks_verdict(records, env):

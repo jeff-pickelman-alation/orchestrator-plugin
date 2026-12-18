@@ -131,8 +131,9 @@ in § The brainstorm and § The stop rule.
    rulings?" with "Pick which to record" / "Not yet: nothing is recorded". On "Pick", a pick list per group of four
    decisions: each option's label is the id only (`D1`), its description the partner's quoted answer and the seat's
    restatement. **Recommend no pick, here or in the companion and yes/no questions** (the stated exception to § Surfacing a decision's "label the recommendation"): this is a provenance check only the partner can answer. Offer no "say which in
-   your own words" option. A last group of one is a yes/no single-select; a group they record none of is withdrawn with
-   that reason. `<n>` counts only the decisions that passed step 2; with `<n>` = 0, skip the confirmation.
+   your own words" option. A last group of one is a yes/no single-select; a group submitted with none picked is answered
+   with no pick (`orchestrator` § Surfacing a decision), so none of its decisions is recorded. `<n>` counts only the
+   decisions that passed step 2; with `<n>` = 0, skip the confirmation.
 5. **Record** each confirmed decision as one *Rulings settled* line: the ruling's own one-line text (the restatement
    they saw), the confirming question's id, and the file path for the reason. Unpicked decisions stay data.
 6. **Open decisions:** one question per stop report: "Continue the brainstorm / Decide the rest here / Drop them".

@@ -258,8 +258,9 @@ for that way, and what each note on the `footer:` or `mode:` line asks you to te
   continuation names the command, not copies.
 - **An answer given in chat is recorded like a form reply.** When your partner's message names an open question and an
   option (or answers it in their own words), run `orch-questions answer <id> --dir <records> --token <yours> --choice
-  <label>` (`--other` for their own words), act on it, then `acted`. On a pick list a reply with no label records
-  nothing; on a single-select, typed text is the answer (`--other`) unless it is `skip` or a request to clarify.
+  <label>` (`--other` for their own words), act on it, then `acted`. On a pick list a reply that picks none of them
+  is recorded with `--none` (`skip` or a request to clarify leaves it open); on a single-select, typed text is the
+  answer (`--other`) unless it is `skip` or a request to clarify.
 
 The gate: **does the answer change what you do next?** Each shape below costs your partner differently, and mixing
 them either stalls work or hands back what is yours.
@@ -288,9 +289,17 @@ them either stalls work or hands back what is yours.
   which is not the bundle the line above forbids; several decisions are still several questions. A list longer than
   four is asked as consecutive pick-list questions of the same decision, or narrowed by a single-select first; on a
   pick list, label each recommended pick in place of "recommendation first"; a single item is a yes/no single-select,
-  not a pick list. A pick list never carries "none": when "post nothing" is a valid answer, it is a companion
-  single-select (the review event, say), and the pick list is asked only when that answer needs picks, because a
-  question with no pick has no recordable answer.
+  not a pick list. Give a pick list no "none" option: **a pick list submitted with nothing ticked is answered, with
+  no pick** (`choice` `(none picked)`, `choices` empty), and you act on it as "none of these". The tool result cannot
+  tell an unticked pick list from one the person skipped past (`docs/platform-notes.md` § The question tool's
+  multi-select answer), so the hooks record it when every single-select in the same form has an answer of its own
+  (a label or typed text, not `skip`), and otherwise leave it open. So where "none" has consequences (post nothing),
+  put a single-select of the same decision in the same form. Typed text with no label is kept in `notes` (`list`
+  shows it), except `skip` alone, which leaves it open. Read that text before you act on none: it may name picks.
+  When it asks for clarification rather than answers, mark it `acted` (an answered row cannot be withdrawn), answer
+  in prose and ask again. By hand, `orch-questions answer <id> --dir <records> --token <yours> --none` (typed text
+  in `--notes`) under the same rule: a chat reply that picks none of them, or a form reply the hooks did not record
+  whose single-selects all have such an answer; not a pick list the hooks' line left open.
 - **Make each question self-contained:** name the things asked about inside it and say what prompted it. Your partner
   may see only the dialog.
 - **Each question is one decision,** in one or two plain sentences saying what is being decided. The identifier that

@@ -88,6 +88,22 @@ class QuestionFormHookTests(HookCase):
         self.assertIn("orch-questions acted <id>", line)
         self.assertIn("%s Pick = B" % qid, line)
 
+    def test_post_records_an_empty_pick_list_as_none_picked(self):
+        fruit = dict(item("Which fruit?", "Fruit", ("Apple", "Pear")), multiSelect=True)
+        self.hook(payload("PreToolUse", [fruit]))
+        qid = self.names("open")[0][:-len(".json")]
+        line = self.context(self.hook(payload("PostToolUse", [fruit], {})), "PostToolUse")
+        self.assertEqual(self.names("answered"), [qid + ".json"])
+        self.assertIn("%s Fruit = (none picked)" % qid, line)
+
+    def test_post_without_answers_records_nothing(self):  # no `tool_response`: not a submitted form
+        fruit = dict(item("Which fruit?", "Fruit", ("Apple", "Pear")), multiSelect=True)
+        self.hook(payload("PreToolUse", [fruit]))
+        line = self.context(self.hook(payload("PostToolUse", [fruit])), "PostToolUse")
+        self.assertEqual(self.names("answered"), [])
+        self.assertEqual(len(self.names("open")), 1)
+        self.assertIn("Left open", line)
+
     def test_not_here_prints_nothing_and_writes_nothing(self):
         self.assertEqual(self.hook(payload("PreToolUse", [item()], session="other")), "")
         self.assertEqual(self.names("open"), [])

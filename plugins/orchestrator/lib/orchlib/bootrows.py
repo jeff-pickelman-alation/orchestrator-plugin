@@ -119,7 +119,9 @@ def question_rows(records, now):
             out.append(("unreadable", ["unreadable %s" % row["path"]], "answered"))
             continue
         answer = row.get("answer") or {}
-        out.append(("answered", ["answered %s %s %s" % (row["path"], _header(row), answer.get("choice", "?"))],
+        # A pick list answered with no pick may carry typed text only: show it, or a request to clarify reads as none.
+        notes = " + %s" % answer["notes"] if answer.get("choices") == [] and answer.get("notes") else ""
+        out.append(("answered", ["answered %s %s %s%s" % (row["path"], _header(row), answer.get("choice", "?"), notes)],
                     "answered"))
     for row in questions.list_open(records):
         if row.get("unreadable"):

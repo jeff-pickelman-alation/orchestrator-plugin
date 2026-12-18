@@ -31,12 +31,15 @@ the footer said questions wait. Rules and commands only; `orchestrator` § Surfa
    no `orch-questions:` line came back (the hooks did not run). **A pick list** (`multiSelect: true`) comes back as an array of labels or as the labels
    joined by `, ` (`docs/platform-notes.md` § The question tool's multi-select answer): split a string on `,`, strip each part, record
    each part that is an exact label as its own `--choice`, and put any remainder in `--notes` as the partner's typed
-   text; never `--other` on a pick list. The hooks map a form's pick list the same way.
-   **Skip and clarify:** an unanswered question, a free-text answer of `skip`, a pick-list reply with no label, or a
-   "please clarify" reply calls nothing: the question stays open (`orchestrator` § Surfacing a decision, the
-   clarify bullet). On a single-select, other typed text is the answer (`--other`). The preset's hooks re-mark your row
-   after each `answer`; a recorded form reply's line adds the by-hand mark step when no mark hook has run this session.
-   A reply that cannot be tied to one file (several open files hold the question, or two items share its text) is
+   text; never `--other` on a pick list. A pick list submitted with no label ticked is answered with no pick:
+   `--none`, when `orchestrator` § Surfacing a decision says it counts as reached. The hooks map a
+   form's pick list the same way.
+   **Skip and clarify:** an unanswered single-select, a free-text answer of `skip` (on a pick list too), or a "please
+   clarify" reply calls nothing: the question stays open (`orchestrator` § Surfacing a decision, the
+   clarify bullet). On a single-select, other typed text is the answer (`--other`). A pick list the hooks recorded
+   with typed text and no pick is answered, not open: its line gives the step (`acted`, answer in prose, ask again).
+   The preset's hooks re-mark your row after each `answer`; a recorded form reply's line adds the by-hand mark step
+   when no mark hook has run this session. A reply that cannot be tied to one file (several open files hold the question, or two items share its text) is
    left open: the line names the ids, and you record it with `answer <id>`.
 4. **Act on the answers in this turn,** then `acted` each (a to-do answered "Later" is re-filed as a new question first).
 5. **Other orchestrators.** `orch-questions list --all` lists every domain with open questions (domain, address name

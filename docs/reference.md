@@ -247,7 +247,8 @@ An FYI on how decisions flow when an orchestrator runs seats. The skills hold th
   have different consequences (`orchestrator` § The boundary, § Adjudicating).
 - **Questions.** Each one that needs you arrives in a structured question form, with options and a recommendation, and
   as one line of prose in the same reply, so a form that vanished on a stray click can be recovered. An answer you say
-  you didn't see is not a ruling, and "please clarify" leaves the question open (`orchestrator` § Surfacing a decision).
+  you didn't see is not a ruling, "please clarify" leaves the question open, and a pick list you submit with nothing
+  ticked is answered "none of these" (`orchestrator` § Surfacing a decision).
   Either way the question is recorded on disk, so the footer and the sidebar mark count it.
 - **Standing authorisations.** One recurring outward-facing action with a fixed format and trigger can be authorised
   in advance. It is recorded in your policy file and in the orchestrator's continuation, and it never covers
