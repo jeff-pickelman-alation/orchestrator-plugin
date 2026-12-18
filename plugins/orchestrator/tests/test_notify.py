@@ -2,14 +2,16 @@
 
 Every test builds its own records root in a temp dir. Every subprocess and every in-process call runs with HOME and
 CLAUDE_CONFIG_DIR under that temp dir, `--root` or not, so no test can resolve (or write into) a real records root.
-Domain names are the generic `own`, `a`, `b`, `c`, `shut`.
+Domain names are the generic `own`, `a`, `a0`, `b`, `c`, `shut`, `st`.
 """
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -18,7 +20,7 @@ PLUGIN = os.path.dirname(HERE)
 CLI = os.path.join(PLUGIN, "bin", "orch-notify")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import inbox, notify, scope
+from orchlib import address, inbox, notify, scope
 
 TOKEN = "tok-own"
 SINCE = "2026-12-03T10:00:00Z"
@@ -41,7 +43,8 @@ class NotifyCase(unittest.TestCase):
         os.makedirs(self.home)
         os.makedirs(self.cfg)
         # H1: the env for every subprocess and every in-process call; never the real HOME.
-        self.env = dict(os.environ, HOME=self.home, CLAUDE_CONFIG_DIR=self.cfg)
+        self.data = os.path.join(self.tmp, "data")  # the plugin data dir: never the installed plugin's
+        self.env = dict(os.environ, HOME=self.home, CLAUDE_CONFIG_DIR=self.cfg, CLAUDE_PLUGIN_DATA=self.data)
         self.root = os.path.join(self.tmp, "root")
         os.makedirs(self.root)
         self.about = os.path.join(self.tmp, "finding.md")
@@ -96,7 +99,7 @@ class NotifyCase(unittest.TestCase):
 
 class Guards(NotifyCase):
     def test_env_guard(self):
-        for var in ("HOME", "CLAUDE_CONFIG_DIR"):
+        for var in ("HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_PLUGIN_DATA"):
             self.assertTrue(self.env[var].startswith(self.tmp + os.sep), var)
 
     def test_default_root_comes_from_the_policy(self):
@@ -396,6 +399,249 @@ class Send(NotifyCase):
     def test_to_and_all_are_exclusive_and_one_is_required(self):
         self.assertEqual(self.send().returncode, 2)
         self.assertEqual(self.send("--to", "a", "--all").returncode, 2)
+
+
+class Stalled(NotifyCase):
+    """A receiver whose address has stood `reseating` past its bound: the row says so and a `stalled:` line follows."""
+
+    def test_past_its_bound_is_named_for_the_partner(self):
+        self.standard()
+        self.domain("st", addr_text("st-orch", state="reseating", ref="ref-st") + "bound_minutes: 20\n")
+        proc = self.send("--to", "st")
+        self.assertEqual(proc.returncode, 0, proc.stderr)  # the item was written: the exit table counts writes
+        self.assertEqual(len(self.items(os.path.join(self.root, "st"))), 1)
+        self.assertRegex(proc.stdout, r"to st; no doorbell: its hand-over is stalled \(reseating since %s, past its "
+                                      r"20-minute bound\)\n" % re.escape(SINCE))
+        self.assertIn("stalled: st has no orchestrator and none is coming: tell your partner", proc.stdout)
+        self.assertNotIn("SendMessage", proc.stdout)
+
+    def test_within_its_bound_stays_the_quiet_skip(self):  # the control: the same address with a bound not yet reached
+        self.standard()
+        self.domain("st", addr_text("st-orch", state="reseating") + "bound_minutes: %d\n" % (60 * 24 * 365 * 50))
+        proc = self.send("--to", "st")
+        self.assertIn("to st; no doorbell: the orchestrator is reseating", proc.stdout)
+        self.assertNotIn("stalled", proc.stdout)
+
+    def test_under_all_too(self):
+        self.standard()
+        self.domain("st", addr_text("st-orch", state="reseating") + "bound_minutes: 20\n")
+        proc = self.send("--all")
+        self.assertIn("stalled: st has no orchestrator", proc.stdout)
+        self.assertNotIn("stalled: c ", proc.stdout)  # c is reseating with no bound: nothing to judge
+
+    def test_a_bound_too_large_to_judge_loses_no_receiver(self):  # planted: a 400-digit bound on one receiver
+        self.standard()
+        self.domain("a0", addr_text("a0-orch", state="reseating") + "bound_minutes: %s\n" % ("9" * 400))
+        proc = self.send("--all")
+        self.assertEqual(proc.returncode, 1, proc.stderr)  # 1: b has no address under --all; no traceback
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertRegex(proc.stdout, r"to a0 \(since [^)]*\); no doorbell: the orchestrator is reseating")
+        self.assertIn("skipped shut: closed", proc.stdout)  # a receiver after it (domains run in name order)
+        self.assertLess(proc.stdout.index("to a0 "), proc.stdout.index("skipped shut"))
+
+    def test_a_name_with_an_escape_prints_without_it(self):  # planted: a folder name carrying a terminal escape
+        self.standard()
+        self.domain("x\x1b[31my", addr_text("x-orch", state="reseating") + "bound_minutes: 20\n")
+        proc = self.send("--all")
+        self.assertIn("stalled: x?[31my has no orchestrator", proc.stdout)  # as the footer prints it
+        self.assertNotIn("stalled: x\x1b", proc.stdout)
+
+
+class StaleTarget(NotifyCase):
+    """A doorbell whose target may be from before a restart: the plugin's session-state file for the address's
+    `session:` says the session ended, or its process started after the address file was last written."""
+
+    T0 = 1796000000
+
+    def target(self, session="sess-a"):
+        path = self.domain("a", addr_text("a-orch", ref="ref-a") + "session: %s\n" % session)
+        os.utime(os.path.join(path, "ORCHESTRATOR"), (self.T0, self.T0))
+        return path
+
+    def state(self, session="sess-a", **fields):
+        d = os.path.join(self.data, "sessions")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, session + ".json"), "w", encoding="utf-8") as fh:
+            json.dump(dict({"v": 1, "session": session, "event": "stop", "at": "2026-12-01T00:00:00Z"}, **fields), fh)
+
+    @staticmethod
+    def lstart(seconds):  # the form `ps -o lstart=` prints under LC_ALL=C TZ=UTC, as the hook records it
+        return time.strftime("%a %b %d %H:%M:%S %Y", time.gmtime(seconds))
+
+    def send_a(self, *extra):
+        self.own = self.domain("own", addr_text("own-orch", ref="ref-own", token=TOKEN))
+        proc = self.send("--to", "a", *extra)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('SendMessage to "a-orch [ref-a]"', proc.stdout)  # the line is still printed: the name may hold
+        return proc.stdout
+
+    def test_restarted_after_the_address_was_written(self):
+        self.target()
+        self.state(pid=42, pid_start=self.lstart(self.T0 + 3600))
+        out = self.send_a()
+        self.assertIn("check: a's session restarted at %s, after its address was last written at %s: the name and "
+                      "ref below may reach no live session (unchanged ones mean its holder has not re-stamped the "
+                      "address); send it as printed, never to a name picked from ListAgents" % (
+                          address.stamp(self.T0 + 3600), address.stamp(self.T0)), out)
+        self.assertLess(out.index("check: "), out.index("SendMessage"))  # read before the line it qualifies
+
+    def test_started_before_the_address_was_written_says_nothing(self):  # the control: a boot, then the address
+        self.target()
+        self.state(pid=42, pid_start=self.lstart(self.T0 - 5))
+        self.assertNotIn("check:", self.send_a())
+
+    def test_a_rename_after_the_restart_clears_it(self):
+        path = self.target()
+        self.state(pid=42, pid_start=self.lstart(self.T0 + 3600))
+        os.utime(os.path.join(path, "ORCHESTRATOR"), (self.T0 + 3700, self.T0 + 3700))  # rewritten, `since` unchanged
+        self.assertNotIn("check:", self.send_a())
+
+    def test_a_resumed_holder_that_re_stamps_the_same_name_clears_it(self):
+        # A resume keeps the name and ref; the holder re-stamps the address with them anyway (the skill's restart
+        # step), through the real `address rename`, and the line goes.
+        from orchlib import address
+        path = self.domain("a")
+        address.set_state(path, "tok-a", 0, "online", name="a-orch", ref="ref-a", session="sess-a")
+        old = time.time() - 7200
+        os.utime(address.address_path(path), (old, old))
+        self.state(pid=42, pid_start=self.lstart(old + 3600))
+        self.assertIn("check:", self.send_a())  # control: resumed after the address was written, not yet re-stamped
+        address.rename(path, "tok-a", "a-orch", ref="ref-a")
+        self.assertNotIn("check:", self.send_a())
+
+    def test_a_name_with_an_escape_prints_without_it(self):  # planted: a folder name carrying a terminal escape
+        path = self.domain("y\x1b[2Jz", addr_text("y-orch", ref="ref-y") + "session: sess-y\n")
+        os.utime(os.path.join(path, "ORCHESTRATOR"), (self.T0, self.T0))  # written before the end below
+        self.state(session="sess-y", event="end", at="2026-12-02T03:04:05Z", reason="clear")
+        self.own = self.domain("own", addr_text("own-orch", ref="ref-own", token=TOKEN))
+        out = self.send("--to", "y\x1b[2Jz").stdout
+        self.assertIn("check: the session y?[2Jz's address names ended", out)
+        self.assertNotIn("check: the session y\x1b", out)
+        path = self.domain("w\x1b[2Jv", addr_text("w-orch", ref="ref-w") + "session: sess-w\n")
+        os.utime(os.path.join(path, "ORCHESTRATOR"), (self.T0, self.T0))
+        self.state(session="sess-w", pid=42, pid_start=self.lstart(self.T0 + 3600))
+        out = self.send("--to", "w\x1b[2Jv").stdout
+        self.assertIn("check: w?[2Jv's session restarted", out)
+        self.assertNotIn("check: w\x1b", out)
+
+    def test_an_end_before_the_address_was_written_says_nothing(self):  # its holder re-stamped after the end
+        self.target()
+        self.state(event="end", at="2026-11-29T00:00:00Z", reason="other")  # before T0, the address file's mtime
+        self.assertNotIn("check:", self.send_a())
+        self.state(event="end", at="not a time", reason="other")  # control: an end with no readable time still counts
+        self.assertIn("check: the session a's address names ended", self.send_a())
+
+    def test_ended_session(self):
+        self.target()
+        self.state(event="end", at="2026-12-02T03:04:05Z", reason="clear", pid=42, pid_start=self.lstart(self.T0 - 5))
+        out = self.send_a()
+        self.assertIn("check: the session a's address names ended at 2026-12-02T03:04:05Z (clear)", out)
+        self.assertLess(out.index("check: "), out.index("SendMessage"))
+
+    def test_a_later_event_than_end_says_nothing(self):  # `end`, then the session resumed and took a prompt
+        self.target()
+        self.state(event="prompt", at="2026-12-02T03:04:05Z", pid=42, pid_start=self.lstart(self.T0 - 5))
+        self.assertNotIn("check:", self.send_a())
+
+    def test_a_compact_keeps_the_process_and_says_nothing(self):  # a compact is a SessionStart with the same process
+        self.target()
+        self.state(event="compact", pid=42, pid_start=self.lstart(self.T0 - 5))
+        self.assertNotIn("check:", self.send_a())
+
+    def test_a_skipped_start_record_says_nothing(self):  # best effort: no `pid_start` left to compare
+        self.target()
+        self.state(event="stop")
+        self.assertNotIn("check:", self.send_a())
+
+    def test_malformed_state_fields_never_break_the_send(self):
+        for fields in ({"event": "end", "at": 5, "reason": ["x"]}, {"pid_start": 7}, {"pid_start": ["Thu"]},
+                       {"pid_start": "Thu Dec 17 21:58:58 99999"}):
+            self.target()
+            self.state(**fields)
+            out = self.send_a()
+            if fields.get("event") == "end":
+                self.assertIn("ended at ? (no reason)", out)
+            else:
+                self.assertNotIn("check:", out)
+
+    def test_a_failing_check_loses_no_receiver(self):  # planted: the read raises; both items and doorbells still go
+        self.own = self.domain("own", addr_text("own-orch", ref="ref-own", token=TOKEN))
+        self.target()
+        self.domain("b", addr_text("b-orch", ref="ref-b") + "session: sess-b\n")
+        out = []
+        with mock.patch.object(notify.sessionstate, "load", side_effect=ValueError("planted")):
+            code = notify.send(self.own, TOKEN, self.about, ["a", "b"], False, self.root, self.env, out.append,
+                               data_dir=self.data)
+        self.assertEqual(code, 0)
+        bells = [line for line in out if line.startswith("SendMessage")]
+        self.assertEqual(len(bells), 2, out)
+        self.assertIn('"a-orch [ref-a]"', bells[0])
+        self.assertIn('"b-orch [ref-b]"', bells[1])
+        for name in ("a", "b"):
+            self.assertEqual(len(self.items(os.path.join(self.root, name))), 1, name)
+        self.assertFalse([line for line in out if line.startswith("check:")])
+
+    def test_a_session_id_with_a_path_opens_nothing_outside_sessions(self):
+        self.target(session="../escape")
+        os.makedirs(os.path.join(self.data, "sessions"))  # so `sessions/../escape.json` resolves to the planted file
+        with open(os.path.join(self.data, "escape.json"), "w", encoding="utf-8") as fh:  # what a hand-built path reads
+            json.dump({"event": "end", "at": "x", "reason": "planted"}, fh)
+        self.assertNotIn("check:", self.send_a())
+
+    def test_an_escape_in_the_reason_is_not_printed(self):
+        self.target()
+        self.state(event="end", at="2026-12-02T03:04:05Z", reason="cl\x1b[31mear\x07")
+        out = self.send_a()
+        self.assertIn("(clear)", out)
+        self.assertNotIn("\x1b", out)
+        self.assertNotIn("\x07", out)
+
+    def test_all_gives_a_reseating_receiver_no_check_line(self):
+        self.target()
+        self.state(pid=42, pid_start=self.lstart(self.T0 + 3600))
+        self.domain("r", addr_text("r-orch", state="reseating") + "session: sess-a\n")  # same restarted session
+        self.own = self.domain("own", addr_text("own-orch", ref="ref-own", token=TOKEN))
+        self.domain("shut", addr_text("shut-orch", state="closed") + "session: sess-a\n")
+        out = self.send("--all").stdout
+        self.assertEqual(out.count("check: "), 1, out)  # a's only
+        self.assertIn("check: a's session", out)
+
+    def test_a_data_dir_flag_that_is_not_a_directory_is_refused_before_any_write(self):
+        self.target()
+        self.own = self.domain("own", addr_text("own-orch", ref="ref-own", token=TOKEN))
+        proc = self.send("--to", "a", "--data-dir", os.path.join(self.tmp, "typo"))
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stderr.count("\n"), 1, proc.stderr)
+        self.assertIn("--data-dir is not a directory", proc.stderr)
+        self.assertEqual(self.items(os.path.join(self.root, "a")), [])
+
+    def test_no_state_file_or_no_session_line_says_nothing(self):
+        self.target()
+        self.assertNotIn("check:", self.send_a())
+        self.domain("a", addr_text("a-orch", ref="ref-a"))  # no `session:` line
+        self.state(event="end")
+        self.assertNotIn("check:", self.send_a())
+
+    def test_unparsable_pid_start_says_nothing(self):
+        self.target()
+        self.state(pid=42, pid_start="yesterday")
+        self.assertNotIn("check:", self.send_a())
+
+    def test_data_dir_flag_wins_over_the_environment(self):
+        self.target()
+        self.state(pid=42, pid_start=self.lstart(self.T0 + 3600))
+        empty = os.path.join(self.tmp, "empty-data")
+        os.makedirs(empty)
+        self.assertNotIn("check:", self.send_a("--data-dir", empty))  # the flag names a dir with no state file
+        self.assertIn("check:", self.send_a())  # control: the environment's dir holds it
+
+    def test_process_started_reads_the_hook_form(self):
+        from orchlib import sessionstate
+        self.assertEqual(sessionstate.process_started({"pid_start": "Thu Dec 17 21:58:58 2026"}), 1797544738)
+        self.assertEqual(sessionstate.process_started({"pid_start": "Thu Dec  3 01:02:03 2026"}), 1796259723)
+        for bad in (None, 5, "", "Thu Dec 17 2026"):
+            self.assertIsNone(sessionstate.process_started({"pid_start": bad}), bad)
+        self.assertIsNone(sessionstate.process_started(None))
 
 
 class OriginLine(unittest.TestCase):

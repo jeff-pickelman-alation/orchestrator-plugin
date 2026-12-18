@@ -5,6 +5,7 @@ scratch dir; nothing reads a real config.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -589,6 +590,159 @@ class RootTests(CountCase):
                     self.assertEqual(got, os.path.realpath(real))
 
 
+class StalledTests(CountCase):
+    """A domain whose address has stood `reseating` past `since + bound_minutes`: every orchestrator's footer names it."""
+
+    SINCE = "2026-11-22T00:00:00Z"
+    T0 = 1795305600  # SINCE in seconds since the epoch
+
+    def reseating(self, name, bound=120, since=SINCE, opens=0):
+        lines = ["orch-%s" % name, "state: reseating", "session: old-%s" % name]
+        if bound is not None:
+            lines.append("bound_minutes: %d" % bound)
+        if since is not None:
+            lines.append("since: %s" % since)
+        return self.domain(name, opens, address="\n".join(lines) + "\n")
+
+    def seg_at(self, session, now):
+        return questioncount.segment(self.env, {"session_id": session}, now=now)
+
+    def test_the_epoch_constant_is_since(self):
+        self.assertEqual(address.parse_since(self.SINCE), self.T0)
+
+    def test_past_its_bound_shows_in_another_orchestrators_pane(self):
+        self.domain("a", 0, session="s1")
+        self.reseating("st")
+        self.assertEqual(self.seg_at("s1", self.T0 + 30 * 3600), ROW + SEP + "hand-over stalled: st 1d (bound 120m)")
+
+    def test_within_its_bound_shows_nothing(self):  # the control: the same domain, one second inside the bound
+        self.domain("a", 0, session="s1")
+        self.reseating("st")
+        self.assertEqual(self.seg_at("s1", self.T0 + 120 * 60), ROW)
+        self.assertIn("hand-over stalled", self.seg_at("s1", self.T0 + 120 * 60 + 1))
+
+    def test_shows_in_its_own_pane_after_its_questions(self):
+        self.domain("st", 1, address="orch\nstate: reseating\nsession: s1\nbound_minutes: 20\nsince: %s\n" % self.SINCE)
+        self.assertEqual(self.seg_at("s1", self.T0 + 3600),
+                         ROW + SEP + "questions: 1 here (reseating) (/orch-questions)" + SEP + "1 across 1" + SEP
+                         + "hand-over stalled: st 1h (bound 20m)")
+
+    def test_comes_after_this_panes_own_counts(self):  # a narrow row cuts other efforts' text, never this pane's
+        d = self.domain("a", 2, session="s1")
+        os.makedirs(os.path.join(d, "waiting"))
+        open(os.path.join(d, "waiting", "seat-a"), "w").close()
+        self.reseating("st")
+        self.assertEqual(self.seg_at("s1", self.T0 + 86400),
+                         ROW + SEP + "questions: 2 here (/orch-questions)" + SEP + "2 across 1" + SEP
+                         + "seats waiting on you: 1" + SEP + "hand-over stalled: st 1d (bound 120m)")
+
+    def test_three_are_all_named(self):  # the control for the next test: at the cap nothing is counted
+        self.domain("a", 0, session="s1")
+        for name in ("b1", "b2", "b3"):
+            self.reseating(name, bound=20)
+        self.assertEqual(self.seg_at("s1", self.T0 + 2 * 3600),
+                         ROW + SEP + "hand-overs stalled: b1 2h (bound 20m), b2 2h (bound 20m), b3 2h (bound 20m)")
+
+    def test_past_three_the_rest_are_counted(self):
+        self.domain("a", 0, session="s1")
+        for name in ("b1", "b2", "b3", "b4", "b5"):
+            self.reseating(name, bound=20)
+        self.assertEqual(self.seg_at("s1", self.T0 + 2 * 3600),
+                         ROW + SEP + "hand-overs stalled: b1 2h (bound 20m), b2 2h (bound 20m), b3 2h (bound 20m), "
+                                     "+2 more")
+        self.assertEqual(questioncount.STALLED_MAX, 3)
+
+    def test_several_are_joined(self):
+        self.domain("a", 0, session="s1")
+        self.reseating("b1", bound=20)
+        self.reseating("b2", bound=60)
+        self.reseating("b3", bound=60 * 24 * 30)  # within its bound: not listed
+        self.assertEqual(self.seg_at("s1", self.T0 + 2 * 3600),
+                         ROW + SEP + "hand-overs stalled: b1 2h (bound 20m), b2 2h (bound 60m)")
+
+    def test_no_bound_is_not_judged(self):  # `orch-reseat` and `address set` always write one; a hand edit may not
+        self.domain("a", 0, session="s1")
+        self.reseating("st", bound=None)
+        self.assertEqual(self.seg_at("s1", self.T0 + 86400 * 9), ROW)
+
+    def test_no_since_falls_back_to_the_file_mtime(self):
+        self.domain("a", 0, session="s1")
+        d = self.reseating("st", bound=20, since=None)
+        os.utime(os.path.join(d, "ORCHESTRATOR"), (self.T0, self.T0))
+        self.assertEqual(self.seg_at("s1", self.T0 + 21 * 60), ROW + SEP + "hand-over stalled: st 21m (bound 20m)")
+
+    def test_other_states_past_any_time_show_nothing(self):
+        self.domain("a", 0, session="s1")
+        for state in ("online", "closed"):
+            self.domain("x-" + state, address="orch\nstate: %s\nbound_minutes: 1\nsince: %s\n" % (state, self.SINCE))
+        self.assertEqual(self.seg_at("s1", self.T0 + 86400), ROW)
+
+    def test_plain_and_seat_panes_still_show_nothing(self):
+        self.domain("a", 0, session="s1")
+        self.reseating("st")
+        self.assertEqual(self.seg_at("not-an-orchestrator", self.T0 + 86400), "")
+        self.assertEqual(questioncount.segment(self.env, {}, now=self.T0 + 86400), "")
+
+    def test_shows_when_here_is_unknown(self):
+        self.domain("a", 0, address="orch\nstate: online\nsession: s1\n")
+        self.domain("b", 0, address="orch\nstate: online\nsession: s1\n")  # a tie: here is unknown
+        self.reseating("st")
+        self.assertEqual(self.seg_at("s1", self.T0 + 86400), "ask:?" + SEP + "hand-over stalled: st 1d (bound 120m)")
+
+    def test_a_name_that_does_not_print_is_replaced_and_capped(self):
+        self.domain("a", 0, session="s1")
+        self.reseating("x\x1b[31my" + "z" * 60)
+        seg = self.seg_at("s1", self.T0 + 86400)
+        self.assertNotIn("\x1b", seg)
+        self.assertIn("hand-over stalled: x?[31my" + "z" * 33 + " 1d (bound 120m)", seg)  # 40 characters
+
+    def test_the_bound_prints_in_whole_minutes(self):  # never floored to a larger unit: 90 minutes is not `1h`
+        self.domain("a", 0, session="s1")
+        self.reseating("st", bound=90)
+        self.assertEqual(self.seg_at("s1", self.T0 + 119 * 60), ROW + SEP + "hand-over stalled: st 1h (bound 90m)")
+
+    def test_a_failure_in_the_stalled_part_drops_only_its_text(self):  # planted: the bound arithmetic raises
+        self.domain("a", 2, session="s1")
+        self.reseating("st")
+        want = ROW + SEP + "questions: 2 here (/orch-questions)" + SEP + "2 across 1"
+        with mock.patch.object(address, "stalled", side_effect=RuntimeError("planted")):
+            self.assertEqual(self.seg_at("s1", self.T0 + 86400), want)
+        self.assertEqual(self.seg_at("s1", self.T0 + 86400),  # control: without the fault the stalled text shows
+                         want + SEP + "hand-over stalled: st 1d (bound 120m)")
+
+    def test_a_name_that_is_not_utf8_prints_as_a_question_mark(self):
+        self.assertEqual(questioncount.printable_name("st-\udcff"), "st-?")  # what os.listdir gives for a bad byte
+        self.assertEqual(questioncount.printable_name("a · task"), "a ? task")  # the segment separator never prints
+        self.domain("a", 0, session="s1")
+        try:
+            os.makedirs(os.path.join(os.fsencode(self.root), b"st-\xff"))
+        except OSError as exc:  # a file system that refuses the name (APFS) cannot hold the case
+            self.skipTest("the file system refuses a non-UTF-8 name: %s" % exc)
+        with open(os.path.join(os.fsencode(self.root), b"st-\xff", b"ORCHESTRATOR"), "w", encoding="utf-8") as fh:
+            fh.write("orch\nstate: reseating\nbound_minutes: 20\nsince: %s\n" % self.SINCE)
+        self.assertEqual(self.seg_at("s1", self.T0 + 3600), ROW + SEP + "hand-over stalled: st-? 1h (bound 20m)")
+
+    def test_the_command_prints_it(self):  # the status line's own path: `orch-questions count` on stdin
+        self.domain("a", 0, session="s1")
+        self.reseating("st")
+        proc = subprocess.run([sys.executable, CLI, "count"], input=json.dumps({"session_id": "s1"}),
+                              capture_output=True, text=True, timeout=60, env=dict(os.environ, **self.env))
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+        self.assertRegex(proc.stdout, r"^%s%shand-over stalled: st \d+[smhd] \(bound 120m\)\n$" % (
+            re.escape(ROW), re.escape(SEP)))
+
+    def test_the_address_module_loads_only_while_something_is_reseating(self):
+        self.domain("a", 0, session="s1")
+        code = ("import sys, json; sys.path.insert(0, %r); from orchlib import questioncount; "
+                "questioncount.segment(json.loads(sys.argv[1]), {'session_id': 's1'}); "
+                "print('orchlib.address' in sys.modules)" % LIB)
+        run = lambda: subprocess.run([sys.executable, "-c", code, json.dumps(self.env)], stdout=subprocess.PIPE,
+                                     universal_newlines=True, check=True).stdout.strip()
+        self.assertEqual(run(), "False")
+        self.reseating("st")
+        self.assertEqual(run(), "True")  # the control: the probe can see the import
+
+
 class ReaderTests(CountCase):
     FIXTURES = {
         "online": "orch\nstate: online\ntoken: t\nepoch: 1\nsession: s\n",
@@ -624,8 +778,9 @@ class ReaderTests(CountCase):
                 (dom,) = questioncount.scan(self.root)
                 self.assertEqual(dom.unreadable, parsed is None, label)
                 if parsed is not None:
-                    self.assertEqual((dom.address_name, dom.state, dom.session),
-                                     (parsed["name"], parsed["state"], parsed["session"]))
+                    self.assertEqual((dom.address_name, dom.state, dom.session, dom.since_text, dom.bound_minutes),
+                                     (parsed["name"], parsed["state"], parsed["session"], parsed["since"],
+                                      parsed["bound_minutes"]))
 
     def test_known_keys_match_the_address_module(self):
         self.assertEqual(questioncount.KNOWN_KEYS, address.KNOWN_KEYS)

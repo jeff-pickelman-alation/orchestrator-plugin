@@ -154,6 +154,9 @@ with when each was left), `pid` and `pid_start` (the Claude process, read from `
 id is new (§ *Hook stdin (probed)* above and § *Sessions and the Superset CLI (probed)*; the earlier hook-environment probe
 used the string command form, § Real-harness check of the seam hook, whole). A resume starts a new process, so
 `SessionStart` rewrites `pid`. The directory is `0700`, each file `0600`, and a file untouched for 14 days is deleted.
+`orch-check-in` reads it, and so does `orch-notify send`: `event`, `at`, `reason` and `pid_start` of the session an
+effort's address names decide its `check:` line. That read is best effort: a `SessionStart` the hook skipped leaves no
+`pid_start` to compare, so it says nothing.
 
 `Notification`: unvalidated, not hooked. `StopFailure` for a real usage limit: unvalidated (it never fired in the probe
 sessions).

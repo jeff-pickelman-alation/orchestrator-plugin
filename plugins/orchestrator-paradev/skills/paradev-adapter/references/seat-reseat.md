@@ -50,9 +50,13 @@ prints the flags) holds every step.
   segment's spelling is one peer's report, not a capture; a different spelling is simply refused.
 - **`--accept-rules-missing "<why>"`** is your assertion, from your own read of the seat's pane after focusing it, that
   a read which lost the input box's rules shows the seat stopped on its continuation with an empty prompt row. Focus
-  the seat's pane (the `panes focus` command the refusal names), read it again (`superset terminals read`), and pass
+  the seat's pane (the `panes focus` or `panes new-tab` command the refusal names), read it again (`superset terminals read`), and pass
   the flag only if that focused read shows the seat idle that way; quote what it showed as the reason. The command
-  cannot tell whether the pane was focused, so that order is yours to keep. The refusal
+  checks the workspace's own focus when the run starts, not the read: it refuses (exit 3) unless the `panes list` it
+  takes before its first read shows a pane of the seat's terminal `active` in the main-area tab `activeTabId` names,
+  with the sidebar not full screen over it (a sidebar pane never counts: open it in a main-area tab), and names the
+  `panes focus` or `panes new-tab` command. A listing that does not say which pane is focused is refused with "hold,
+  and tell your partner". Focusing before the read you vouch for is still yours. The refusal
   itself stays: the flag is yours to give, never a path the command
   takes on its own, because a stale buffer can hide a later turn or a draft. It stands in for the rules alone. The read
   must still show a bare `❯` row between blank rows, a footer with no shell, task, monitor or trace of an agents
@@ -72,8 +76,9 @@ prints the flags) holds every step.
   wrap lines (reported, never captured), the `✘ Auto-update failed · Run claude doctor` notice (real capture, alone or
   joined to the other notices), and a resumed session's `∷ Copied to <address>. The original stays with the account that
   started it.` (real capture, after the session was copied to another Claude account; the address is the only part
-  that varies, so the line with any other text on it still refuses). The footer rule ignores only the status line's `⎇ <branch>` token: a branch named for a
-  shell is idle, and every other shell, task or monitor word still refuses. A hint beside a joined notice row, a weekly-limit line or an effort line is
+  that varies, so the line with any other text on it still refuses). The footer rule ignores only the status line's `⎇ <branch>` token and the questions footer's
+  `hand-over stalled:` segment (other efforts' folder names): a branch or an effort named for a shell is idle, and every
+  other shell, task or monitor word still refuses. A hint beside a joined notice row, a weekly-limit line or an effort line is
   refused until a capture backs it.
 - **A titled top rule and a restored session's line** need no flag. The input box's top rule may carry the session's
   title inline (`──── <title> (Branch) ─`, a real capture); it counts when it is as wide as the plain bottom rule and
@@ -94,8 +99,9 @@ prints the flags) holds every step.
 - **A refusal that says the input box rules are missing** is a read that lost them, usually a background pane's. It
   says what stands where the two rules belong (`blank` for a lost read, or a rule's `─` count, width and the classes of
   any other characters; never a title or other text), so quote that part when you report it. Run the `panes focus`
-  command it names and run again. It names the pane `panes list` shows for the row's terminal, never a `pane=` kept on
-  the row; when that `pane=` is stale it also names the `orch-roster set` line that refreshes it (the gate writes
+  or `panes new-tab` command it names and run again. It names the main-area pane `panes list` shows for the row's
+  terminal (a sidebar pane never counts, as under `--accept-rules-missing`; with none, `panes new-tab`), never a
+  `pane=` kept on the row; when that `pane=` is stale it also names the `orch-roster set` line that refreshes it (the gate writes
   nothing). Focusing is not known to refresh a hidden terminal's buffer: if a focused run still refuses, read the
   focused pane again and pass `--accept-rules-missing` (above) only if that read shows the seat idle, or hold and tell
   your partner. The by-hand steps

@@ -105,7 +105,7 @@ also starts with `💬 ` (`paradev-adapter`'s `references/mark.md`).
 
 ### The one command that writes into other folders
 
-`orch-notify` is a command, not a hook. `orch-notify send` writes an inbox item into the records folder of each other effort it is told to reach, under the records root. It sends no message and nothing over the network; `orch-notify match` and `scope` only read.
+`orch-notify` is a command, not a hook. `orch-notify send` writes an inbox item into the records folder of each other effort it is told to reach, under the records root. It sends no message and nothing over the network. Beside the writes it reads, for each receiver whose address is online, the plugin data dir's session-state file of the session that address names (`sessions/<id>.json`), to say when the doorbell's name may be from before a restart; `orch-notify match` and `scope` only read.
 
 ### The seat's prompt-cache TTL
 
@@ -203,10 +203,11 @@ How a seat's workspace is created, re-seated and closed depends on the backend.
   cannot run, is refused (exit 3) with no retrier, `orch-seat-reseat`, which re-seats a roster seat on a fresh session in one
   process (a read-only gate on the seat's screen, the launch, the read-back, the close and the roster row, which sets
   a hand-kept `pane=` to `-` as it moves `terminal=`, then to the successor's pane once it is shown; it prints only verdict lines; a read that lost the input box's rules is
-  refused unless the orchestrator vouches for it with `--accept-rules-missing`, every other check still running; on a
-  launcher that takes any model, Paradev CLI 2.0.20 and later, it runs no probe and reads the successor's banner instead:
-  a model Claude Code does not recognise, or a model row still unread when the prompt lands, closes the launch with
-  exit 4 and the seat untouched, failing closed where `orch-reseat` goes on), and
+  refused unless the orchestrator vouches for it with `--accept-rules-missing` with the seat's pane focused when the run
+  starts, every other check still running; on a launcher that takes any model, Paradev CLI 2.0.20 and later, it runs
+  no probe and reads the successor's banner instead: a model Claude Code does not recognise, or a model row still
+  unread when the prompt lands, closes the launch with exit 4 and the seat untouched, failing closed where
+  `orch-reseat` goes on), and
   `orch-reseat`, the
   orchestrator's **self-re-seat**: at a boundary, when no subagent or background task is running and no question waits
   on you, the orchestrator writes `reseating`, launches its successor, reads back the banner and the address epoch, and
@@ -300,9 +301,10 @@ item stays there until it is claimed. A send to a session held for its human (a 
 one that refuses peer messages, still reports success to the sender, and any delivery notice arrives only after the
 sender's turn ends. So never treat a send result as proof of delivery. Run all sessions in one permission-mode class.
 
-**A stale `reseating`.** The address file has stood at `reseating` past `reseat_bound_minutes`, so a seat's
-`orch-inbox address wait-online` exited 2 and told you. The successor did not come online (a failed launch or a slow
-boot). Check `orch-inbox address get`. If a session is alive, have it set `online` with a fresh token
+**A stale `reseating`.** The address file has stood at `reseating` past its `bound_minutes`, so a seat's
+`orch-inbox address wait-online` exited 2 and told you, every orchestrator's footer shows `hand-over stalled: <domain>`,
+and a peer's `orch-notify send` prints a `stalled:` line for it. The successor did not come online (a failed launch, a
+slow boot, or a `/clear` the human path asked for that never happened). Check `orch-inbox address get`. If a session is alive, have it set `online` with a fresh token
 (`orch-inbox token`, then `address set --state online` from the epoch `get` shows). If not, start a fresh
 orchestrator from the continuation file; any item left under `claimed/` from the old epoch is listed for
 reconciliation. The old session never reclaims `online` itself.

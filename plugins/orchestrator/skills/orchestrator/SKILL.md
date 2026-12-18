@@ -397,7 +397,10 @@ Several orchestrators can share one machine, and every seat shows up in one agen
   secrets, nothing your partner marked private. For a finding about another effort, run `orch-notify match --words
   "<text>"` when you don't know which,
   then `orch-notify send --to <domain> --about <file> --dir <records> --token <yours>`, and send each `SendMessage`
-  line it prints. Write it for a reader outside your repo: no secrets, no names your partner keeps private. Exit 1 is
+  line it prints. A `check:` line before one says its name may be from before a restart: do what that line says
+  (its two forms are in the `orch-notify` script's docstring). No `check:` line is no proof the name is live. A `stalled:` line, with no
+  `SendMessage` line,
+  is a hand-over past its bound: no doorbell exists, so tell your partner. Write it for a reader outside your repo: no secrets, no names your partner keeps private. Exit 1 is
   not a failure: never chain `orch-notify` with `&&`. Efforts outside the records root are not reached.
 - **The shared `.git` is shared by everyone:** the remote default branch moves under you, and every branch is visible
   from every worktree; never assume your base is current or a branch name is free.
@@ -960,8 +963,10 @@ nothing, token or not (`orchestrator-reseat`).
   or message anything (`paradev-adapter`'s `references/reconcile.md` (§ Reconcile after a restart)). A restart can
   resume a retired seat's session beside the live one, or leave a roster terminal dead. It can resume yours under a
   new name and ref, and so can a `/clear` (`ListAgents` can show the pre-clear name for a while): re-read its first
-  line at the first boundaries after a boot, and `orch-inbox address rename --token <yours> --name <name> --ref <ref>`
-  before acting when it changed; refused means it is no longer yours: act on nothing, tell your partner. Without a
+  line at the first boundaries after a boot, and run `orch-inbox address rename --token <yours> --name <name> --ref
+  <ref>` before acting when it changed, and after a restart or resume with the name and ref it shows, changed or not
+  (the rewrite tells a peer's `orch-notify send` the address is current again); refused means it is no longer yours:
+  act on nothing, tell your partner. Without a
   backend, there is nothing to reconcile. **Off the roster means hands off applies here too:** close only a terminal
   recorded in a `retired` / `retired-terminal` row, report any other. **The reconcile covers your own workspace too:**
   your predecessor's terminal is closed only once it is positively identified, and a predecessor with no address file

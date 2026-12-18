@@ -6,6 +6,7 @@ fields mean and docs/platform-notes.md for the hook inputs they come from.
 """
 from __future__ import annotations
 
+import calendar
 import contextlib
 import fcntl
 import json
@@ -389,6 +390,19 @@ def prompt_at(data_dir, session):
     state = config.load_json_object(os.path.join(sessions_dir(data_dir), session + ".json"))
     value = state.get("prompt_at") if state else None
     return value if isinstance(value, str) else None
+
+
+def process_started(state):
+    """When the session's Claude process started, in seconds since the epoch: its `pid_start` (`ps -o lstart=` under
+    PS's `LC_ALL=C TZ=UTC`, as `record` wrote it at the last SessionStart), or None when the state has none or it does
+    not parse. Whole seconds: `lstart` drops the fraction."""
+    value = state.get("pid_start") if isinstance(state, dict) else None
+    if not isinstance(value, str):
+        return None
+    try:
+        return calendar.timegm(time.strptime(" ".join(value.split()), "%a %b %d %H:%M:%S %Y"))
+    except ValueError:
+        return None
 
 
 def load_all(data_dir):

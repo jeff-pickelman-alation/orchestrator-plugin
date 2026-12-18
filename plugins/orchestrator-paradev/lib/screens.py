@@ -25,8 +25,8 @@ The read is the visible screen only (no scrollback). `finished` is a strict stru
      `─`, the title, a closing run of `─`, as wide as the bottom rule; a titled line of another width is text)>
     ❯<prompt text, possibly empty>
     <bottom rule: always plain>
-    <footer lines, none naming a shell, a task or `to manage` outside its `⎇ <branch>` segment (a branch named
-     `fix/shell-prompts` is not a shell); a line that is exactly `/tasks to see subagents`, with
+    <footer lines, none naming a shell, a task or `to manage` outside its `⎇ <branch>` segment and the questions
+     footer's `hand-over stalled:` segment (a branch or an effort named `fix/shell-prompts` is not a shell); a line that is exactly `/tasks to see subagents`, with
      no count, is not counted on the hand-over path once the done-line check holds, and keeps the footer busy on
      the strict path and the degraded box (the hint alone is backed by one report, not a capture)>
 
@@ -66,7 +66,7 @@ an hour of `since` (daylight-saving change): `other`.
 A second, independent path closes a predecessor that DECLARED itself (`idle_tail`, `is_running_wide`; the caller,
 `orch-own-workspace`, holds the address conditions): everything above the input box is ignored and only the tail is
 judged: the last rule, a `❯` row right above it, a rule above that, and a short footer (at most FOOTER_MAX lines)
-that names no shell, task, monitor or selection (outside the `⎇ <branch>` token). A screen with no rule line at all but a bare `❯` row between blank lines (a read
+that names no shell, task, monitor or selection (outside the `⎇ <branch>` token and the `hand-over stalled:` segment). A screen with no rule line at all but a bare `❯` row between blank lines (a read
 that lost the rules) is `degraded_box`, which the hand-over path accepts only with corroboration (`Reader.hand_over`). On that path the bare
 `/tasks to see subagents` footer hint also needs the continuation path and the done line (`Reader.hint_reason`), so it
 needs --continuation. Whether the screen is idle is then proven by reading it twice.
@@ -198,14 +198,21 @@ def is_harness_line(line):
 TASKS_HINT = re.compile(r"^\s*/tasks to see subagents\s*$")
 FOOTER_BUSY = re.compile(r"\bshells?\b|\btasks?\b|\bmonitors?\b|to manage", re.IGNORECASE)
 # The status line's branch segment, `⎇ <branch>`: a branch name holds no space, and its words (`fix/shell-prompts`) are the
-# branch's, not a shell's. It is the only text dropped before FOOTER_BUSY reads a line, so every other word, in any
-# segment or order, still keeps the footer busy; a repo or PR-title segment is not dropped and refuses.
+# branch's, not a shell's. It and FOOTER_STALLED below are the only text dropped before FOOTER_BUSY reads a line, so
+# every other word, in any segment or order, still keeps the footer busy; a repo or PR-title segment is not dropped and
+# refuses.
 FOOTER_BRANCH = re.compile(r"⎇[ \u00a0]+\S+")
+# The core's questions footer segment for other efforts' stalled hand-overs, `hand-over stalled: <domain> <age> (bound
+# <N>m)`, several joined by `, `: the names are other efforts' folder names, not this session's shells. It runs to the
+# next `·` or the end of the line: the footer prints no `·` inside a name, so text after a separator is still read, and
+# the core prints the segment last on its row, so a row the pane cuts mid-segment is still dropped whole.
+FOOTER_STALLED = re.compile(r"hand-overs?[ \u00a0]+stalled:[^·]*")
 
 
 def footer_busy(line):
-    """True when a footer line names a shell, a task, a monitor or `to manage` outside its branch segment."""
-    return bool(FOOTER_BUSY.search(FOOTER_BRANCH.sub("", line)))
+    """True when a footer line names a shell, a task, a monitor or `to manage` outside its branch segment and its
+    stalled hand-over segment."""
+    return bool(FOOTER_BUSY.search(FOOTER_STALLED.sub("", FOOTER_BRANCH.sub("", line))))
 
 
 # A selection or a dialog's footer: not the idle input box's.

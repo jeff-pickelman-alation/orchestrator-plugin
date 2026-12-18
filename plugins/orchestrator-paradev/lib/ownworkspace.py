@@ -223,11 +223,10 @@ def close_line(records, token, continuation, session_id, wid, own_terminal_arg, 
 def background_panes(listing):
     """Pane ids shown in a main-area tab that is not the active one (`activeTabId` null, absent or naming no main-area
     tab: none is known to be in the background). Sidebar tabs are not judged: the sidebar keeps its own active tab."""
-    tabs = listing.get("tabs") or []
-    active = listing.get("activeTabId")
-    if not active or active not in [tab.get("id") for tab in tabs]:
+    active = paradevws.active_tab(listing)
+    if active is None:
         return set()
-    return set(pane["id"] for tab in tabs if tab.get("id") != active for pane in tab.get("panes") or [])
+    return set(pane["id"] for tab in listing.get("tabs") or [] if tab is not active for pane in tab.get("panes") or [])
 
 
 class Reader:

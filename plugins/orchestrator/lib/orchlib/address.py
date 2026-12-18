@@ -488,6 +488,33 @@ def bound_passed(addr, records, bound_minutes=None, clock=time.time):
     return clock() > _since(addr, records, clock) + bound * 60
 
 
+def stalled(addr, records, clock=time.time):
+    """`(since, bound_minutes)` for a `reseating` address whose bound has passed (`since` in seconds since the epoch, as
+    `_since` reads it), else None: another state, no bound on the address, or the bound not yet passed. Past its bound
+    nobody holds the effort and nobody is coming, so the footer and `orch-notify send` both report it from here as the
+    partner's problem. `addr` needs only `state`, `since` and `bound_minutes`. A bound that is not a positive number of
+    minutes, or too large to add to a time, is not judged: it is another effort's file, and one bad value must not
+    raise in every reader's footer and send."""
+    bound = addr.get("bound_minutes")
+    if addr.get("state") != "reseating" or not isinstance(bound, int) or bound <= 0:
+        return None
+    try:
+        if not bound_passed(addr, records, clock=clock):
+            return None
+    except OverflowError:
+        return None
+    return _since(addr, records, clock), bound
+
+
+def past_bound_text(since_text, bound_minutes):
+    """`reseating since <since>, past its <N>-minute bound`: what `wait_online` logs and `orch-notify send` prints for
+    a stalled hand-over. `since_text` is shown only when it parses as a `since:` value; otherwise `_since` fell back to
+    the file's mtime, and that is what the text says. The text is another effort's, so an unparsed value is never
+    printed."""
+    shown = since_text if parse_since(since_text) is not None else "(file mtime)"
+    return "reseating since %s, past its %d-minute bound" % (shown, bound_minutes)
+
+
 def wait_online(records, interval=10.0, bound_minutes=None, clock=time.time, sleep=time.sleep, log=None):
     """Block until the address is online (return 0) or a reseating outlives its bound (return 2).
 
@@ -516,7 +543,7 @@ def wait_online(records, interval=10.0, bound_minutes=None, clock=time.time, sle
             return 2
         since = _since(addr, records, clock)
         if passed:
-            _say(log, "reseating since %s, past its %d-minute bound" % (addr["since"] or "(file mtime)", bound))
+            _say(log, past_bound_text(addr["since"], bound))
             return 2
         # Never sleep past the bound: a long interval would otherwise report an expired reseating a whole interval late.
         sleep(min(interval, max(since + bound * 60 - clock(), 0.01)))

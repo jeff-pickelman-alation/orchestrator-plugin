@@ -67,9 +67,16 @@ def scan_root(text, flag="--root"):
     """The records root a finder scans: `text` (the flag's value) as an absolute directory, else the policy's
     `records-root`. None when there is no such directory and none was given; address.BadInput when one was given and
     is not a directory."""
-    from orchlib import address, questioncount
+    from orchlib import questioncount
     if text is None:
         return questioncount.records_root(os.environ)
+    return given_dir(text, flag)
+
+
+def given_dir(text, flag):
+    """The absolute path of a directory flag the user gave; address.BadInput (exit 2 in the scripts) when it is not a
+    directory. A flag the user typed wrong is refused, never treated as absent."""
+    from orchlib import address
     path = os.path.abspath(text)
     if not os.path.isdir(path):
         raise address.BadInput("%s is not a directory: %s" % (flag, text))
@@ -78,11 +85,7 @@ def scan_root(text, flag="--root"):
 
 def records_dir(text):
     """The absolute path of the `--dir` the user gave; address.BadInput (exit 2 in the scripts) when it is not a directory."""
-    from orchlib import address
-    path = os.path.abspath(text)
-    if not os.path.isdir(path):
-        raise address.BadInput("--dir is not a directory: %s" % text)
-    return path
+    return given_dir(text, "--dir")
 
 
 def own_session_and_data(session_flag, data_dir_flag, env, script):

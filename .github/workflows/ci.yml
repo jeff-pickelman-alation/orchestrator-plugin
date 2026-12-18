@@ -141,7 +141,7 @@ jobs:
         env:
           CI_REQUIRE_PY: "3.9"
           CI_SUITES_SKIP: "lint lane"
-          CI_EXPECT_UNIT_SKIPS: "0"
+          CI_EXPECT_UNIT_SKIPS: "1"
           CI_UNIT_SHARDS: "6"
         run: |
           set -eu

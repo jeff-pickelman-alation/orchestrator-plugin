@@ -17,7 +17,8 @@ stopping at the first refusal:
      but the row's, unless named by --ignore-terminal after a look (a successor of an earlier run looks the same as an
      owner's shell); the seat's screen, read twice --read-gap apart with the model check between: not running, no
      queued message, the idle input box (rules missing: the refusal says what stands where the two rules belong and
-     names the `panes focus` command for the pane `panes list` shows for the row's terminal, and the `orch-roster set`
+     names the `panes focus` command for the main-area pane `panes list` shows for the row's terminal (else `panes
+     new-tab`: a sidebar pane never counts, as under --accept-rules-missing), and the `orch-roster set`
      line for a stale `pane=` on the row; focus it and run again, or see --accept-rules-missing), the last turn's done
      line with only the harness's own lines after it, the continuation path directly above that line (or
      --accept-turn), and the two reads the same.
@@ -55,7 +56,11 @@ that a read which lost the input box's rules (no rule line at all, a bare `❯` 
 empty prompt row. It stands in for the rules alone: the read must still show the bare `❯` row between blank rows, an
 idle footer with no trace of an agents segment, and the last turn ending on the continuation path with only the
 harness's own lines after it; every pane showing the terminal must report its agent idle (on a listing before the first
-read, after the second, and before the close); and the reads must match on every row, footer included. With
+read, after the second, and before the close); the listing before the first read must show a pane of the terminal
+focused (`active` in the main-area tab `activeTabId` names, the sidebar not full screen; a sidebar pane never counts),
+else exit 3 naming the `panes focus` or `panes new-tab` command (or, for a listing with no focus fields, saying to hold),
+which the model check and the launch may later move, so no later listing is judged for it; and the reads
+must match on every row, footer included. With
 --accept-stopped-agents as well, the footer drops the agents segments that flag drops on a read with rules, and any trace
 left (a cut noun, a segment beside another counted one) still refuses. It is refused with --accept-turn. The reason is
 printed on the `gate:` line and saved with the prompt row.

@@ -377,17 +377,32 @@ def focus_hint(ctx):
             "--accept-rules-missing \"<why>\" only if that focused read shows the seat stopped on its continuation with "
             "an empty prompt row, else hold and tell your partner")
     try:
-        pane = pane_of(ctx, ctx.predecessor)
+        listing = paradevws.panes_listing(ctx.workspace)
     except Stop as stop:
         return "focus the pane and run again (the pane listing failed: %s)%s" % (stop, then)
+    pane, remedy = focus_remedy(listing, ctx)
     if pane is None:
-        return "no pane shows %s: run %s, focus the pane it prints, and run again%s" % (
-            ctx.predecessor, quoted(paradevws.new_tab_cmd(ctx.workspace, ctx.predecessor)), then)
-    hint = "focus the pane and run again: %s" % quoted(paradevws.focus_cmd(ctx.workspace, pane))
+        return "no main-area pane shows %s: %s, then run again%s" % (ctx.predecessor, remedy, then)
+    hint = "%s, then run again" % remedy
     held = ctx.row.get("pane")
     if held and held not in (pane, NO_PANE):
         hint += "; the row's pane=%s is stale: %s" % (held, quoted(ctx.roster_cmd("pane=%s" % pane)))
     return hint + then
+
+
+def focus_remedy(listing, ctx):
+    """(pane, remedy): the main-area pane showing the seat's terminal (`paradevws.main_pane`, or None) and what puts
+    it in focus as `paradevws.focused_pane` judges it: `panes focus` on that pane, else `panes new-tab` (a sidebar pane
+    never counts), after taking a full-screen sidebar off the main area. The one remedy the plain rules-missing
+    refusal and the focus check both name, so the pane a refusal names is one the check accepts once focused."""
+    pane = paradevws.main_pane(listing, ctx.predecessor)
+    if pane is None:
+        remedy = "run %s and focus the pane it prints" % quoted(paradevws.new_tab_cmd(ctx.workspace, ctx.predecessor))
+    else:
+        remedy = "focus the pane: %s" % quoted(paradevws.focus_cmd(ctx.workspace, pane))
+    if (listing.get("sidebar") or {}).get("fullScreen") is True:
+        remedy = "the sidebar is full screen over the main area: take it out of full screen in the app, then " + remedy
+    return pane, remedy
 
 
 def gate_judge(ctx, read, where):
@@ -411,6 +426,28 @@ def check_idle(states, where):
     if why:
         raise Stop(EXIT_REFUSED, "the gate (%s): %s, and --accept-rules-missing needs the agent idle: %s"
                    % (where, screens.RULES_LOST, why))
+
+
+def check_focused(listing, ctx, where):
+    """Under --accept-rules-missing, on a read that lost the rules: refuse unless the listing taken before the first
+    read shows the seat's pane focused (`paradevws.focused_pane`). The flag stands for the orchestrator's own read of
+    the pane after focusing it; a pane that is not focused when the run starts means that read did not happen as the
+    flag says. It proves the workspace's own focus at the run's start, not that the vouched read came after it. Only
+    that listing: the model check's probe and the successor's launch come later and may move focus. `listing` is a
+    Stop when the listing failed."""
+    if isinstance(listing, Stop):
+        why = str(listing)
+    elif paradevws.focused_pane(listing, ctx.predecessor) is not None:
+        return
+    elif paradevws.focus_unknown(listing):
+        why = ("panes list does not say which pane is focused (no `activeTabId`, or no pane `active`), and focusing "
+               "cannot change that: hold, and tell your partner")
+    else:
+        remedy = focus_remedy(listing, ctx)[1]
+        why = ("panes list shows no focused pane for %s (an active pane in the active main-area tab; a sidebar pane "
+               "never counts); %s, read it again (superset terminals read), then run again" % (ctx.predecessor, remedy))
+    raise Stop(EXIT_REFUSED, "the gate (%s): %s, and --accept-rules-missing needs the seat's pane focused when the run "
+                             "starts: %s" % (where, screens.RULES_LOST, why))
 
 
 def same_screen(first, second):
@@ -443,16 +480,17 @@ def gate(ctx, read):
     except Stop as stop:
         raise Stop(EXIT_REFUSED, "the gate: %s" % stop)
     fence(sessions, ctx.predecessor, set(opts.ignore_terminal or []))
-    before = None
-    if opts.accept_rules_missing is not None:  # the host's state before the first read, judged if that read lost the rules
+    before = listed = None
+    if opts.accept_rules_missing is not None:  # the host's state before the first read, judged if a read lost the rules
         try:
-            before = pane_states(ctx)[0]
+            before, listed = pane_states(ctx)
         except Stop as stop:
-            before = stop
+            before = listed = stop
     started = time.monotonic()
     first = gate_judge(ctx, read, "first read")
     if first.degraded:
         check_idle(before, "first read")
+        check_focused(listed, ctx, "first read")
     if opts.no_model_check:
         check_line = "model check: not run (--no-model-check)"
     else:

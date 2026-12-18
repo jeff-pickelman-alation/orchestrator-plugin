@@ -147,6 +147,47 @@ def first_pane(listing, tid):
     return (panes_of(listing).get(tid) or [None])[0]
 
 
+def active_tab(listing):
+    """The main-area tab `activeTabId` names, or None (null, absent, or naming no main-area tab). The one notion of the
+    tab in view: the sidebar keeps its own `activeTabId` and is not judged here."""
+    active = listing.get("activeTabId")
+    for tab in listing.get("tabs") or []:
+        if active and tab.get("id") == active:
+            return tab
+    return None
+
+
+def focus_unknown(listing):
+    """True when `listing` cannot say which pane is focused: no `activeTabId` key, or main-area panes none of which
+    carries a boolean `active`. Focusing a pane changes nothing such a listing shows."""
+    panes = [p for tab in listing.get("tabs") or [] for p in tab.get("panes") or []]
+    return "activeTabId" not in listing or bool(panes) and not any(isinstance(p.get("active"), bool) for p in panes)
+
+
+def main_pane(listing, tid):
+    """The first pane showing `tid` in a main-area tab, or None (shown only in the sidebar, or not shown)."""
+    for tab in listing.get("tabs") or []:
+        for pane in tab.get("panes") or []:
+            if pane.get("terminalId") == tid:
+                return pane.get("id")
+    return None
+
+
+def focused_pane(listing, tid):
+    """The pane showing `tid` that `listing` marks focused, or None: a pane whose `active` is true (the active pane of
+    its own tab) in the main-area tab `active_tab` names, while the sidebar is not full screen over the main area. A
+    sidebar pane never counts: no listing seen shows how the sidebar's own focus reads, so it fails closed. A field
+    that is missing or not `true` is not active."""
+    sidebar = listing.get("sidebar") or {}
+    tab = active_tab(listing)
+    if tab is None or sidebar.get("fullScreen") is True:
+        return None
+    for pane in tab.get("panes") or []:
+        if pane.get("terminalId") == tid and pane.get("active") is True:
+            return pane.get("id")
+    return None
+
+
 def agent_states(listing):
     """Every pane's Claude agent state by the terminal the pane shows: terminal id -> one entry per pane, the agent's
     `state` string, or None for a pane with no Claude agent (or no readable state)."""
