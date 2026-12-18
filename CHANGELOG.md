@@ -2,6 +2,16 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.11.1 (2026-12-18)
+
+### Fixes
+
+- report what an archive leaves, refuse a live terminal, and resolve a URL upstream ([59100bf](https://github.com/ryan-mcginty/orchestrator-plugin/commit/59100bff5c60c05f7194c5ee9c2233deb111fc0e))
+- keep a re-seated orchestrator's auto-compaction hold until its closing reply ([b40baaf](https://github.com/ryan-mcginty/orchestrator-plugin/commit/b40baafd441961dc17319cb488e8f064bbb45b99))
+- let the seat re-seat gate pass a read that lost the input box rules on the orchestrator's word ([af6b86c](https://github.com/ryan-mcginty/orchestrator-plugin/commit/af6b86c04306fe50d58fa96b3210fe0ab6da8b91))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.11.0...v3.11.1
+
 ## 3.11.0 (2026-12-17)
 
 ### Features
