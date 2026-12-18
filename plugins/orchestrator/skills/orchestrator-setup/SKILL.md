@@ -17,21 +17,24 @@ first one did.
 
 ## The rules for every write
 
-1. **Plan, show, wait, apply.** Run `orch-settings-merge plan <op>`, then paste its diff into your reply as a code
-   block, every `-` and `+` line exactly as printed, in the same message as the question. Every consent prompt
-   before a write carries the diff itself: a summary of the diff, a description of what it changes, or "the diff
-   above" are not the diff, because the person must be able to approve the exact bytes. Tool output can be collapsed
-   on the person's screen, so it does not count as shown. Apply only after a plain yes to that diff. A yes to a
-   different question, or to an earlier diff, is not a yes.
+1. **Plan, show, wait, apply.** Run `orch-settings-merge plan <op>`, then paste its change lines into your reply as a
+   code block, every line exactly as printed, in the same message as the question. For a settings file they are a
+   `settings: <path>` line, each value the write changes at its key path with its old and new value (a list as the
+   entries added and removed, an object entry that changed by its changed parts), and a count of the keys kept: a value
+   the write keeps is never printed, since a settings file can hold a token. For the policy and a profile they are a
+   unified diff. Every consent prompt before a write carries those lines themselves: a summary of them, a description of
+   what they change, or "the plan above" are not the plan, because the person must be able to approve the exact change.
+   Tool output can be collapsed on the person's screen, so it does not count as shown. Apply only after a plain yes to
+   those lines. A yes to a different question, or to an earlier plan, is not a yes.
    - `plan` ends with a `fingerprint:` line. Apply with exactly that value:
      `orch-settings-merge apply <op> --fingerprint <value>`. The fingerprint is a hash of the operation, its value,
      the bytes of every file the operation reads and the exact bytes `apply` would write, taken when the plan was
-     made. `apply` refuses (exit 5) and writes nothing when any of them has changed since. The same diff text can
-     come from two different edits, so only the hash proves the file is the one the person approved.
+     made. `apply` refuses (exit 5) and writes nothing when any of them has changed since. The same lines can come
+     from two different edits, so only the hash proves the file is the one the person approved.
    - Run `apply` with the same `--cwd`, environment and scratch policy file path as its `plan`. The fingerprint covers
      the files those name, so a different one refuses with exit 5 even though nothing was edited.
    - A plan that prints `no change` needs no apply: there is nothing to write.
-   - On a refusal for a changed file, say so, run `plan` again, show the new diff and ask again. Never reuse the old
+   - On a refusal for a changed file, say so, run `plan` again, show the new lines and ask again. Never reuse the old
      yes, and never edit the fingerprint or leave it out: `apply` refuses without one.
 2. **Never edit a file by hand.** The command backs up to `<file>.bak-<UTC ts>`, merges, writes atomically and
    re-parses; a hand edit skips all four. Report each backup path. A `write-profile` backup goes under the config
@@ -92,7 +95,7 @@ auto-compact off in the user settings (so off everywhere a project's own setting
 `autoCompactEnabled is set to false in <path>` line), and ask: revert it, or keep it off. It is the person's call; and
 "leave it" is a complete answer that needs no write (the notice then returns at the next session start).
 
-- **Revert:** `orch-settings-merge plan set-autocompact true`, then the diff and fingerprint as in the rules above, and
+- **Revert:** `orch-settings-merge plan set-autocompact true`, then the change lines and fingerprint as in the rules above, and
   `apply` after a plain yes. It writes `true` to the user `settings.json`, which then decides alone: a legacy
   `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`) value is ignored once the settings file sets the key, and
   the tool never writes that legacy file.
@@ -102,7 +105,7 @@ auto-compact off in the user settings (so off everywhere a project's own setting
 When the plan prints a `note:` line, relay it to the person verbatim, before you ask for the yes. The note means a
 managed, project or environment setting overrides the user file, so the write will not change the effective value, and
 only the person can act on that (ask an administrator, or change the project setting). Do not paraphrase it or drop it
-because the diff looks harmless.
+because the change looks harmless.
 
 ### 4. The policy questions
 
@@ -174,7 +177,7 @@ F-key (key delivery for F-keys is unclassified).
 ### 4b. Permissions
 
 Run the `orc-settings` skill (`/orc-settings`) as this one step, and pass it the `records-root` answer just given, so
-it does not ask again. It offers three groups, each with its own diff and its own yes: the records folder in
+it does not ask again. It offers three groups, each with its own plan and its own yes: the records folder in
 `permissions.additionalDirectories`, the plugin's own everyday commands (not those that close or re-seat a session, run a program, change who holds the address or message another effort), and a
 read-only Paradev list in `permissions.allow`; it writes no `permissions.ask` entry and removes those earlier
 versions wrote. It follows § The rules for every write above. A no, or silence,
@@ -277,9 +280,9 @@ rules for every write above hold for each of these writes.
 
 | Mistake | Why it fails |
 | --- | --- |
-| Applying after a yes to "shall I continue?" | The yes must be to the diff the person saw. |
-| Asking "shall I apply this diff?" over a prose summary, or over output the person may not have expanded | Paste the diff into the reply itself, verbatim, with the question. |
-| Applying without the plan's `--fingerprint`, or with one from an earlier plan | `apply` refuses: the diff the person approved must describe the file as it is now. |
+| Applying after a yes to "shall I continue?" | The yes must be to the change lines the person saw. |
+| Asking "shall I apply this?" over a prose summary, or over output the person may not have expanded | Paste the change lines into the reply itself, verbatim, with the question. |
+| Applying without the plan's `--fingerprint`, or with one from an earlier plan | `apply` refuses: the change the person approved must describe the file as it is now. |
 | Dropping the `note:` line from a plan | It says the write will not take effect; only the person can act on that. |
 | Editing `settings.json` or the policy file directly | It skips the backup, the atomic write and the re-parse. |
 | Writing a threshold into settings | They are plugin options; a second copy drifts from the manifest default. Ask, and hand over the command |

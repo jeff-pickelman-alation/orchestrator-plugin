@@ -1,6 +1,7 @@
 """Consent-gated, reversible edits to Claude Code settings and the policy file.
 
-Every operation is computed first as (path, old text, new text) with nothing written. `plan` shows the diff. `apply`
+Every operation is computed first as (path, old text, new text) with nothing written. `plan` shows the change
+(`change_lines` for a JSON settings file, never a value it keeps; a unified diff for a text file). `apply`
 backs the file up, writes atomically, re-parses the result, and restores the backup if the re-parse disagrees. A file
 that is not valid JSON, or not a JSON object, is refused and left byte-identical. Keys this module does not know are
 kept as they are. A managed settings file is reported and never edited, under any spelling: a settings file that is
@@ -12,7 +13,7 @@ never moved or deleted.
 from __future__ import annotations
 
 import difflib
-import glob
+import errno
 import hashlib
 import json
 import os
@@ -437,38 +438,198 @@ def plan_policy(env, source):
 
 
 def diff(path, old, new):
+    """A unified diff of a text file (the policy, a profile, a git exclude file). A JSON settings file is shown by
+    `change_lines` instead: a diff's context lines are the file's neighbouring values."""
     return "".join(difflib.unified_diff(
         (old or "").splitlines(True), new.splitlines(True),
         fromfile=path if old is not None else "/dev/null", tofile=path))
+
+
+_ABSENT = object()
+_PLAIN_KEY = re.compile(r"[A-Za-z0-9_-]+\Z")
+
+
+def _canon(value):
+    """One string per JSON value, so `true` and `1` differ (they compare equal in Python) and key order does not."""
+    return json.dumps(value, sort_keys=True)
+
+
+def _shown(value):
+    return "absent" if value is _ABSENT else json.dumps(value)
+
+
+def _key_path(parent, key):
+    part = key if _PLAIN_KEY.match(key) else json.dumps(key)  # a dot, a space or a newline cannot pass for structure
+    return part if not parent else "%s.%s" % (parent, part)
+
+
+def _within(small, big):
+    """Whether `small` is `big` with parts taken out: each key of an object, and each entry of a list, is found in
+    `big`, recursively, and every other value is equal."""
+    if isinstance(small, dict) and isinstance(big, dict):
+        return all(k in big and _within(v, big[k]) for k, v in small.items())
+    if isinstance(small, list) and isinstance(big, list):
+        pool = list(big)
+        for item in small:
+            match = next((i for i, b in enumerate(pool) if _within(item, b)), None)
+            if match is None:
+                return False
+            del pool[match]
+        return True
+    return _canon(small) == _canon(big)
+
+
+def _unmatched(items, other):
+    """The (index, entry) pairs of `items` with no equal entry left in `other`: a multiset compare, so a reorder alone
+    is no change."""
+    left = {}
+    for item in other:
+        left[_canon(item)] = left.get(_canon(item), 0) + 1
+    out = []
+    for i, item in enumerate(items):
+        if left.get(_canon(item)):
+            left[_canon(item)] -= 1
+        else:
+            out.append((i, item))
+    return out
+
+
+def _shares_a_value(a, b):
+    """Whether objects `a` and `b` hold a key with the same value, which either one printed whole would show."""
+    return any(k in b and _canon(a[k]) == _canon(b[k]) for k in a)
+
+
+def _list_changes(path, old, new, out):
+    """The entries removed and added. An object removed and an object added where one is the other with parts taken
+    out (a hook group that lost a hook), or failing that, that share a key holding the same value (a group whose flag
+    changed), are one entry changed, shown by its changed parts, so the parts it keeps (the group's other hooks, its
+    command) are never printed; any other entry is wholly gone or wholly new and is printed whole."""
+    removed, added = _unmatched(old, new), [item for _, item in _unmatched(new, old)]
+    paired = []
+    for same in (lambda a, b: _within(a, b) or _within(b, a), _shares_a_value):
+        for after in [a for a in added if isinstance(a, dict)]:
+            for n, (i, before) in enumerate(removed):
+                if isinstance(before, dict) and same(after, before):
+                    paired.append((i, before, after))
+                    del removed[n]
+                    added.remove(after)
+                    break
+    out.extend("%s: removed %s" % (path, json.dumps(item)) for _, item in removed)
+    out.extend("%s: added %s" % (path, json.dumps(item)) for item in added)
+    for i, before, after in sorted(paired, key=lambda x: x[0]):
+        _value_changes("%s[%d]" % (path, i), before, after, out)
+
+
+def _value_changes(path, old, new, out):
+    for side, other in ((new, old), (old, new)):
+        if other is _ABSENT and isinstance(side, (dict, list)):
+            # a key that comes or goes with an object or a list in it: its entries one per line, never one long line
+            out.append("%s: %s (%s)" % (path, "added" if old is _ABSENT else "removed",
+                                        "an object" if isinstance(side, dict) else "a list"))
+            empty = {} if isinstance(side, dict) else []
+            _value_changes(path, empty if old is _ABSENT else old, empty if new is _ABSENT else new, out)
+            return
+    if isinstance(old, dict) and isinstance(new, dict):
+        for key in list(old) + [k for k in new if k not in old]:
+            before, after = old.get(key, _ABSENT), new.get(key, _ABSENT)
+            if before is not _ABSENT and after is not _ABSENT and _canon(before) == _canon(after):
+                continue
+            _value_changes(_key_path(path, key), before, after, out)
+    elif isinstance(old, list) and isinstance(new, list):
+        _list_changes(path, old, new, out)
+    else:
+        out.append("%s: %s -> %s" % (path, _shown(old), _shown(new)))
+
+
+def change_lines(path, old, new):
+    """What an edit changes in the JSON settings file `path`, as the lines a person approves: a `settings: <path>`
+    line (`(new file)` when `old` is None), then each value that changes, at its key path, old and new JSON-encoded on
+    one line (`absent` for a missing side; `json.dumps` escapes every control character, so a value cannot start a
+    line), a list as the entries added and removed, then a count of the top-level keys kept. A value that does not
+    change is never printed: a settings file can hold an `env` token, and this output is relayed to the person and
+    into a question on disk. When the rewrite also changes the layout of what it keeps, a last line says so, since
+    `render` re-indents the whole file; the fingerprint binds the exact bytes either way."""
+    before, after = parse_settings(path, old), parse_settings(path, new)
+    out = []
+    _value_changes("", before, after, out)
+    kept = len([k for k in after if k in before and _canon(before[k]) == _canon(after[k])])
+    out = ["settings: %s%s" % (path, " (new file)" if old is None else "")] + ["  " + line for line in out]
+    out.append("  %d other key%s kept as they are, not shown" % (kept, "" if kept == 1 else "s"))
+    if old is not None and render(before, old) != old:
+        out.append("  layout: the file is rewritten as JSON indented with %s, so lines whose values do not change may "
+                   "change too" % ("a tab" if _indent(old) == "\t" else "%d spaces" % _indent(old)))
+    return out
 
 
 def _stamp():
     return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
 
 
+def is_backup_of(path, name):
+    """Whether the folder entry `name` is one of the copies `_write_backup` makes of `path` (`<basename>.bak-<UTC ts>`,
+    `-<n>` added on a clash); the name pattern lives here, `_stamp` and `_write_backup` only. The whole name must have
+    that shape: a reset prints and removes what matches, so another name (one holding a newline included) is neither
+    listed nor removed."""
+    return re.fullmatch(re.escape(os.path.basename(path)) + r"\.bak-[0-9]{8}T[0-9]{6}Z(?:-[0-9]+)?", name) is not None
+
+
 def backups_of(path, backup_dir):
-    """The copies `_write_backup` made of `path` in `backup_dir`, sorted; the name pattern lives here and there only."""
-    return sorted(glob.glob(glob.escape(os.path.join(backup_dir, os.path.basename(path))) + ".bak-*"))
+    """The copies `_write_backup` made of `path` in `backup_dir`, sorted (none when the folder is missing)."""
+    try:
+        names = os.listdir(backup_dir)
+    except OSError:
+        return []
+    return sorted(os.path.join(backup_dir, n) for n in names if is_backup_of(path, n))
 
 
-def _write_backup(path, old, backup_dir=None):
-    """Create `<path>.bak-<UTC ts>` (in `backup_dir` instead, when given, under the file's own name) exclusively with
-    owner-only permissions (settings can hold secrets) and return it."""
-    stem = path
+def backup_dir_fd(backup_dir, root, create=False):
+    """An fd on the backup folder `backup_dir` below `root` (the config dir), from `private.open_own_dir`: when it, or
+    any folder between it and `root`, is a symlink, another user's or not a folder, `Refused`, so nothing is written to,
+    listed in or removed from a folder the plugin did not make. A missing folder is `FileNotFoundError` (made, with
+    `create`)."""
+    what = {errno.ELOOP: "a symlink", errno.EPERM: "another user's folder", errno.ENOTDIR: "not a folder"}
+    try:
+        return private.open_own_dir(backup_dir, root, create)
+    except OSError as exc:
+        if exc.errno in what:
+            raise Refused("the backup folder %s is refused: %s is %s; nothing was changed" % (
+                backup_dir, exc.filename, what[exc.errno]))
+        raise
+
+
+def check_backup_dir(backup_dir, root):
+    """Refuse at plan time what `_write_backup` refuses at apply: a backup folder that is, or sits below, a symlink
+    under `root`, or is another user's. A folder not made yet passes (the apply makes it, checked as it goes)."""
+    try:
+        os.close(backup_dir_fd(backup_dir, root))
+    except FileNotFoundError:
+        pass
+
+
+def _write_backup(path, old, backup_dir=None, backup_root=None):
+    """Create `<path>.bak-<UTC ts>` exclusively with owner-only permissions (settings can hold secrets) and return it.
+    With `backup_dir` it goes there instead, under the file's own name, created through an fd on that folder
+    (`backup_dir_fd`, walked from `backup_root`), so a symlinked or foreign backup folder is refused and never written
+    through."""
+    dir_fd, stem = None, path
     if backup_dir:
-        os.makedirs(backup_dir, mode=0o700, exist_ok=True)
-        stem = os.path.join(backup_dir, os.path.basename(path))
-    n = 0
-    while True:
-        backup = "%s.bak-%s%s" % (stem, _stamp(), "-%d" % n if n else "")
-        try:
-            fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            n += 1
-            continue
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
-            fh.write(old)
-        return backup
+        dir_fd = backup_dir_fd(backup_dir, backup_root or os.path.dirname(backup_dir), create=True)
+        stem = os.path.basename(path)
+    try:
+        n = 0
+        while True:
+            name = "%s.bak-%s%s" % (stem, _stamp(), "-%d" % n if n else "")
+            try:
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | private.NOFOLLOW, 0o600, dir_fd=dir_fd)
+            except FileExistsError:
+                n += 1
+                continue
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+                fh.write(old)
+            return os.path.join(backup_dir, name) if backup_dir else name
+    finally:
+        if dir_fd is not None:
+            os.close(dir_fd)
 
 
 def _restore_beside(path, old, mode):
@@ -487,7 +648,27 @@ def _restore_beside(path, old, mode):
         raise
 
 
-def apply_edit(path, old, new, verify, *, managed, backup_dir=None, expect_real=None):
+def _drop_backup(backup, backup_dir, backup_root):
+    """Remove a backup this apply made and no longer needs. With `backup_dir`, by name through a fresh fd on that
+    folder, walked from `backup_root` as `_write_backup` walked it, so a folder swapped for a link since is refused and
+    nothing is removed through it; the backup then stays, and a reset or `forget` removes it."""
+    if not backup_dir:
+        if os.path.exists(backup):
+            os.unlink(backup)
+        return
+    try:
+        fd = backup_dir_fd(backup_dir, backup_root or os.path.dirname(backup_dir))
+    except (Refused, OSError):
+        return
+    try:
+        os.unlink(os.path.basename(backup), dir_fd=fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def apply_edit(path, old, new, verify, *, managed, backup_dir=None, backup_root=None, expect_real=None):
     """Write `new` to `path` (backing up `old` first). Returns the backup path or None. Raises WriteFailed, or Managed
     before creating anything when `path` is one of the `managed` settings files under any spelling. With `expect_real`
     (the resolved path the caller checked), a `path` that now resolves anywhere else raises Changed before anything is
@@ -517,7 +698,7 @@ def apply_edit(path, old, new, verify, *, managed, backup_dir=None, expect_real=
     try:
         os.makedirs(directory, exist_ok=True)
         if old is not None:
-            backup = _write_backup(path, old, backup_dir)
+            backup = _write_backup(path, old, backup_dir, backup_root)
         fd, tmp = tempfile.mkstemp(prefix=".orch-merge-", dir=directory)
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
@@ -535,8 +716,8 @@ def apply_edit(path, old, new, verify, *, managed, backup_dir=None, expect_real=
         verify(read_text(path))
     except Exception as exc:
         if not replaced:
-            if backup and os.path.exists(backup):
-                os.unlink(backup)  # nothing was written, so the backup records nothing
+            if backup:
+                _drop_backup(backup, backup_dir, backup_root)  # nothing was written, so the backup records nothing
         elif old is None:
             if os.path.exists(path):
                 os.unlink(path)  # nothing existed before, so nothing unverified may stay
@@ -545,15 +726,17 @@ def apply_edit(path, old, new, verify, *, managed, backup_dir=None, expect_real=
                 current = read_text(path)
             except (Refused, OSError):
                 current = None  # unreadable or not UTF-8 is not `old` (never None here): restore, don't escape
-            if current != old and backup and os.path.exists(backup):
+            # with `backup_dir` the restore is from `old`, never the backup, so one removed meanwhile (a reset, or
+            # `forget`, beside this apply) cannot leave the unverified file in place
+            if current != old and (backup_dir or (backup and os.path.exists(backup))):
                 if backup_dir:
                     _restore_beside(path, old, orig_mode)
                 else:
                     os.replace(backup, path)
                 if orig_mode is not None:
                     os.chmod(path, orig_mode)  # the backup is owner-only; the restored file gets its own mode back
-            elif backup and os.path.exists(backup) and current == old:
-                os.unlink(backup)
+            elif backup and current == old:
+                _drop_backup(backup, backup_dir, backup_root)
         raise WriteFailed("%s: %s" % (path, exc))
     return backup
 

@@ -383,21 +383,30 @@ def release(data_dir, session, origin_path):
 # ---- prune -----------------------------------------------------------------------------------------------------
 
 def _age_files(directory, now, limit, keep=()):
-    removed = 0
+    """Remove the regular files in `directory` older than `limit`; the count. The folder is opened without following a
+    symlink and must be this user's (else nothing is aged), and each file is read and removed through that fd, so
+    nothing outside the folder is ever removed. A symlink entry is not aged: the plugin writes none, and its target's
+    age is not its own."""
     try:
-        names = os.listdir(directory)
+        fd = private.open_own_dir(directory)
     except OSError:
         return 0
-    for name in names:
-        if name in keep:
-            continue
-        path = os.path.join(directory, name)
-        try:
-            if now - os.path.getmtime(path) > limit:
-                os.remove(path)
-                removed += 1
-        except OSError:
-            continue
+    removed = 0
+    try:
+        for name in os.listdir(fd):
+            if name in keep:
+                continue
+            try:
+                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if stat.S_ISREG(info.st_mode) and now - info.st_mtime > limit:
+                    os.unlink(name, dir_fd=fd)
+                    removed += 1
+            except OSError:
+                continue
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
     return removed
 
 
@@ -444,23 +453,39 @@ def _prune_watch_dir(data_dir, name, now, origin_state):
 
 def prune(data_dir, now, keep, origin_state):
     """Remove what has outlived its use; the count removed. Markers, `seam/`, `held/` and `banner/` files older than
-    `sessionstate.PRUNE_AFTER` (except markers named in `keep`: the sessions online addresses name), watch
-    directories past `WATCH_MAX_AGE` from their creation, watch entries whose `origin_state(origin)` is `closed` or
-    `gone` (`unreadable` and anything else keeps the entry), and an emptied or entry-less directory. A session
-    state file is removed only when the prune removes the last entry of an unmarked session's watch."""
+    `sessionstate.PRUNE_AFTER` (except markers named in `keep`: the sessions online addresses name; regular files only,
+    and nothing in a folder that is a symlink or another user's: `_age_files`; the watch root is refused the same way
+    and a watch folder that is a symlink is skipped), watch directories past `WATCH_MAX_AGE` from their creation,
+    watch entries whose `origin_state(origin)` is `closed` or `gone` (`unreadable` and anything else keeps the entry),
+    and an emptied or entry-less directory. A session state file is removed only when the prune removes the last entry
+    of an unmarked session's watch."""
     removed = _age_files(os.path.join(data_dir, ACTIVE), now, sessionstate.PRUNE_AFTER, keep=set(keep))
     removed += _age_files(os.path.join(data_dir, SEAM), now, sessionstate.PRUNE_AFTER)
     removed += _age_files(os.path.join(data_dir, HELD), now, sessionstate.PRUNE_AFTER)
     removed += _age_files(os.path.join(data_dir, banner.DIR), now, sessionstate.PRUNE_AFTER)
     removed += _age_files(os.path.join(data_dir, CLAIM), now, WATCH_MAX_AGE)
-    root = os.path.join(data_dir, WATCH)
     try:
-        names = sorted(os.listdir(root))
+        fd = private.open_own_dir(os.path.join(data_dir, WATCH))  # `watch` refuses the same root (`safe_dir`)
     except OSError:
         return removed
+    try:
+        names = sorted(n for n in os.listdir(fd) if _is_folder_at(fd, n))
+    except OSError:
+        return removed
+    finally:
+        os.close(fd)
     for name in names:
         removed += _prune_watch_dir(data_dir, name, now, origin_state)
     return removed
+
+
+def _is_folder_at(fd, name):
+    """Whether `name` in the folder `fd` holds is a folder, not a symlink to one: a watch folder is walked and removed
+    by path, so a link there would lead the prune outside the data dir."""
+    try:
+        return stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode)
+    except OSError:
+        return False
 
 
 def prune_context(env):

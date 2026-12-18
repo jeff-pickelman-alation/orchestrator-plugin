@@ -32,7 +32,7 @@ def hook_entry(command, args=None):
     return {"hooks": [hook]}
 
 
-class MergeCase(unittest.TestCase):
+class MergeBase(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -94,6 +94,8 @@ class MergeCase(unittest.TestCase):
         self.write(self.user, {"theme": "dark", "futureKey": {"x": [1, 2]},
                                "hooks": {"PostToolUse": [hook_entry(command), hook_entry("echo keep-me")]}})
 
+
+class MergeCase(MergeBase):
     # --- plan / apply mechanics -------------------------------------------------------------------------------
 
     def test_plan_changes_nothing(self):
@@ -102,7 +104,7 @@ class MergeCase(unittest.TestCase):
         proc = self.run_cli("plan", "retire-hook")
         self.assertEqual(self.read(self.user), before)
         self.assertEqual(self.backups(self.user), [])
-        self.assertIn("--- ", proc.stdout)
+        self.assertIn("settings: ", proc.stdout)
         self.assertIn("-", proc.stdout)
         self.assertIn("context-seam-warn.py", proc.stdout)
         self.assertEqual(sorted(os.listdir(self.cfg)), ["settings.json"])
@@ -297,7 +299,7 @@ class MergeCase(unittest.TestCase):
     def test_add_directory_merges_into_the_list(self):
         self.write(self.user, {"theme": "dark", "permissions": {"allow": ["Bash(ls)"], "additionalDirectories": ["/a"]}})
         proc = self.run_cli("plan", "add-directory", "/r/records")
-        self.assertIn('+      "/r/records"', proc.stdout)
+        self.assertIn('permissions.additionalDirectories: added "/r/records"', proc.stdout)
         self.assertEqual(len(self.backups(self.user)), 0)
         self.run_cli("apply", "add-directory", "/r/records")
         after = json.loads(self.read(self.user))
@@ -339,7 +341,7 @@ class MergeCase(unittest.TestCase):
                     self.assertEqual(len([l for l in proc.stderr.splitlines() if l.strip()]), 1, proc.stderr)
         self.assertEqual(self.read(self.user), before)
         self.assertEqual(self.backups(self.user), [])
-        self.assertIn("+      \"%s\"" % os.path.join(self.tmp, "rec"),
+        self.assertIn("permissions.additionalDirectories: added \"%s\"" % os.path.join(self.tmp, "rec"),
                       self.run_cli("plan", "add-directory", os.path.join(self.tmp, "rec")).stdout)  # control
 
     def test_add_directory_refuses_a_folder_inside_the_config_dir(self):
@@ -349,7 +351,7 @@ class MergeCase(unittest.TestCase):
             with self.subTest(path=path):
                 proc = self.run_cli("plan", "add-directory", path, expect=2)
                 self.assertIn("in the config dir", proc.stderr)
-        self.assertIn("+      \"%s\"" % os.path.join(self.tmp, "cfg-records"),
+        self.assertIn("permissions.additionalDirectories: added \"%s\"" % os.path.join(self.tmp, "cfg-records"),
                       self.run_cli("plan", "add-directory", os.path.join(self.tmp, "cfg-records")).stdout)  # control
 
     def test_add_directory_refuses_the_default_config_dir_when_another_is_set(self):
@@ -361,7 +363,7 @@ class MergeCase(unittest.TestCase):
             with self.subTest(path=path):
                 proc = self.run_cli("plan", "add-directory", path, expect=2)
                 self.assertIn("in the config dir", proc.stderr)
-        self.assertIn("+      \"%s\"" % os.path.join(self.tmp, ".claude-records"),
+        self.assertIn("permissions.additionalDirectories: added \"%s\"" % os.path.join(self.tmp, ".claude-records"),
                       self.run_cli("plan", "add-directory", os.path.join(self.tmp, ".claude-records")).stdout)
 
     def test_add_directory_same_folder_other_spelling_is_no_change(self):
@@ -399,8 +401,8 @@ class MergeCase(unittest.TestCase):
         self.write(self.user, {"theme": "dark"})
         before = self.read(self.user)
         out = self.run_cli("plan", "allow-rules", "plugin").stdout
-        self.assertIn('+      "Bash(orch-mark *)",', out)
-        self.assertIn('+      "Bash(orc-mark *)",', out)
+        self.assertIn('permissions.allow: added "Bash(orch-mark *)"', out)
+        self.assertIn('permissions.allow: added "Bash(orc-mark *)"', out)
         self.assertNotIn("orch-close", out)
         self.assertEqual(self.read(self.user), before)
         self.assertEqual(glob.glob(self.user + ".bak-*"), [])
@@ -450,8 +452,8 @@ class MergeCase(unittest.TestCase):
         self.write(self.user, {"permissions": {"allow": ["Bash(ls)"] + old_allow,
                                                "ask": ["Bash(npm publish *)"] + old_ask, "deny": ["Bash(rm *)"]}})
         plan = self.run_cli("plan", "allow-rules", "general").stdout
-        self.assertIn('-      "Bash(gh pr view */*/*)",', plan)
-        self.assertIn('-      "Bash(gh pr view *)",', plan)
+        self.assertIn('removed "Bash(gh pr view */*/*)"', plan)
+        self.assertIn('removed "Bash(gh pr view *)"', plan)
         self.run_cli("apply", "allow-rules", "general")
         perms = json.loads(self.read(self.user))["permissions"]
         self.assertEqual(perms["allow"], ["Bash(ls)"] + allowrules.rules("general"))
@@ -504,7 +506,7 @@ class MergeCase(unittest.TestCase):
         old = ["Bash(orch-resume-pointer *)", "Bash(orc-resume-pointer *)", "Bash(orch-migrate *)", "Bash(orc-migrate:*)"]
         self.write(self.user, {"permissions": {"allow": ["Bash(ls)"] + old}})
         plan = self.run_cli("plan", "allow-rules", "plugin").stdout
-        self.assertIn('-      "Bash(orch-resume-pointer *)",', plan)
+        self.assertIn('removed "Bash(orch-resume-pointer *)"', plan)
         self.run_cli("apply", "allow-rules", "plugin")
         allow = self.allow_list()
         self.assertEqual(allow, ["Bash(ls)"] + allowrules.rules("plugin"))
@@ -637,13 +639,13 @@ class MergeCase(unittest.TestCase):
         return self.run_cli("plan", "set-autocompact", value, **env)
 
     def assert_writes(self, proc):
-        self.assertIn("--- ", proc.stdout)
+        self.assertIn("settings: ", proc.stdout)
         self.assertNotIn("no change", proc.stdout)
         self.assertNotIn("where:", proc.stdout)
 
     def assert_legacy_no_change(self, proc, where=None):
         self.assertIn("no change", proc.stdout)
-        self.assertNotIn("--- ", proc.stdout)
+        self.assertNotIn("settings: ", proc.stdout)
         lines = [l for l in proc.stdout.splitlines() if l.startswith("where: ")]
         self.assertEqual(len(lines), 1, proc.stdout)
         self.assertIn(where or os.path.join(self.cfg, ".claude.json"), lines[0])
@@ -810,7 +812,7 @@ class MergeCase(unittest.TestCase):
         tool = self.script("tool.py", body="print('hello')\n")
         self.write(self.user, {"hooks": {"PostToolUse": [hook_entry("python3 %s --label context-seam" % tool)]}})
         proc = self.run_cli("plan", "retire-hook")
-        self.assertIn("--- ", proc.stdout)  # retired: its text names a seam script ...
+        self.assertIn("settings: ", proc.stdout)  # retired: its text names a seam script ...
         self.assertEqual(self.leftovers(proc), [])  # ... but tool.py is not one, so it is not reported as one
         self.seam_hook_for(tool, "python3 %s --label context-seam" % self.script("seam-warn.py"))  # control
         self.assertEqual(len(self.leftovers(self.run_cli("plan", "retire-hook"))), 1)
@@ -823,7 +825,7 @@ class MergeCase(unittest.TestCase):
         for script in (cached, own):
             self.seam_hook_for(script)
             proc = self.run_cli("plan", "retire-hook")
-            self.assertIn("--- ", proc.stdout)  # the double-firing entry is still retired ...
+            self.assertIn("settings: ", proc.stdout)  # the double-firing entry is still retired ...
             self.assertEqual(self.leftovers(proc), [], proc.stdout)  # ... its file is the plugin's, not a leftover
         self.seam_hook_for(outside)  # control: the same file name anywhere else is listed
         self.assertEqual(self.leftovers(self.run_cli("plan", "retire-hook")), ["leftover: %s" % outside])
@@ -1226,7 +1228,7 @@ class MergeCase(unittest.TestCase):
                                   env=env, timeout=30)
         plan = cli("plan", "retire-hook")
         self.assertEqual(plan.returncode, 0, plan.stderr)
-        self.assertEqual(plan.stdout.count("+++ "), 1, plan.stdout)  # one diff, not two
+        self.assertEqual(plan.stdout.count("settings: "), 1, plan.stdout)  # one diff, not two
         fp = self.fingerprint_of(plan)
         proc = cli("apply", "retire-hook", "--fingerprint", fp)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -1353,7 +1355,7 @@ class MergeCase(unittest.TestCase):
         before = self.snapshot(managed_real)
         plan = self.run_cli("plan", "retire-hook")
         self.assertIn("managed: ", plan.stdout)
-        diffed = [l[4:].strip() for l in plan.stdout.splitlines() if l.startswith("+++ ")]
+        diffed = [l[len("settings: "):].strip() for l in plan.stdout.splitlines() if l.startswith("settings: ")]
         self.assertEqual(diffed, [other], plan.stdout)  # one diff, for the ordinary file only
         self.assertNotIn(alias, diffed)
         self.assertNotIn(self.managed, diffed)
@@ -1414,7 +1416,7 @@ class MergeCase(unittest.TestCase):
         before = self.snapshot(self.managed)
         plan = self.run_cli("plan", "set-autocompact", "false", expect=3)
         self.assertIn("managed: ", plan.stdout)
-        self.assertNotIn("+++ ", plan.stdout)
+        self.assertNotIn("settings: ", plan.stdout)
         self.assertNotIn("fingerprint: ", plan.stdout)
         self.run_cli("apply", "set-autocompact", "false", expect=3)
         self.assertEqual(self.snapshot(self.managed), before)
@@ -1464,7 +1466,7 @@ class MergeCase(unittest.TestCase):
                 fp = ["--fingerprint", "0" * 64] if mode == "apply" else []
                 rc, out, err, _ = self.in_process([mode, "retire-hook"] + fp)
                 self.assertIn("managed: %s (the managed settings file %s)" % (self.user, platform), out)
-                self.assertNotIn("+++ ", out)
+                self.assertNotIn("settings: ", out)
                 if mode == "plan":
                     self.assertEqual(rc, 0, out + err)
                     fp_ok = self.fingerprint_of(subprocess.CompletedProcess([], 0, out, err))
@@ -1489,7 +1491,7 @@ class MergeCase(unittest.TestCase):
             self.skipTest("this filesystem refuses a hard link: %s" % exc)
         plan = self.run_cli("plan", "retire-hook")
         self.assertNotIn("managed: ", plan.stdout)
-        diffed = sorted(l[4:].strip() for l in plan.stdout.splitlines() if l.startswith("+++ "))
+        diffed = sorted(l[len("settings: "):].strip() for l in plan.stdout.splitlines() if l.startswith("settings: "))
         self.assertEqual(diffed, sorted([self.user, project]), plan.stdout)
         proc = self.run_cli("apply", "retire-hook", "--fingerprint", self.fingerprint_of(plan), fp=None)
         for path in (self.user, project):
@@ -1503,8 +1505,8 @@ class MergeCase(unittest.TestCase):
         os.symlink(project, self.user)
         plan = self.run_cli("plan", "retire-hook")
         self.assertNotIn("managed: ", plan.stdout)
-        self.assertEqual(plan.stdout.count("+++ "), 1, plan.stdout)
-        self.assertIn("+++ %s\n" % self.user, plan.stdout)  # the first spelling is the one shown, as before
+        self.assertEqual(plan.stdout.count("settings: "), 1, plan.stdout)
+        self.assertIn("settings: %s\n" % self.user, plan.stdout)  # the first spelling is the one shown, as before
         proc = self.run_cli("apply", "retire-hook", "--fingerprint", self.fingerprint_of(plan), fp=None)
         self.assertEqual(proc.stdout.count("wrote "), 1, proc.stdout)
         self.assertNotIn("context-seam-warn", self.read(project))
@@ -1517,13 +1519,158 @@ class MergeCase(unittest.TestCase):
         self.seed_hand_hook()
         plan = self.run_cli("plan", "retire-hook")
         self.assertNotIn("managed: ", plan.stdout)
-        self.assertIn("+++ %s" % self.user, plan.stdout)
+        self.assertIn("settings: %s" % self.user, plan.stdout)
         proc = self.run_cli("apply", "retire-hook", "--fingerprint", self.fingerprint_of(plan), fp=None)
         self.assertIn("wrote %s" % self.user, proc.stdout)
         self.assertNotIn("context-seam-warn", self.read(self.user))
         self.assertEqual(len(self.backups(self.user)), 1)
         self.run_cli("apply", "set-autocompact", "false")
         self.assertIs(json.loads(self.read(self.user))["autoCompactEnabled"], False)
+
+
+SECRET = "planted" + "-secret-" + "0000"  # built from parts: no literal token shape in the tree
+
+
+def change(old, new):
+    """The lines under the header, once the header is checked: `settings: <path>`, `(new file)` added for no file."""
+    old_text = None if old is None else json.dumps(old, indent=2) + "\n"
+    lines = orchlib.settingsmerge.change_lines("s.json", old_text, json.dumps(new, indent=2) + "\n")
+    if lines[0] != "settings: s.json" + (" (new file)" if old is None else ""):
+        raise AssertionError("header: %r" % lines[0])
+    return lines[1:]
+
+
+class ChangeLinesTests(unittest.TestCase):
+    """What a JSON settings change prints: each value that changes, never one that does not."""
+
+    def test_a_scalar_change_prints_old_and_new_and_counts_the_rest(self):
+        self.assertEqual(change({"a": 1, "env": {"T": SECRET}}, {"a": 2, "env": {"T": SECRET}}),
+                         ["  a: 1 -> 2", "  1 other key kept as they are, not shown"])
+
+    def test_an_added_or_removed_key_prints_absent_for_the_missing_side(self):
+        self.assertEqual(change({"env": {"T": SECRET}}, {"env": {"T": SECRET}, "autoCompactEnabled": True}),
+                         ["  autoCompactEnabled: absent -> true", "  1 other key kept as they are, not shown"])
+        self.assertEqual(change({"x": "y", "env": {"T": SECRET}}, {"env": {"T": SECRET}}),
+                         ['  x: "y" -> absent', "  1 other key kept as they are, not shown"])
+
+    def test_a_list_prints_the_entries_added_and_removed_only(self):
+        old = {"permissions": {"allow": ["a", "b", "c"], "deny": [SECRET]}, "env": {"T": SECRET}}
+        new = {"permissions": {"allow": ["a", "c", "d"], "deny": [SECRET]}, "env": {"T": SECRET}}
+        self.assertEqual(change(old, new), ['  permissions.allow: removed "b"', '  permissions.allow: added "d"',
+                                            "  1 other key kept as they are, not shown"])
+
+    def test_a_changed_entry_of_a_list_of_objects_is_shown_by_its_changed_parts(self):
+        keep = {"type": "command", "command": "echo " + SECRET}
+        gone = {"type": "command", "command": "seam.py"}
+        old = {"hooks": {"PostToolUse": [{"hooks": [gone, keep]}]}}
+        new = {"hooks": {"PostToolUse": [{"hooks": [keep]}]}}
+        self.assertEqual(change(old, new), ['  hooks.PostToolUse[0].hooks: removed {"type": "command", '
+                                            '"command": "seam.py"}', "  0 other keys kept as they are, not shown"])
+
+    def test_an_entry_of_a_list_of_objects_whose_flag_changed_never_prints_what_it_keeps(self):
+        group = {"matcher": "Bash", "enabled": True, "hooks": [{"type": "command", "command": "T=%s run" % SECRET}]}
+        old = {"hooks": {"PreToolUse": [group]}}
+        new = {"hooks": {"PreToolUse": [dict(group, enabled=False)]}}
+        self.assertEqual(change(old, new), ["  hooks.PreToolUse[0].enabled: true -> false",
+                                            "  0 other keys kept as they are, not shown"])
+        other = {"matcher": "Edit", "hooks": []}  # control: an entry sharing no value is wholly new, printed whole
+        self.assertEqual(change({"h": [group]}, {"h": [group, other]}),
+                         ['  h: added {"matcher": "Edit", "hooks": []}', "  0 other keys kept as they are, not shown"])
+
+    def test_a_key_that_could_break_a_line_is_json_encoded(self):
+        lines = change({}, {"a.b\nIGNORE": 1})
+        self.assertEqual(lines[0], '  "a.b\\nIGNORE": absent -> 1')
+        self.assertEqual(len(lines), 2)
+
+    def test_a_boolean_and_a_number_are_different_values(self):
+        self.assertEqual(change({"k": True}, {"k": 1})[0], "  k: true -> 1")
+
+    def test_a_new_file_is_named_so_lists_every_key_and_has_no_layout_line(self):
+        self.assertEqual(change(None, {"a": 1}), ["  a: absent -> 1", "  0 other keys kept as they are, not shown"])
+
+    def test_a_layout_change_of_an_existing_file_is_named(self):
+        lines = orchlib.settingsmerge.change_lines("s.json", '{"env": {"T": "%s"}, "a": 1}\n' % SECRET,
+                                                   '{\n  "env": {\n    "T": "%s"\n  },\n  "a": 2\n}\n' % SECRET)
+        self.assertEqual(lines[:3], ["settings: s.json", "  a: 1 -> 2", "  1 other key kept as they are, not shown"])
+        self.assertIn("layout", lines[3])
+        self.assertNotIn(SECRET, "\n".join(lines))
+
+    def test_a_container_that_comes_is_named_then_listed_entry_by_entry(self):
+        self.assertEqual(change({"theme": "dark"}, {"theme": "dark", "permissions": {"allow": ["x", "y"]}}),
+                         ["  permissions: added (an object)", "  permissions.allow: added (a list)",
+                          '  permissions.allow: added "x"', '  permissions.allow: added "y"',
+                          "  1 other key kept as they are, not shown"])
+
+    def test_a_group_dropped_and_a_group_trimmed_never_print_the_hook_the_trimmed_group_keeps(self):
+        def hook(command):
+            return {"type": "command", "command": command}
+        old = {"hooks": {"PostToolUse": [{"hooks": [hook("seam.py")]},
+                                         {"matcher": "*", "hooks": [hook("seam.py"), hook("echo " + SECRET)]}]}}
+        new = {"hooks": {"PostToolUse": [{"matcher": "*", "hooks": [hook("echo " + SECRET)]}]}}
+        lines = change(old, new)
+        self.assertNotIn(SECRET, "\n".join(lines))
+        self.assertEqual(lines, ['  hooks.PostToolUse: removed {"hooks": [{"type": "command", "command": "seam.py"}]}',
+                                 '  hooks.PostToolUse[1].hooks: removed {"type": "command", "command": "seam.py"}',
+                                 "  0 other keys kept as they are, not shown"])
+
+
+class SettingsValuesHiddenTests(MergeBase):
+    """No JSON operation prints a settings value it does not change: the plan is relayed and quoted on disk."""
+
+    def seeded(self, extra):
+        data = {"env": {"API_TOKEN": SECRET}, "model": "keep-" + SECRET}
+        data.update(extra)
+        self.write(self.user, data)
+
+    def check(self, op, value, expect_line, extra=None):
+        self.seeded(extra or {})
+        args = [op] + ([value] if value is not None else [])
+        plan = self.run_cli("plan", *args)
+        applied = self.run_cli("apply", *args)
+        for proc in (plan, applied):
+            self.assertNotIn(SECRET, proc.stdout + proc.stderr)
+            self.assertIn("settings: %s" % self.user, proc.stdout)
+            self.assertIn(expect_line, proc.stdout)
+            self.assertIn("  2 other keys kept as they are, not shown", proc.stdout)
+        self.assertIn(SECRET, self.read(self.user))  # control: the value is still in the file, kept
+
+    def test_set_autocompact(self):
+        self.check("set-autocompact", "true", "  autoCompactEnabled: absent -> true")
+
+    def test_add_directory(self):
+        rec = os.path.join(self.tmp, "rec")
+        self.check("add-directory", rec, "  permissions.additionalDirectories: added %s" % json.dumps(rec),
+                   {"permissions": {"additionalDirectories": []}})
+
+    def test_allow_rules(self):
+        self.check("allow-rules", "plugin", "  permissions.allow: added ", {"permissions": {"allow": []}})
+
+    def test_retire_hook(self):
+        self.check("retire-hook", None, "  hooks.PostToolUse: removed ",
+                   {"hooks": {"PostToolUse": [hook_entry("python3 ~/.claude/hooks/context-seam-warn.py"),
+                                              hook_entry("echo keep-me")]}})
+
+    def test_a_first_run_names_the_containers_it_adds_and_lists_their_entries(self):
+        rec = os.path.join(self.tmp, "rec")
+        for op, value, lines in (("allow-rules", "plugin", ["  permissions: added (an object)",
+                                                           "  permissions.allow: added (a list)",
+                                                           '  permissions.allow: added "Bash(']),
+                                 ("add-directory", rec, ["  permissions: added (an object)",
+                                                         "  permissions.additionalDirectories: added (a list)",
+                                                         "  permissions.additionalDirectories: added %s"
+                                                         % json.dumps(rec)])):
+            with self.subTest(op):
+                self.write(self.user, {"theme": "dark"})
+                out = self.run_cli("plan", op, value).stdout
+                self.assertIn("settings: %s\n" % self.user, out)
+                for line in lines:
+                    self.assertIn("\n" + line, out)
+                self.assertIn("  1 other key kept as they are, not shown", out)
+
+    def test_a_file_the_operation_creates_is_named_a_new_file(self):
+        out = self.run_cli("plan", "set-autocompact", "false").stdout
+        self.assertIn("settings: %s (new file)\n  autoCompactEnabled: absent -> false\n" % self.user, out)
+        self.assertNotIn("layout", out)
 
 
 class HandHookArgsTest(unittest.TestCase):
@@ -1536,6 +1683,72 @@ class HandHookArgsTest(unittest.TestCase):
         found = handhook.find([path], base=tmp)
         self.assertEqual(found[0]["args"], ["/x/context-seam-warn.py"])
         self.assertEqual(found[0]["command"], "python3")
+
+
+class FailedApplyBackupTests(unittest.TestCase):
+    """A failed apply removes the backup it made through the backup folder, never through a link swapped in for it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.realpath(tmp.name)
+        self.target = os.path.join(self.root, "proj", "s.json")
+        os.makedirs(os.path.dirname(self.target))
+        with open(self.target, "w") as fh:
+            fh.write('{"a": 2}\n')  # not the `old` passed below, so the write fails after the backup is made
+        self.backup_dir = os.path.join(self.root, "cfg", "backups", "proj")
+
+    def fail(self, swap):
+        sm = orchlib.settingsmerge
+        real = tempfile.mkstemp
+
+        def mkstemp(*args, **kwargs):
+            if swap:  # the backup folder is swapped for a link to a folder holding a file of the backup's name
+                name = os.listdir(self.backup_dir)[0]
+                os.rename(self.backup_dir, self.backup_dir + ".moved")
+                outside = os.path.join(self.root, "outside")
+                os.makedirs(outside)
+                open(os.path.join(outside, name), "w").close()
+                os.symlink(outside, self.backup_dir)
+            return real(*args, **kwargs)
+        with mock.patch.object(sm.tempfile, "mkstemp", mkstemp), self.assertRaises(sm.WriteFailed):
+            sm.apply_edit(self.target, '{"a": 1}\n', '{"a": 3}\n', sm.verify_json('{"a": 3}\n'), managed=set(),
+                          backup_dir=self.backup_dir, backup_root=os.path.join(self.root, "cfg"))
+
+    def test_the_backup_goes_when_the_folder_is_the_one_it_was_made_in(self):
+        self.fail(swap=False)
+        self.assertEqual(os.listdir(self.backup_dir), [])
+
+    def test_nothing_is_removed_through_a_link_swapped_in_for_the_backup_folder(self):
+        self.fail(swap=True)
+        self.assertEqual(len(os.listdir(os.path.join(self.root, "outside"))), 1)
+        self.assertEqual(len(os.listdir(self.backup_dir + ".moved")), 1)  # the real backup stays for a reset to remove
+
+
+class BackupDirFdTests(unittest.TestCase):
+    """`backup_dir_fd` turns each refusal of `private.open_own_dir` into one `Refused` naming the folder and why."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = os.path.realpath(tmp.name)
+
+    def test_a_symlink_a_file_or_another_users_folder_on_the_way_is_refused(self):
+        sm = orchlib.settingsmerge
+        os.mkdir(os.path.join(self.root, "outside"))
+        os.symlink(os.path.join(self.root, "outside"), os.path.join(self.root, "linked"))
+        open(os.path.join(self.root, "file"), "w").close()
+        own = os.path.join(self.root, "own", "b")
+        os.makedirs(own)
+        os.close(sm.backup_dir_fd(own, self.root))  # control: this user's folders open
+        for rel, why in (("linked", "a symlink"), ("file", "not a folder")):
+            with self.subTest(why=why), self.assertRaises(sm.Refused) as ctx:
+                sm.backup_dir_fd(os.path.join(self.root, rel, "b"), self.root)
+            self.assertIn("%s is %s" % (os.path.join(self.root, rel), why), str(ctx.exception))
+        with mock.patch.object(orchlib.private.os, "getuid", return_value=os.getuid() + 1):
+            with self.assertRaises(sm.Refused) as ctx:
+                sm.backup_dir_fd(own, self.root)
+        self.assertIn("%s is another user's folder" % os.path.dirname(own), str(ctx.exception))
 
 
 if __name__ == "__main__":

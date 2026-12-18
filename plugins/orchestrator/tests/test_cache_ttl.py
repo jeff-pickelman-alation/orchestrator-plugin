@@ -223,8 +223,7 @@ class SetTests(gitfix.GitCase):
         text = "\n".join(lines)
         self.assertIn('  promptCacheTtl: absent -> "1h"', text)
         self.assertIn("  idleCompaction: absent -> false", text)
-        self.assertIn("+/.claude/settings.local.json", text)
-        self.assertIn("git exclude: %s" % exclude, text)
+        self.assertIn("git exclude: %s gains /.claude/settings.local.json" % exclude, lines)  # never its other lines
         self.assertIn("roster: a cache-ttl=1h", text)
         self.assertRegex(lines[-1], r"^fingerprint: [0-9a-f]{64}$")
         self.assertFalse(os.path.exists(os.path.join(path, REL)))
@@ -913,9 +912,9 @@ class ApplyTests(gitfix.GitCase):
         path, records = self.scene()
         set_ttl(os.environ, path, "1h")
         record = cachettl.record_path(os.environ, path)
-        stuck = os.path.splitext(record)[0] + ".stale-a.json"
+        stuck = os.path.splitext(record)[0] + ".stale-aaaaaaaaaaaa.json"
         os.mkdir(stuck)  # unlink refuses a directory, root included
-        later = os.path.splitext(record)[0] + ".stale-b.json"
+        later = os.path.splitext(record)[0] + ".stale-bbbbbbbbbbbb.json"
         self.write(os.path.dirname(later), os.path.basename(later), "{}\n")
         with self.assertRaises(cachettl.Partial) as caught:
             cachettl.forget(os.environ, path)
@@ -957,7 +956,7 @@ class ApplyTests(gitfix.GitCase):
         record = cachettl.record_path(os.environ, path)
         os.makedirs(os.path.dirname(record))
         targets = [self.write(self.tmp, "target-%d.json" % n, "{}\n") for n in (1, 2)]
-        aside = os.path.splitext(record)[0] + ".stale-x.json"
+        aside = os.path.splitext(record)[0] + ".stale-0123456789ab.json"
         os.symlink(targets[0], record)
         os.symlink(targets[1], aside)
         self.assertEqual(cachettl.forget(os.environ, path), ["removed %s" % record, "removed %s" % aside])
@@ -968,7 +967,7 @@ class ApplyTests(gitfix.GitCase):
         path, records = self.scene()
         write_json(path, {"theme": "dark"})
         set_ttl(os.environ, path, "1h")  # an apply over an existing file backs it up into the record's folder
-        set_ttl(os.environ, path, "unset")
+        set_ttl(os.environ, path, "5m")  # a second one (a reset of both buckets would remove them itself)
         record = cachettl.record_path(os.environ, path)
         folder = os.path.dirname(record)
         self.write(folder, os.path.basename(record) + ".tmp.abc", "partial\n")  # a write_replace temp name
@@ -1306,6 +1305,175 @@ class ApplyTests(gitfix.GitCase):
         text = "\n".join(lines)
         self.assertTrue(lines[0].startswith("wrote "))
         self.assertIn("  idleCompaction: absent -> false", text)
+
+
+class BackupFolderTests(gitfix.GitCase):
+    """The per-folder backup folder: never listed in, read through or removed from when it, or a folder between it and
+    the config dir, is a symlink; and a reset of both buckets removes the settings backups in it."""
+
+    def folder(self):
+        path = self.repo()
+        write_json(path, {"theme": "dark"})
+        return path
+
+    def backup_dir(self, path):
+        return os.path.dirname(cachettl.record_path(os.environ, path))
+
+    def backups(self, path):
+        return sm.backups_of(os.path.join(path, REL), self.backup_dir(path))
+
+    def planted(self, path, level):
+        """A symlink at `level` (0 the folder's own backup folder, 1 its `cache-ttl` parent) to a folder outside that
+        holds a record and a backup at the place the link leads; the files the link would expose."""
+        own = self.backup_dir(path)
+        link = own if level == 0 else os.path.dirname(own)
+        outside = os.path.join(self.tmp, "outside-%d" % level)
+        inner = outside if level == 0 else os.path.join(outside, os.path.basename(own))
+        os.makedirs(inner)
+        files = [os.path.join(inner, name) for name in (cachettl.RECORD_NAME, "settings.local.json.bak-20260101T000000Z")]
+        for name in files:
+            with open(name, "w") as fh:
+                fh.write("{}\n")
+        os.makedirs(os.path.dirname(link), exist_ok=True)
+        os.symlink(outside, link)
+        return files, link
+
+    def each_level(self):
+        """Level 1 first: a real `cache-ttl` folder, made for level 0, would leave no name for its link. Each link is
+        removed when its subtest ends, so the next one starts from a real tree."""
+        for level in (1, 0):
+            with self.subTest(level=level):
+                path = self.repo("repo%d" % level)
+                write_json(path, {"theme": "dark", "promptCacheTtl": "5m"})
+                files, link = self.planted(path, level)
+                try:
+                    yield path, files
+                finally:
+                    os.unlink(link)
+
+    def test_forget_never_removes_through_a_symlinked_backup_folder_or_parent(self):
+        for path, files in self.each_level():
+            with self.assertRaises(sm.Refused) as caught:
+                cachettl.forget(os.environ, path)
+            self.assertIn("is a symlink", str(caught.exception))
+            self.assertEqual([os.path.exists(f) for f in files], [True, True])
+
+    def test_plan_and_apply_refuse_a_symlinked_backup_folder_before_reading_a_record_through_it(self):
+        for path, files in self.each_level():  # the record there is `{}`: read, it would be "not a record"
+            for ttl in ("1h", "unset"):
+                for run, extra in ((cachettl.plan, {}), (cachettl.apply, {"fingerprint": "0" * 64})):
+                    with self.assertRaises(sm.Refused) as caught:
+                        run(os.environ, path, ttl, **extra)
+                    self.assertIn("is a symlink", str(caught.exception))
+            self.assertEqual([os.path.exists(f) for f in files], [True, True])
+            self.assertEqual(read_json(path), {"theme": "dark", "promptCacheTtl": "5m"})
+
+    def test_a_reset_lists_the_backups_removes_them_with_its_own_and_then_the_record(self):
+        path = self.folder()
+        set_ttl(os.environ, path, "1h")
+        set_ttl(os.environ, path, "5m")
+        old = self.backups(path)
+        self.assertEqual(len(old), 2, old)
+        planned = cachettl.plan(os.environ, path, "unset")
+        for backup in old:
+            self.assertIn("backups: %s is removed after the keys are put back" % backup, planned)
+        self.assertIn("backups: the copy of %s this run makes before writing it is removed too"
+                      % os.path.join(path, REL), planned)
+        lines = cachettl.apply(os.environ, path, "unset", fingerprint=fingerprint_of(planned))
+        removed = [ln for ln in lines if ln.startswith("removed ")]
+        self.assertEqual(removed[:2], ["removed %s" % b for b in old])
+        self.assertEqual(len(removed), 3, lines)  # this run's own backup too
+        self.assertEqual(lines[-1], "record: removed %s" % cachettl.record_path(os.environ, path))
+        self.assertFalse([ln for ln in lines if ln.startswith("backup: ")], lines)
+        self.assertEqual((self.backups(path), os.listdir(self.backup_dir(path))), ([], []))
+        self.assertEqual(read_json(path), {"theme": "dark"})
+
+    def test_a_backup_made_after_the_plan_makes_the_apply_stale(self):
+        path = self.folder()
+        set_ttl(os.environ, path, "1h")
+        fp = fingerprint_of(cachettl.plan(os.environ, path, "unset"))
+        late = os.path.join(self.backup_dir(path), "settings.local.json.bak-29990101T000000Z")
+        with open(late, "w") as fh:
+            fh.write("{}\n")
+        with self.assertRaises(sm.Stale):
+            cachettl.apply(os.environ, path, "unset", fingerprint=fp)
+        self.assertTrue(os.path.exists(late))
+
+    def test_a_backup_that_cannot_be_removed_keeps_the_record_and_a_re_run_removes_both(self):
+        path = self.folder()
+        set_ttl(os.environ, path, "1h")
+        record = cachettl.record_path(os.environ, path)
+        stuck = os.path.join(self.backup_dir(path), "settings.local.json.bak-00000000T000000Z")
+        os.mkdir(stuck)  # unlink refuses a directory, root included
+        with self.assertRaises(cachettl.Partial) as caught:
+            set_ttl(os.environ, path, "unset")
+        self.assertIn("backups", str(caught.exception))
+        self.assertIn(stuck, str(caught.exception))
+        self.assertTrue(os.path.exists(record))
+        self.assertEqual(self.backups(path), [stuck])  # the others went
+        os.rmdir(stuck)
+        with open(stuck, "w") as fh:
+            fh.write("{}\n")
+        lines = set_ttl(os.environ, path, "unset")
+        self.assertIn("removed %s" % stuck, lines)
+        self.assertIn("record: removed %s" % record, lines)
+        self.assertEqual((os.path.exists(record), self.backups(path)), (False, []))
+
+    def test_a_reset_with_no_record_still_removes_the_backups(self):
+        path = self.folder()
+        set_ttl(os.environ, path, "1h")
+        set_ttl(os.environ, path, "5m")
+        os.unlink(cachettl.record_path(os.environ, path))  # what a reset by an earlier version left
+        write_json(path, {"theme": "dark"})
+        old = self.backups(path)
+        self.assertEqual(len(old), 2, old)
+        lines = set_ttl(os.environ, path, "unset")
+        self.assertEqual([ln for ln in lines if ln.startswith("removed ")], ["removed %s" % b for b in old])
+        self.assertEqual(self.backups(path), [])
+
+    def test_a_set_never_removes_a_backup(self):
+        path = self.folder()
+        set_ttl(os.environ, path, "1h")
+        set_ttl(os.environ, path, "5m")
+        self.assertEqual(len(self.backups(path)), 2)
+        set_ttl(os.environ, path, "unset", subagents="5m")  # one bucket only: not a reset
+        self.assertEqual(len(self.backups(path)), 3)
+
+    def test_a_name_only_starting_like_a_backup_or_set_aside_record_is_never_printed_or_removed(self):
+        path = self.folder()
+        set_ttl(os.environ, path, "1h")
+        folder = self.backup_dir(path)
+        odd = ["settings.local.json.bak-x\nnote: planted", "settings.local.json.bak-20260101T000000Z.txt",
+               "prior-state.stale-x\nnote: planted.json"]
+        for name in odd:
+            with open(os.path.join(folder, name), "w") as fh:
+                fh.write("{}\n")
+        real = self.backups(path)
+        self.assertEqual(len(real), 1, real)  # control: the real backup still matches
+        planned = cachettl.plan(os.environ, path, "unset")
+        self.assertIn("backups: %s is removed after the keys are put back" % real[0], planned)
+        self.assertFalse([ln for ln in planned if "planted" in ln or ".txt" in ln], planned)
+        lines = cachettl.apply(os.environ, path, "unset", fingerprint=fingerprint_of(planned))
+        self.assertFalse([ln for ln in lines if "planted" in ln or ".txt" in ln], lines)
+        self.assertEqual(sorted(os.listdir(folder)), sorted(odd))
+        lines = cachettl.forget(os.environ, path)
+        self.assertFalse([ln for ln in lines if "planted" in ln], lines)
+        self.assertEqual(sorted(os.listdir(folder)), sorted(odd))
+
+    def test_a_failed_verify_restores_the_file_even_when_the_backup_went_meanwhile(self):
+        path = self.folder()
+        target = os.path.join(path, REL)
+        old = slurp(target)
+        backup_dir = self.backup_dir(path)
+
+        def verify(text):
+            for name in os.listdir(backup_dir):
+                os.unlink(os.path.join(backup_dir, name))  # a reset or forget beside this apply
+            raise ValueError("verify fails")
+        with self.assertRaises(sm.WriteFailed):
+            sm.apply_edit(target, old, old.replace("dark", "light"), verify, managed=[], backup_dir=backup_dir,
+                          backup_root=os.environ["CLAUDE_CONFIG_DIR"])
+        self.assertEqual(slurp(target), old)
 
 
 class CheckTests(gitfix.GitCase):

@@ -13,8 +13,18 @@ folder's backup directory) and which folder it was written for (real path and in
 folder to that record, so a setting the person made by hand before survives the reset. A record that names another
 folder (a worktree recreated at the same path) is ignored with a `note:`, and the first apply that records this
 folder's state copies it to a sibling `prior-state.stale-<hash>.json` (never overwritten) before it writes the new one.
-What `plan` and `apply` print of the settings file is each managed key's old and new value and a count of the other
-keys kept, never those keys' values (a local settings file can hold an `env` token, and the skill relays this output).
+What `plan` and `apply` print of the settings file is `settingsmerge.change_lines`: each value that changes, old and
+new, and a count of the other keys kept, never those keys' values (a local settings file can hold an `env` token, and
+the skill relays this output); of the exclude file, only the line it gains. A reset of both buckets also removes the
+folder's settings backups (each can hold what the file held), record or not, each named in the plan and bound by the
+fingerprint, its own new backup included, and the record only once every backup went, so a re-run retries.
+
+The backup folder sits below the config dir (which may itself be a link); every folder from there down is opened with
+`O_NOFOLLOW` through its parent's fd, and one that is a symlink or another user's is refused before anything in it is
+read, written, listed or removed (`settingsmerge.backup_dir_fd`), so a config dir whose files show another owner (a
+bind mount in a container) is refused too. Listing and removing go through that fd. The record's own read, write and
+set-aside copy still go by path after that check: the bound is a writer inside the config dir that swaps a folder for a
+link between the check and the write.
 A settings file whose managed keys the record could not hold (a TTL other than 5m or 1h, a non-boolean
 `idleCompaction`) is refused by a run that would
 make the record. The record also
@@ -115,6 +125,52 @@ def _backup_dir(env, folder):
 
 def record_path(env, folder):
     return os.path.join(_backup_dir(env, folder), RECORD_NAME)
+
+
+@contextlib.contextmanager
+def _backup_folder(env, folder):
+    """An fd on `folder`'s backup folder, each folder below the config dir opened without following a symlink
+    (`settingsmerge.backup_dir_fd`: a link or another user's folder on the way is `Refused`), or None when it does not
+    exist yet. Everything this command lists or removes there goes through the fd."""
+    try:
+        fd = settingsmerge.backup_dir_fd(_backup_dir(env, folder), config.config_dir(env))
+    except FileNotFoundError:
+        fd = None
+    try:
+        yield fd
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _is_set_aside(name):
+    """Whether `name` is one `_aside_path` makes; the whole name, since `forget` prints and removes what matches."""
+    return re.fullmatch(re.escape(os.path.splitext(RECORD_NAME)[0]) + r"\.stale-[0-9a-f]{12}(?:-[0-9]+)?\.json",
+                        name) is not None
+
+
+def _is_settings_backup(name):
+    return settingsmerge.is_backup_of(settingsmerge.LOCAL_SETTINGS_REL, name)
+
+
+def _remove(fd, directory, names, lines, failed):
+    """Unlink each of `names` in the folder `fd` holds open (`directory` is its path, for the lines), by `dir_fd`, never
+    by path, so a folder swapped for a link since it was opened is not followed. Appends `removed <path>` for each that
+    went and `<path>: <reason>` to `failed` for each that did not; a name already gone is skipped. True when none
+    failed."""
+    ok = True
+    for name in names:
+        path = os.path.join(directory, name)
+        try:
+            os.unlink(name, dir_fd=fd)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            failed.append("%s: %s" % (path, exc.strerror or exc))
+            ok = False
+            continue
+        lines.append("removed %s" % path)
+    return ok
 
 
 class Record(object):
@@ -230,6 +286,12 @@ def prepare(env, path, ttl, subagents=None, records=None, seat=None, idle_compac
     p.folder = _folder(path, env)
     p.env = env
     p.record = record_path(env, p.folder)
+    p.backup_dir = _backup_dir(env, p.folder)
+    # a record is made by the first apply that sets something, and used up by a reset of both buckets, which also
+    # removes the folder's settings backups (each can hold what the file held), record or not
+    p.resets = resets = main == "unset" and sub == "unset" and not p.idle_off
+    with _backup_folder(env, p.folder) as fd:  # refused before anything in it is read
+        p.purge = sorted(n for n in os.listdir(fd) if _is_settings_backup(n)) if resets and fd is not None else []
     rec, stale, p.record_old = _load_record(env, p.folder)
     prior = rec.prior if rec is not None else None
     (p.target, p.old, p.new), = settingsmerge.plan_cache_ttl(p.folder, main, sub, p.idle_off, prior,
@@ -244,8 +306,6 @@ def prepare(env, path, ttl, subagents=None, records=None, seat=None, idle_compac
     p.wrote = p.old != p.new
     if p.wrote and not settingsmerge.writable(p.target):
         raise settingsmerge.Refused("%s is not writable; nothing was changed" % p.target)
-    # a record is made by the first apply that sets something, and used up by a reset of both buckets
-    resets = main == "unset" and sub == "unset" and not p.idle_off
     p.prior = prior
     p.rec = rec
     if rec is None and not resets:
@@ -328,6 +388,7 @@ def _fingerprint(p, row):
             "ignore=" + json.dumps(list(p.ignore[:2]) if p.ignore else None),
             "aside=%s" % p.aside,
             "record=%s" % ("write" if p.record_new is not None else "delete" if p.record_delete else "-"),
+            "purge=" + json.dumps(p.purge),
             "shown=" + json.dumps(p.lines + p.notes)]
     return settingsmerge.combine(settingsmerge.fingerprint(inputs, what), settingsmerge.output_fingerprint(edits))
 
@@ -357,33 +418,18 @@ def _notes(env, p, data):
     return out
 
 
-def _settings_lines(p):
-    """What changes in the settings file, as the managed keys' old and new values and a count of the other keys kept.
-    The file's other values (an `env` token, say) are never printed: a unified diff re-renders the file and shows them
-    as context, and the skill relays this output to the human and into a question on disk."""
-    old = settingsmerge.parse_settings(p.target, p.old)
-    new = settingsmerge.parse_settings(p.target, p.new)
-    managed = settingsmerge.MANAGED_KEYS
-    out = []
-    for key in managed:
-        if (key in old, old.get(key)) != (key in new, new.get(key)):
-            out.append("  %s: %s -> %s" % (key, json.dumps(old[key]) if key in old else "absent",
-                                           json.dumps(new[key]) if key in new else "absent"))
-    kept = len([k for k in new if k not in managed])
-    out.append("  %d other key%s kept as they are, not shown" % (kept, "" if kept == 1 else "s"))
-    return out
-
-
 def _diff_lines(p):
-    out = []
     if p.old == p.new:
-        out.append("settings: no change to %s" % p.target)
+        out = ["settings: no change to %s" % p.target]
     else:
-        out.append("settings: %s" % p.target)
-        out.extend(_settings_lines(p))
+        out = settingsmerge.change_lines(p.target, p.old, p.new)  # never the file's other values
     if p.ignore is not None:
-        out.append("git exclude: %s" % p.ignore[0])
-        out.extend(settingsmerge.diff(p.ignore[0], p.ignore[2], _exclude_new(p.ignore)).splitlines())
+        # the one line appended, never the file's neighbouring lines, which can name the person's paths
+        out.append("git exclude: %s gains %s" % (p.ignore[0], p.ignore[1]))
+    for name in p.purge:
+        out.append("backups: %s is removed after the keys are put back" % os.path.join(p.backup_dir, name))
+    if p.resets and p.wrote and p.old is not None:
+        out.append("backups: the copy of %s this run makes before writing it is removed too" % p.target)
     if p.record_new is not None:
         out.append("record: %s would hold the prior state of the managed keys:" % p.record)
         out.extend(p.record_new.splitlines())
@@ -461,15 +507,16 @@ def _execute(p):
     if p.wrote:
         try:
             backup = settingsmerge.apply_edit(p.target, p.old, p.new, settingsmerge.verify_json(p.new),
-                                              managed=p.managed, backup_dir=_backup_dir(p.env, p.folder),
-                                              expect_real=p.expect_real)
+                                              managed=p.managed, backup_dir=p.backup_dir,
+                                              backup_root=config.config_dir(p.env), expect_real=p.expect_real)
         except Exception:
             _undo_record(p)  # a refused write leaves no record of a state this run never changed
             raise
         lines.append("wrote %s: main=%s subagents=%s" % (p.target, p.main, p.sub))
-        if backup:
+        if backup and not p.resets:  # a reset removes it below, with a `removed` line
             lines.append("backup: %s" % backup)
     else:
+        backup = None
         lines.append("unchanged %s" % p.target)
     lines.extend(_diff_lines(p))
     lines.extend(p.notes)
@@ -491,17 +538,35 @@ def _execute(p):
             lines.append("roster: %s cache-ttl=%s" % (p.seat, p.value))
         except (roster.EditRefused, roster.RosterError, OSError) as exc:
             failed.append(("roster", exc))
-    if p.record_delete:
-        try:
-            os.unlink(p.record)
-            lines.append("record: removed %s" % p.record)
-        except OSError as exc:
-            failed.append(("record", exc))
+    if p.resets:
+        _reset_removals(p, backup, lines, failed)
     if failed:
         raise Partial(lines, "settings %s; %s not: %s" % (
             "written" if p.wrote else "unchanged", "/".join(name for name, _ in failed),
             "; ".join(str(exc) for _, exc in failed)))
     return lines
+
+
+def _reset_removals(p, backup, lines, failed):
+    """A reset's last steps: the backups the plan listed and this run's own, then the record, and the record only once
+    every backup went, so a re-run, which finds the record, retries what is left."""
+    gone = []
+    try:
+        with _backup_folder(p.env, p.folder) as fd:
+            names = p.purge + ([os.path.basename(backup)] if backup else [])
+            if fd is not None and _remove(fd, p.backup_dir, names, lines, gone) and p.record_delete:
+                try:
+                    os.unlink(RECORD_NAME, dir_fd=fd)
+                    lines.append("record: removed %s" % p.record)
+                except OSError as exc:
+                    failed.append(("record", "%s: %s" % (p.record, exc.strerror or exc)))
+            elif fd is None and p.record_delete:
+                failed.append(("record", "%s: the folder is gone" % p.record))
+    except (settingsmerge.Refused, OSError) as exc:
+        gone.append(str(exc))
+    if gone:
+        failed.append(("backups", "; ".join(gone) + (" (the record stays, so a re-run retries)"
+                                                     if p.record_delete else "")))
 
 
 def _held(folder):
@@ -528,24 +593,18 @@ def forget(env, path, records=None):
     with another records folder, takes no lock this one waits on."""
     folder = _folder(path, env, gone_ok=True)
     record = record_path(env, folder)
-    lines, failed, record_removed = [], [], False
+    lines, failed = [], []
     with address.locked(records) if records is not None else contextlib.nullcontext():
         there = os.path.isdir(folder)
-        note = _forget_note(env, folder) if there else []  # read before the unlink: it names what the record held
-        settings = os.path.join(folder, settingsmerge.LOCAL_SETTINGS_REL)
-        for name in ([record] + sorted(glob.glob(glob.escape(os.path.splitext(record)[0]) + ".stale-*.json"))
-                     + settingsmerge.backups_of(settings, os.path.dirname(record))):
-            try:
-                os.unlink(name)
-            except FileNotFoundError:
-                continue
-            except OSError as exc:
-                failed.append("%s: %s" % (name, exc))
-                continue
-            lines.append("removed %s" % name)
-            record_removed = record_removed or name == record
-        if record_removed:
-            lines.extend(note)
+        with _backup_folder(env, folder) as fd:  # refused before the note reads the record through it
+            if fd is not None:
+                note = _forget_note(env, folder) if there else []  # read before the unlink: it names what it held
+                names = os.listdir(fd)
+                _remove(fd, os.path.dirname(record), [RECORD_NAME] * (RECORD_NAME in names)
+                        + sorted(filter(_is_set_aside, names)) + sorted(filter(_is_settings_backup, names)),
+                        lines, failed)
+                if "removed %s" % record in lines:
+                    lines.extend(note)
     if failed:
         raise Partial(lines, "not removed: %s" % "; ".join(failed))
     return lines or ["no record for %s%s" % (folder, "" if there else " (no such folder)")]

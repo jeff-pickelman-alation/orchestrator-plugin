@@ -260,7 +260,7 @@ block, no continuation. Its own failure exits 0 and prints nothing.
   `startup` and `/clear` and in `orch-boot`, asks for a re-run while a group the person accepted lacks rules the
   installed lists name or holds a dropped one (or the file holds a group's old ask entries and none of its allow rules; while old ask entries remain, the re-run only removes), and a no to the group, recorded per group and per `settings.json` through
   `orch-migrate keep`, ends it for later additions and comes back for a later dropped rule; seat sessions are not
-  told at their start): three groups, each its own diff and
+  told at their start): three groups, each its own change and
   yes (the records folder in `additionalDirectories`, the plugin's everyday commands, not those that close or re-seat a
   session, run a program, change who holds the address or message another effort, a read-only Paradev list), in the user `settings.json` only, through `orch-settings-merge`. A command
   that can run a program or act on another session is split by subcommand and keeps asking by having no rule, never

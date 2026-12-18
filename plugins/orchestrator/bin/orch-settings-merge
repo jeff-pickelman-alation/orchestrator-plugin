@@ -24,14 +24,20 @@
   write-policy <file>             merge the policy lines in <file> into $CLAUDE_CONFIG_DIR/orchestrator-policy.md
   write-profile <draft>           merge the keyed items in <draft> into the repo's shared profile,
                                   <repo top>/.claude/skills/orchestrator-profile/SKILL.md (a new file gets a skeleton);
-                                  the backup goes under $CLAUDE_CONFIG_DIR/orchestrator-backups/, never in the repo
+                                  the backup goes under $CLAUDE_CONFIG_DIR/orchestrator-backups/, never in the repo;
+                                  a backup folder that is, or sits below, a symlink, or is another user's, is refused
+                                  (exit 3, plan included)
   write-profile-local <draft>     the same merge for the per-repo personal file (`orch-profile-detect --personal-path`)
   remove-policy <file>            remove the lines listed in <file> from the policy file (each line's first occurrence)
 
-`plan` prints a unified diff and a `fingerprint:` line (a SHA-256 over the operation and its value, the bytes of every
-file the operation reads, and the exact bytes `apply` would write to each file;
-for retire-hook, the sorted (path, bytes) pairs of every settings file it scans and every script a non-managed hook
-runs, which is read to recognise a renamed seam hook) and changes nothing. `apply` requires
+`plan` prints the change and a `fingerprint:` line. For a JSON settings file that is a `settings: <path>` line
+(`(new file)` added for one it creates), each value that changes at its key path, old and new JSON-encoded on one line
+(`absent` for a missing side; a list as its entries added and removed, an object entry that changed by its changed
+parts), a count of the top-level keys kept, and a `layout:` line when the rewrite re-indents the file; a value that
+does not change is never printed, since a settings file can hold a token. For the policy and a profile it is a unified diff. The fingerprint is a SHA-256 over the
+operation and its value, the bytes of every file the operation reads, and the exact bytes `apply` would write to each
+file (for retire-hook, the sorted (path, bytes) pairs of every settings file it scans and every script a non-managed
+hook runs, which is read to recognise a renamed seam hook). `plan` changes nothing. `apply` requires
 that fingerprint and refuses, touching nothing, when any file differs from what the plan saw. A missing fingerprint is
 refused, never treated as "no check". Then `apply` backs the file up to <file>.bak-<UTC ts>, writes atomically,
 re-parses, and leaves the original in place on any failure. A second `apply` reports "no change" and writes nothing.
@@ -47,7 +53,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import allowrules, cliargs, config, settingsmerge as sm
+from orchlib import allowrules, cliargs, config, settingsmerge as sm, settingsplan
 
 
 def main(argv):
@@ -84,51 +90,8 @@ def main(argv):
         parser.error("%s needs an existing file" % args.op)
     env = os.environ
     cwd = args.cwd or env.get("CLAUDE_PROJECT_DIR") or os.getcwd()
-    managed = env.get("ORCH_MANAGED_SETTINGS") or config.managed_settings_path()
-    protected = sm.managed_paths(managed)
-    kind = "json"
-    backup_dir = None
-    managed_found, leftovers = [], []
     try:
-        if args.op == "retire-hook":
-            scanned = sm.handhook.settings_paths(env, cwd, managed_path=managed)
-            # The scripts those hooks run are read to recognise a renamed seam hook, so they decide what is retired.
-            # A managed file's hooks only ever produce the `managed:` report, never a write, so its scripts stay out.
-            editable = [p for p in scanned if sm.managed_alias(p, protected) is None]
-            inputs = scanned + sm.handhook.candidate_scripts(editable, base=cwd)
-        elif args.op in ("set-autocompact", "add-directory", "allow-rules"):
-            inputs = [sm.user_settings_path(env)]
-        elif args.op == "write-profile":
-            inputs = [sm.profile_target(cwd), os.path.realpath(args.value)]
-        elif args.op == "write-profile-local":
-            personal = sm.repoid.personal_profile_path(env, cwd)  # None while the remote is ambiguous: refused below
-            inputs = [personal, os.path.realpath(args.value)] if personal else [os.path.realpath(args.value)]
-        else:
-            inputs = [sm.policy_path(env), os.path.realpath(args.value)]  # the same file, however it was spelled
-        # The operation and its value decide what is written from the same files, so they are part of what was approved:
-        # a plan for `set-autocompact false` must not license `set-autocompact true`.
-        what = [args.op] + ([args.value] if args.op in ("set-autocompact", "add-directory", "allow-rules") else [])
-        before = sm.fingerprint(inputs, what)
-        if args.op == "retire-hook":
-            edits, managed_found, leftovers = sm.plan_retire_hook(env, cwd, managed)
-        elif args.op == "set-autocompact":
-            edits = sm.plan_autocompact(env, args.value == "true")
-        elif args.op == "add-directory":
-            edits = sm.plan_add_directory(env, args.value)
-        elif args.op == "allow-rules":
-            edits = sm.plan_allow_rules(env, args.value)
-        elif args.op == "write-policy":
-            edits, kind = sm.plan_policy(env, args.value), "text"
-        elif args.op == "write-profile":
-            edits, kind = sm.plan_profile(env, cwd, args.value), "text"
-            backup_dir = sm.profile_backup_dir(env, cwd)
-        elif args.op == "write-profile-local":
-            edits, kind = sm.plan_profile_local(env, cwd, args.value), "text"
-        else:
-            edits, kind = sm.plan_remove_policy(env, args.value), "text"
-        sm.refuse_managed(edits, protected)  # every operation, whichever file it targets: managed is never edited
-        if sm.fingerprint(inputs, what) != before:  # a file moved while the plan was being computed
-            raise sm.Stale("a file changed while the plan was computed")
+        plan = settingsplan.compute(env, cwd, args.op, args.value)
     except sm.Managed as exc:
         print("managed: %s" % exc)
         sys.stderr.write("orch-settings-merge: refused: %s\n" % exc)
@@ -142,82 +105,36 @@ def main(argv):
     except OSError as exc:
         sys.stderr.write("orch-settings-merge: %s\n" % exc)
         return 4
-    if args.op == "write-profile":
-        print("target: %s" % edits[0][0])  # the resolved path, so a reader can see where it lands
-    for finding in managed_found:
-        where = finding["file"]
-        if finding["managed"] != where:
-            where = "%s (the managed settings file %s)" % (where, finding["managed"])
-        print("managed: %s carries a %s hook (%s); managed settings are never edited here, ask an administrator" % (
-            where, finding["event"], finding["command"]))
-    seen = sm.combine(before, sm.output_fingerprint(edits))
-    if args.mode == "apply" and args.fingerprint.strip() != seen:
+    for line in settingsplan.head_lines(plan):
+        print(line)
+    if args.mode == "apply" and args.fingerprint.strip() != plan.seen:
         sys.stderr.write("orch-settings-merge: the files changed since the plan was shown (fingerprint mismatch); "
                          "nothing was changed, run plan again and ask again\n")
         return 5
-    changes = [(p, o, n) for p, o, n in edits if o != n]
-    override = sm.autocompact_override(env, cwd, managed, args.value == "true") if args.op == "set-autocompact" else None
-    notes = []
-    if args.op == "allow-rules":
-        notes = ["note: %s is also in permissions.%s of %s, which outranks allow, so it keeps %s" % (
-            rule, key, sm.user_settings_path(env), "asking" if key == "ask" else "being refused")
-            for rule, key in sm.allow_conflicts(env, args.value)]
-        notes += ["note: %s in permissions.allow of %s allows %s, which this group does not allow and an earlier "
-                  "version stopped with an ask entry this one does not write (this note did not read the file's ask "
-                  "or deny entries, nor a project's or local settings); remove it by hand if that is not meant" % (
-                      entry, sm.user_settings_path(env), allowrules.UNGUARDED_WHAT[args.value])
-                  for entry in sm.unguarded_allows(env, args.value)]
-    if override:
-        note = ("note: %s sets autoCompactEnabled to %s and takes precedence over the user settings, so the effective "
-                "value stays %s after this change" % (override[0], str(override[1]).lower(), str(override[1]).lower()))
-    if not changes:
-        print("no change")
-        where = sm.autocompact_where(env, args.value == "true") if args.op == "set-autocompact" else None
-        if where:
-            print("where: %s holds autoCompactEnabled=%s (a legacy location: any settings file that sets the "
-                  "key takes precedence over it)" % (where, args.value))
-        if override:
-            print(note)  # a no-change plan still hides the winner unless the note says so
-        for line in notes:
-            print(line)
-        print("fingerprint: %s" % seen)
-        return 0
-    for path, old, new in changes:
-        shown = sm.diff(path, old, new)
-        print(shown if shown.endswith("\n") else shown + "\n", end="")  # a file without a final newline must not swallow the next line
-    if override:
-        print(note)
-    for line in notes:
+    for line in settingsplan.body_lines(plan, args.mode):
         print(line)
-    if leftovers and args.mode == "plan":
-        print("\n".join(leftovers + [sm.LEFTOVER_NOTE]))
-    if args.mode == "plan":
-        print("fingerprint: %s" % seen)
+    if args.mode == "plan" or not plan.changes:
         return 0
-    for path, _old, _new in changes:
-        if not sm.writable(path):
-            sys.stderr.write("orch-settings-merge: %s is not writable; nothing was changed\n" % path)
-            return 4
-    done = []
-    for path, old, new in changes:
-        verify = sm.verify_json(new) if kind == "json" else sm.verify_text(new)
-        try:
-            backup = sm.apply_edit(path, old, new, verify, managed=protected, backup_dir=backup_dir)
-        except (sm.WriteFailed, sm.Managed) as exc:
-            if isinstance(exc, sm.Managed):  # the file became a managed one after the plan was recomputed
-                print("managed: %s" % exc)
-                sys.stderr.write("orch-settings-merge: refused, nothing written to it: %s\n" % exc)
-            else:
-                sys.stderr.write("orch-settings-merge: write failed, original kept: %s\n" % exc)
-            if done:
-                sys.stderr.write("orch-settings-merge: already written before the failure: %s\n" % ", ".join(done))
-            return 3 if isinstance(exc, sm.Managed) else 4
-        done.append(path)
-        print("wrote %s%s" % (path, " (backup %s)" % backup if backup else ""))
-    if leftovers:
-        print("\n".join(leftovers + [sm.LEFTOVER_NOTE]))  # what stays on disk, once the entries are gone
+    path = settingsplan.unwritable(plan)
+    if path:
+        sys.stderr.write("orch-settings-merge: %s is not writable; nothing was changed\n" % path)
+        return 4
+    try:
+        lines = settingsplan.apply(plan)
+    except settingsplan.ApplyFailed as exc:
+        for line in exc.lines:
+            print(line)
+        if isinstance(exc.cause, sm.Managed):  # the file became a managed one after the plan was recomputed
+            print("managed: %s" % exc.cause)
+            sys.stderr.write("orch-settings-merge: refused, nothing written to it: %s\n" % exc.cause)
+        else:
+            sys.stderr.write("orch-settings-merge: write failed, original kept: %s\n" % exc.cause)
+        if exc.done:
+            sys.stderr.write("orch-settings-merge: already written before the failure: %s\n" % ", ".join(exc.done))
+        return 3 if isinstance(exc.cause, sm.Managed) else 4
+    for line in lines:
+        print(line)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

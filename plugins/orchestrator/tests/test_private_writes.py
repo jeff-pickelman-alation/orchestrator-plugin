@@ -30,8 +30,6 @@ MIN_FILES = 60  # the scan must read a real tree: a wrong path filter fails here
 
 # (file, function, reason): a plain write the helper must not replace.
 ALLOWED = [
-    ("plugins/orchestrator/lib/orchlib/settingsmerge.py", "_write_backup",
-     "the backup of a user's own settings file, in a folder made 0700 and created 0600 by O_EXCL"),
     ("plugins/orchestrator/lib/orchlib/settingsmerge.py", "apply_edit",
      "the user's own settings folder keeps its mode, and the file keeps the mode it has"),
     # Files that were owner-only before the helper existed. Each builds a predictable `.tmp.<pid>` name, which is

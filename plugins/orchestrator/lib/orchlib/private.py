@@ -14,6 +14,7 @@ import stat
 import tempfile
 
 NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 
 
 def make_dirs(path):
@@ -91,6 +92,60 @@ def _link_refused(path, flags, mode):
         if exc.errno == errno.ELOOP:
             raise OSError(errno.ELOOP, "a symlink is refused", path) from None
         raise
+
+
+def _open_own_dir_at(name, parent_fd, shown):
+    try:
+        fd = os.open(name, os.O_RDONLY | DIRECTORY | NOFOLLOW, dir_fd=parent_fd)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR) and os.path.islink(shown):
+            raise OSError(errno.ELOOP, "a symlink is refused", shown) from None
+        raise OSError(exc.errno, exc.strerror, shown) from None  # the whole path, not the last part opened by dir_fd
+    try:
+        if os.fstat(fd).st_uid != os.getuid():
+            raise OSError(errno.EPERM, "another user's folder is refused", shown)
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def open_own_dir(path, root=None, create=False):
+    """An fd on the folder `path`, for listing, reading, creating and unlinking inside it by `dir_fd=`: a symlink at
+    `path` is refused, never followed, and so is another user's folder. Working through the fd binds every later step
+    to the folder that was checked, so a name swapped for a link afterwards is not followed either.
+
+    With `root` (a folder above `path`, such as the config dir, which may itself be a link and is followed), every
+    folder from `root` down to `path` is opened that way, each through its parent's fd, so a link anywhere below `root`
+    is refused too; with `create` a missing one is made 0700 through its parent's fd (and `root` by `make_dirs`).
+
+    A symlink is one `OSError(ELOOP, "a symlink is refused", <that folder>)` (macOS reports `O_DIRECTORY |
+    O_NOFOLLOW` on a link as ENOTDIR, so the name is looked at); another user's folder is `OSError(EPERM, ...)`; a
+    missing one is `FileNotFoundError`."""
+    if root is None:
+        return _open_own_dir_at(path, None, path)
+    parts = os.path.relpath(path, root).split(os.sep)
+    if parts[0] in (os.curdir, os.pardir):
+        raise ValueError("%s is not below %s" % (path, root))
+    if create:
+        make_dirs(root)
+    fd = os.open(root, os.O_RDONLY | DIRECTORY)
+    shown = root
+    try:
+        for part in parts:
+            shown = os.path.join(shown, part)
+            if create:
+                try:
+                    os.mkdir(part, 0o700, dir_fd=fd)
+                except FileExistsError:
+                    pass  # there already, or made by another process first: it is checked like any other
+            child = _open_own_dir_at(part, fd, shown)
+            os.close(fd)
+            fd = child
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
 
 
 def open_append(path):

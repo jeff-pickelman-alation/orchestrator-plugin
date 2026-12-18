@@ -57,6 +57,61 @@ class HelperTests(LinkCase):
                 self.assertLinkRefused(ctx, path)
 
 
+class OwnDirTests(LinkCase):
+    def test_a_linked_folder_is_refused_with_the_path_and_the_reason(self):
+        os.mkdir(os.path.join(self.root, "target"))
+        path = os.path.join(self.root, "linked")
+        os.symlink(os.path.join(self.root, "target"), path)
+        with self.assertRaises(OSError) as ctx:
+            private.open_own_dir(path)
+        self.assertLinkRefused(ctx, path)
+
+    def test_a_real_folder_opens_and_a_file_or_a_missing_name_does_not(self):
+        fd = private.open_own_dir(self.root)
+        try:
+            self.assertIn("real", os.listdir(fd))
+        finally:
+            os.close(fd)
+        with self.assertRaises(OSError) as ctx:
+            private.open_own_dir(os.path.join(self.root, "real"))
+        self.assertEqual(ctx.exception.errno, errno.ENOTDIR)
+        with self.assertRaises(FileNotFoundError):
+            private.open_own_dir(os.path.join(self.root, "absent"))
+
+    def test_another_users_folder_is_refused(self):
+        real = os.getuid
+        private.os.getuid = lambda: real() + 1  # the folder's owner, read by fstat, is now someone else
+        try:
+            with self.assertRaises(OSError) as ctx:
+                private.open_own_dir(self.root)
+        finally:
+            private.os.getuid = real
+        self.assertEqual(ctx.exception.errno, errno.EPERM)
+        self.assertIn("another user", str(ctx.exception))
+        self.assertIn(self.root, str(ctx.exception))
+
+    def test_with_a_root_a_path_not_below_it_is_refused(self):
+        for path in (self.root, os.path.dirname(self.root), os.path.join(os.path.dirname(self.root), "elsewhere")):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                private.open_own_dir(path, self.root)
+
+    def test_with_a_root_a_file_or_another_users_folder_on_the_way_is_refused_by_its_path(self):
+        with self.assertRaises(OSError) as ctx:
+            private.open_own_dir(os.path.join(self.root, "real", "below"), self.root)
+        self.assertEqual((ctx.exception.errno, ctx.exception.filename), (errno.ENOTDIR, os.path.join(self.root, "real")))
+        below = os.path.join(self.root, "a", "b")
+        os.makedirs(below)
+        os.close(private.open_own_dir(below, self.root))  # control: this user's folders open
+        real = os.getuid
+        private.os.getuid = lambda: real() + 1
+        try:
+            with self.assertRaises(OSError) as ctx:
+                private.open_own_dir(below, self.root)
+        finally:
+            private.os.getuid = real
+        self.assertEqual((ctx.exception.errno, ctx.exception.filename), (errno.EPERM, os.path.join(self.root, "a")))
+
+
 class RecordsLockBinTests(LinkCase):
     def test_a_linked_records_lock_is_one_stderr_line_and_exit_2(self):
         records = os.path.join(self.root, "rec")

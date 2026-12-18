@@ -319,6 +319,43 @@ class WriteProfileTests(ProfileOpsCase):
         backup = [l for l in proc.stdout.splitlines() if "backup " in l][0].split("(backup ", 1)[1].rstrip(")")
         self.assertTrue(backup.startswith(os.path.join(self.cfg, "orchestrator-backups")))
 
+    def test_a_symlinked_backup_folder_is_refused_by_plan_and_apply_and_never_written_through(self):
+        self.cli("apply", "write-profile", self.draft)  # the profile exists now, so the next apply would back it up
+        before = self.read(PROFILE)
+        more = self.write(self.tmp, "more.md", DRAFT.replace("screenshots", "a screen recording"))
+        backup_dir = sm.profile_backup_dir(os.environ, self.path)
+        top = os.path.join(self.cfg, "orchestrator-backups")
+        for name, link in (("a folder above it", top), ("the backup folder", backup_dir)):  # top first: none exists
+            with self.subTest(name):
+                outside = os.path.join(self.tmp, "outside-" + name.replace(" ", "-"))
+                os.makedirs(outside)
+                os.makedirs(os.path.dirname(link), exist_ok=True)
+                os.symlink(outside, link)
+                try:
+                    for mode in ("plan", "apply"):
+                        proc = self.cli(mode, "write-profile", more, expect=3)
+                        self.assertIn("is a symlink", proc.stderr)
+                        self.assertNotIn("fingerprint:", proc.stdout)
+                    self.assertEqual([os.path.join(d, f) for d, _, fs in os.walk(outside) for f in fs], [])
+                    self.assertEqual(self.read(PROFILE), before)
+                finally:
+                    os.unlink(link)
+        self.cli("apply", "write-profile", more)  # control: with the links gone the same apply goes through
+        self.assertNotEqual(self.read(PROFILE), before)
+
+    def test_apply_edit_never_writes_a_backup_through_a_symlinked_backup_folder(self):
+        target = self.write(self.tmp, "target.md", "old\n")
+        outside = os.path.join(self.tmp, "outside")
+        os.makedirs(outside)
+        root = os.path.join(self.tmp, "root")
+        os.makedirs(root)
+        os.symlink(outside, os.path.join(root, "bk"))
+        with self.assertRaises(sm.WriteFailed) as caught:
+            sm.apply_edit(target, "old\n", "new\n", sm.verify_text("new\n"), managed=[],
+                          backup_dir=os.path.join(root, "bk", "repo"), backup_root=root)
+        self.assertIn("is a symlink", str(caught.exception))
+        self.assertEqual((os.listdir(outside), self.read(target)), ([], "old\n"))
+
     def test_rerun_later_date_no_change(self):
         first = self.write(self.tmp, "d1.md", "## Readiness bar\n\n- Default: ui-evidence: a x <!-- source: asked 2026-01-01 -->\n")
         second = self.write(self.tmp, "d2.md", "## Readiness bar\n\n- Default: ui-evidence: a x <!-- source: asked 2026-02-02 -->\n")
