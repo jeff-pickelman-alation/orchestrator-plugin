@@ -86,9 +86,9 @@ def records_dir(text):
 
 
 def own_session_and_data(session_flag, data_dir_flag, env, script):
-    """`(session, data dir)` for a command that acts on a session's own mark (`orch-mark`, `orch-unmark`): the
-    session is `--session`, else `$CLAUDE_CODE_SESSION_ID`, and inside a session only that one; the data dir is
-    `--data-dir`, else the one `pointer.data_dir_for` finds. ValueError (one line; exit 2 in the scripts) otherwise."""
+    """`(session, data dir, own)` for a command that acts on a session's own mark (`orch-mark`, `orch-unmark`): the
+    session is `--session`, else `$CLAUDE_CODE_SESSION_ID`, and inside a session only that one; the data dir and `own`
+    are `pointer.own_data_dir`'s. ValueError (one line; exit 2 in the scripts) otherwise."""
     from orchlib import config, pointer, sessionstate
     try:
         session = config.own_session(session_flag, env)
@@ -96,7 +96,7 @@ def own_session_and_data(session_flag, data_dir_flag, env, script):
         raise ValueError("%s; a session marks, unmarks, registers and reads only itself" % exc)
     if not sessionstate.is_session_id(session):
         raise ValueError("no usable session id: pass --session <id> or run it inside a session")
-    data_dir = pointer.data_dir_for(data_dir_flag, env, script)
+    data_dir, own = pointer.own_data_dir(data_dir_flag, env, script)
     if not data_dir:
         raise ValueError("cannot find the plugin data dir; pass --data-dir <dir>")
-    return session, data_dir
+    return session, data_dir, own

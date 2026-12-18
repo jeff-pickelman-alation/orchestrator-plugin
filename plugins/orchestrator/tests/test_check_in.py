@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
 from orchlib import activation, address, checkin, inbox, prwatchstate, seatwait
+import statefix
 import prwatchfix as fx
 from prwatchfix import core, check_run, core_lite
 from test_pr_watch_runs import ruleset, script as runs_script
@@ -1921,6 +1922,69 @@ class MarkingTests(World):
             self.run_check()
         self.assertTrue(self.marked("S-keep"))
         self.assertFalse(self.marked("S-old"))
+
+
+# ----------------------------------------------------------------------------------------------------------------
+class OwnDataDirTests(World):
+    """`orch-check-in` removes state only in the plugin's own data dir: a `--data-dir` naming another folder is
+    refused, and one taken as given (no own dir found) has nothing removed and moves no waiting entry."""
+
+    def waiting(self, sid):
+        self.state(sid, terminal="T-a", event="end", at=60)
+        seatwait.register(self.records, "a", sid, "ask", self.now)
+        seatwait.move(self.records, "a", "waiting", self.now)
+
+    def check(self, own):
+        with mock.patch.dict(os.environ, {"ORCH_PR_WATCH_TEST_NOW": str(self.now)}):
+            return checkin.run(self.records, self.data, self.now, True, 60, 10, 20, self.runner, own=own)
+
+    def test_a_data_dir_it_cannot_vouch_for_loses_nothing_and_moves_no_waiting_entry(self):
+        self.seat("a")
+        self.waiting("S-end")
+        planted = statefix.plant(self.data, "S-end", self.now)
+        self.state("S-x", terminal="T-other", at=50)  # unmarked, and no row claims it: its watch entry is releasable
+        activation.watch(self.data, "S-x", [activation.Origin(os.path.realpath(self.records), "a", "c4",
+                                                              self.now - 3600)])
+        lines, _ = self.check(own=False)
+        self.assertLessEqual(planted, statefix.tree(self.data))
+        self.assertTrue(os.path.exists(os.path.join(self.data, "watch", "S-x")))
+        self.assertEqual(seatwait.read(self.records, "a")[0], "waiting")
+        self.assertEqual(lines[-1], checkin.NOT_OWN % self.data)
+        lines, _ = self.check(own=True)  # control: the own dir is pruned and released, the ended seat's entry goes idle
+        self.assertNotIn(checkin.NOT_OWN % self.data, lines)
+        for rel in ("active/S-old", "held/S-old", "watch/S-old/", "watch/S-x/"):
+            self.assertNotIn(rel, statefix.tree(self.data))
+        self.assertEqual(seatwait.read(self.records, "a")[0], "idle")
+
+    def cli(self, *args, own_env):
+        env = dict(os.environ)
+        env.pop("CLAUDE_PLUGIN_DATA", None)
+        if own_env:
+            env["CLAUDE_PLUGIN_DATA"] = own_env
+        return subprocess.run([sys.executable, CLI, "--dir", self.records] + list(args), capture_output=True,
+                              text=True, env=env, cwd=self.tmp, timeout=120)
+
+    def test_cli_refuses_another_data_dir_and_removes_nothing_there(self):
+        self.basic("a")
+        own = os.path.join(self.tmp, "own")
+        os.makedirs(own)
+        planted = statefix.plant(self.data, "S-a", self.now)
+        proc = self.cli("--data-dir", self.data, own_env=own)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stderr.count("\n"), 1, proc.stderr)
+        self.assertIn("hooks' own data dir", proc.stderr)
+        self.assertEqual(statefix.tree(self.data), planted)
+        proc = self.cli("--data-dir", self.data, own_env=self.data)  # control: the own dir, named, is pruned
+        self.assertIn(proc.returncode, (0, 1), proc.stderr)
+        self.assertNotIn("active/S-old", statefix.tree(self.data))
+
+    def test_cli_with_no_own_data_dir_removes_nothing_and_says_so(self):
+        self.basic("a")
+        planted = statefix.plant(self.data, "S-a", self.now)
+        proc = self.cli("--data-dir", self.data, own_env=None)
+        self.assertIn(proc.returncode, (0, 1), proc.stderr)
+        self.assertLessEqual(planted, statefix.tree(self.data))
+        self.assertIn(checkin.NOT_OWN % self.data, proc.stdout.splitlines())
 
 
 if __name__ == "__main__":

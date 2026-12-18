@@ -30,6 +30,8 @@ AGENT_IDLE_QUIET_S = 120
 SEAT_TIMEOUT = 40  # three 10 s `superset` calls
 PR_TIMEOUT = 100  # the mergeability re-read sleeps up to 60 s
 GIT_TIMEOUT = 10
+NOT_OWN = ("-> no plugin data dir found, so --data-dir %s was taken as given: nothing in it was released or pruned, "
+           "and its states moved no waiting entry")
 GH_TIMEOUT = 30
 WORKERS = 8
 SUBAGENT_FILES = 5000
@@ -331,16 +333,17 @@ def seat_io(row, terminal, runner):
     return liveness(row, terminal, runner), local_of(row.get("worktree"), runner)
 
 
-def mark_seats(data_dir, states, seats, choices, now):
+def mark_seats(data_dir, states, seats, choices, now, own=True):
     """Mark the session each seat row chose. `{seat name: True}` when its session was marked: `ok` rows only; a `none`
     or `ambiguous` row, or a failed mark, reads False (the row prints `marker=no`). An `ambiguous` row marks nothing
     even when it has no terminal (several live sessions match its worktree, and marking each would mark one that is
-    not the seat's); `build_seat` prints the hint that settles it."""
+    not the seat's); `build_seat` prints the hint that settles it. Outside the own data dir a mark removes nothing
+    (`activation.mark`'s `tidy`)."""
     marked = {}
     for seat, (st, status, _n) in zip(seats, choices):
         failed = False
         if st is not None:
-            failed = activation.mark(data_dir, st.get("session"), now) is not None
+            failed = activation.mark(data_dir, st.get("session"), now, tidy=own) is not None
         marked[seat["name"]] = status == "ok" and not failed
     return marked
 
@@ -685,8 +688,11 @@ def _save(records, now, rows, detached, log_lines):
     return None
 
 
-def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes, runner=subprocess.run, env=None):
-    """(lines, exit code): 0 nothing flagged, 1 something flagged, 2 a roster or read error."""
+def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes, runner=subprocess.run, env=None,
+        own=True):
+    """(lines, exit code): 0 nothing flagged, 1 something flagged, 2 a roster or read error. `own` False is a data dir
+    taken as given (`pointer.own_data_dir`, a plugin loaded in place): nothing in it is removed (no watch release, no
+    prune, marks that remove nothing), its states move no waiting entry, and a last line says so."""
     try:
         ros = roster.read(records)
     except roster.RosterError as exc:
@@ -706,17 +712,18 @@ def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes,
 
     choices = [choose(states, seat, snap) for seat in ros.seats]
     try:  # marking, releasing and pruning never change the check-in's result or exit code
-        marked = mark_seats(data_dir, states, ros.seats, choices, now)
+        marked = mark_seats(data_dir, states, ros.seats, choices, now, own)
     except Exception:
         marked = {seat["name"]: False for seat in ros.seats}
     try:  # a release or prune failure leaves the marks already made as they are
-        release_watches(records, data_dir, states, ros, now)
-        keep, origin_state = activation.prune_context(os.environ if env is None else env)
-        activation.prune(data_dir, now, keep, origin_state)
+        if own:
+            release_watches(records, data_dir, states, ros, now)
+            keep, origin_state = activation.prune_context(os.environ if env is None else env)
+            activation.prune(data_dir, now, keep, origin_state)
     except Exception:
         pass
     try:  # the seats' waiting entries: a dead seat's goes idle, a retired or unknown `from`'s goes
-        seatreg.prune(records, ended_sessions(states, snap), now)
+        seatreg.prune(records, ended_sessions(states, snap) if own else set(), now)
     except Exception:
         pass
     try:
@@ -790,4 +797,6 @@ def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes,
     lines = [head] + shown
     if problem:
         lines.append(problem)
+    if not own:
+        lines.append(NOT_OWN % data_dir)
     return lines, 1 if flagged else 0

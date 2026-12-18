@@ -27,7 +27,7 @@ def main(argv):
     p.add_argument("--data-dir", help="the plugin data dir")
     args = p.parse_args(argv)
     try:
-        session, data_dir = cliargs.own_session_and_data(args.session, args.data_dir, os.environ,
+        session, data_dir, _own = cliargs.own_session_and_data(args.session, args.data_dir, os.environ,
                                                          os.path.realpath(__file__))
     except ValueError as exc:
         sys.stderr.write("orch-unmark: %s\n" % exc)

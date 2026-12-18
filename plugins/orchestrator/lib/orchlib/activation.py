@@ -83,17 +83,19 @@ def _remove(data_dir, name, session):
     return True
 
 
-def mark(data_dir, session, now=None):
+def mark(data_dir, session, now=None, tidy=True):
     """Mark `session`: None when marked, else a one-line reason. Never raises. The marker is created before anything
-    else (a concurrent last release re-tests it), then the session's hand-over hold record and its watch are removed:
-    marked wins."""
+    else (a concurrent last release re-tests it), then, unless `tidy` is False (a data dir the caller cannot vouch
+    for: `pointer.own_data_dir`), the session's hand-over hold record and its watch are removed: marked wins either
+    way, since the gate tests the marker first."""
     if not _valid(session):
         return "bad session id"
     reason = _stamp(data_dir, ACTIVE, session, time.time() if now is None else now)
     if reason is not None:
         return reason
-    _remove(data_dir, HELD, session)
-    unwatch(data_dir, session)
+    if tidy:
+        _remove(data_dir, HELD, session)
+        unwatch(data_dir, session)
     return None
 
 
@@ -516,12 +518,12 @@ def _transcript_for(env, session):
     return found[0] if len(found) == 1 else None
 
 
-def seed(data_dir, session, cwd, env, now, ps=sessionstate.default_ps, ppid=None, transcript=None):
+def seed(data_dir, session, cwd, env, now, ps=sessionstate.default_ps, ppid=None, transcript=None, tidy=True):
     """Make a state file the check-in can read for a session that runs a command inside its own turn (`orch-boot`,
     `orch-mark`). Seeds when the file is absent or has no `pid` (a state recreated by a Stop after a removal has
-    none): a SessionStart record (sets `pid`), then, unless the turn is already open, a UserPromptSubmit stamped
-    `now` (both commands run inside a turn, so an open turn is true). None when seeded or not needed, else a
-    one-line reason."""
+    none): a SessionStart record (sets `pid`; it prunes old records unless `tidy` is False, as in `mark`), then,
+    unless the turn is already open, a UserPromptSubmit stamped `now` (both commands run inside a turn, so an open
+    turn is true). None when seeded or not needed, else a one-line reason."""
     if not _valid(session):
         return "bad session id"
     prior = sessionstate.load(data_dir, session)
@@ -532,7 +534,7 @@ def seed(data_dir, session, cwd, env, now, ps=sessionstate.default_ps, ppid=None
     if path:
         start["transcript_path"] = path
     try:
-        sessionstate.record(data_dir, start, env, now, ps=ps, ppid=ppid)
+        sessionstate.record(data_dir, start, env, now, ps=ps, ppid=ppid, prune=tidy)
         after = sessionstate.load(data_dir, session)
         if after is None:
             return "could not write the session state"

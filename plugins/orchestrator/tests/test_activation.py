@@ -13,9 +13,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import activation, banner, seatwait, sessionstate
+from orchlib import activation, banner, pointer, seatwait, sessionstate
 
 import gitfix
+import statefix
 
 SID = "11111111-2222-3333-4444-555555555555"
 OTHER = "aaaaaaaa-2222-3333-4444-555555555555"
@@ -628,6 +629,53 @@ class SeedTests(ActivationCase):
         self.assertEqual(self.load()["transcript_path"], "/t/x.jsonl")
 
 
+class OwnDataDirTests(ActivationCase):
+    """A pre-allowed command that takes `--data-dir` removes state only in the plugin's own data dir
+    (`pointer.own_data_dir`): a flag naming another folder is refused, and with no own dir found it is taken as given
+    and the caller removes nothing there."""
+
+    def setUp(self):
+        super().setUp()
+        self.other = os.path.join(self.tmp, "other")
+        os.makedirs(self.other)
+        self.env = {"CLAUDE_PLUGIN_DATA": self.data}
+        self.script = os.path.join(PLUGIN, "bin", "orch-mark")  # a checkout: no install layout to derive from
+
+    def test_the_own_dir_by_any_spelling_returns_the_found_path(self):
+        link = os.path.join(self.tmp, "link")
+        os.symlink(self.data, link)
+        for flag in (None, self.data, link, self.data + "/"):
+            self.assertEqual(pointer.own_data_dir(flag, self.env, self.script), (self.data, True), flag)
+
+    def test_another_folder_is_refused_when_the_own_dir_is_known(self):
+        with self.assertRaises(ValueError) as caught:
+            pointer.own_data_dir(self.other, self.env, self.script)
+        self.assertIn("hooks' own data dir", str(caught.exception))
+
+    def test_with_no_own_dir_the_flag_is_taken_as_given_and_not_vouched_for(self):
+        self.assertEqual(pointer.own_data_dir(self.other, {}, self.script), (self.other, False))
+        self.assertEqual(pointer.own_data_dir(None, {}, self.script), (None, False))
+
+    def test_a_mark_that_cannot_vouch_for_its_folder_removes_nothing(self):
+        planted = statefix.plant(self.other, SID, NOW)
+        self.assertIsNone(activation.mark(self.other, SID, NOW, tidy=False))
+        self.assertTrue(activation.is_marked(self.other, SID))
+        self.assertLessEqual(planted, statefix.tree(self.other))
+        activation.mark(self.other, SID, NOW)  # control: the own dir's mark removes the hold record and the watch
+        self.assertFalse(os.path.exists(os.path.join(self.other, "held", SID)))
+        self.assertFalse(os.path.exists(os.path.join(self.other, "watch", SID)))
+
+    def test_a_seed_that_cannot_vouch_for_its_folder_prunes_no_old_state(self):
+        planted = statefix.plant(self.other, SID, NOW)
+        me = os.getpid()
+        ps = lambda env: "%d 1 Mon Jan  1 00:00:00 2024 claude\n%d %d Mon Jan  1 00:00:01 2024 python3 x\n" % (
+            me, me + 1, me)
+        self.assertIsNone(activation.seed(self.other, SID, self.tmp, {}, NOW, ps=ps, ppid=me + 1, tidy=False))
+        self.assertLessEqual(planted, statefix.tree(self.other))
+        activation.seed(self.other, OTHER, self.tmp, {}, NOW, ps=ps, ppid=me + 1)  # control
+        self.assertFalse(os.path.exists(os.path.join(self.other, "sessions", "old.json")))
+
+
 class OrchMarkTests(ActivationCase):
     BIN = os.path.join(PLUGIN, "bin", "orch-mark")
 
@@ -643,8 +691,7 @@ class OrchMarkTests(ActivationCase):
     def run_mark(self, *args, env=None, expect=0):
         full = {"PATH": self.shim + os.pathsep + os.environ["PATH"], "HOME": self.tmp,
                 "CLAUDE_CONFIG_DIR": os.path.join(self.tmp, "cfg")}
-        if "--dir" in args:  # a registration runs in the hooks' own data dir, which a checkout implies only by this
-            full["CLAUDE_PLUGIN_DATA"] = self.data
+        full["CLAUDE_PLUGIN_DATA"] = self.data  # the hooks' own data dir, which a checkout implies only by this
         full.update(env or {})
         proc = subprocess.run([sys.executable, self.BIN] + list(args), capture_output=True, text=True, env=full,
                               timeout=30, cwd=self.tmp)
@@ -694,6 +741,26 @@ class OrchMarkTests(ActivationCase):
         activation.watch(self.data, SID, [origin("/r/a"), origin("/r/b", "seat-b")])
         self.run_mark("--data-dir", self.data, "--session", SID)
         self.assertFalse(os.path.exists(os.path.join(self.data, "watch", SID)))
+
+    def test_orch_mark_refuses_another_data_dir_and_removes_nothing_there(self):
+        other = os.path.join(self.tmp, "other")
+        planted = statefix.plant(other, SID, NOW)
+        proc = self.run_mark("--data-dir", other, "--session", SID, expect=2)
+        self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+        self.assertIn("hooks' own data dir", proc.stderr)
+        self.assertEqual(statefix.tree(other), planted)  # nothing removed, nothing written
+        self.run_mark("--data-dir", self.data, "--session", SID)  # control: the own dir, named, marks
+
+    def test_orch_mark_with_no_own_data_dir_removes_nothing_in_the_flags_folder(self):
+        other = os.path.join(self.tmp, "other")
+        planted = statefix.plant(other, SID, NOW)
+        proc = self.run_mark("--data-dir", other, "--session", SID, env={"CLAUDE_PLUGIN_DATA": ""})
+        self.assertIn("marked: " + SID, proc.stdout)
+        self.assertLessEqual(planted, statefix.tree(other))
+        statefix.plant(self.data, SID, NOW)  # control: the own dir loses the hold record, the watch and old state
+        self.run_mark("--session", SID)
+        for rel in ("held/" + SID, "watch/" + SID, "sessions/old.json"):
+            self.assertFalse(os.path.exists(os.path.join(self.data, rel)), rel)
 
     def test_orch_mark_transcript_flag(self):
         self.run_mark("--data-dir", self.data, "--session", SID, "--transcript", "/t/x.jsonl")
@@ -788,6 +855,14 @@ class OrchMarkTests(ActivationCase):
         self.assertEqual(self.run_unmark("--data-dir", self.data, "--session", SID).stdout.strip(),
                          "not marked: " + SID)
 
+    def test_orch_unmark_refuses_another_data_dir(self):
+        other = os.path.join(self.tmp, "other")
+        activation.mark(other, SID)
+        proc = self.run_unmark("--data-dir", other, "--session", SID, env={"CLAUDE_PLUGIN_DATA": self.data},
+                               expect=2)
+        self.assertIn("hooks' own data dir", proc.stderr)
+        self.assertTrue(activation.is_marked(other, SID))
+
     def test_orch_mark_remove_is_bad_input_naming_orch_unmark(self):
         """The pre-allowed `orch-mark` never switches the hooks off, however the flag is spelled to the shell."""
         activation.mark(self.data, SID)
@@ -846,7 +921,7 @@ class OrchMarkTests(ActivationCase):
                                        env={"CLAUDE_CODE_SESSION_ID": ""}).stdout.strip(), "status: marked " + SID)
 
     def test_orch_mark_no_data_dir_exit_2(self):
-        proc = self.run_mark("--session", SID, expect=2)
+        proc = self.run_mark("--session", SID, env={"CLAUDE_PLUGIN_DATA": ""}, expect=2)
         self.assertIn("cannot find the plugin data dir; pass --data-dir <dir>", proc.stderr)
 
 

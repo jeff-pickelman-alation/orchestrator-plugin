@@ -6,8 +6,11 @@ screen; one line per roster PR. Line 1 always prints; then only the rows whose c
 run (`--full` prints every row). Detail goes to `<records>/check-in/log`. It is not read-only: each PR read rewrites
 that PR's state under the records folder.
 
+`--data-dir` must name the plugin's own data dir when that can be found; with none found (a plugin loaded in place) it
+is taken as given and nothing in it is removed (docs/reference.md § Which sessions the hooks run in, "Another data dir").
+
 Exit 0 nothing flagged, 1 something flagged (not a failure: never chain it with `&&`), 2 usage, a roster that does not
-parse, no roster file, or no data dir found.
+parse, no roster file, no data dir found, or a `--data-dir` naming another folder than the plugin's own.
 """
 import os
 import sys
@@ -31,13 +34,17 @@ def main(argv):
     if not os.path.isdir(args.dir):
         print("orch-check-in: --dir is not a directory: %s" % args.dir, file=sys.stderr)
         return 2
-    data_dir = pointer.data_dir_for(args.data_dir, os.environ, os.path.realpath(__file__))
+    try:
+        data_dir, own = pointer.own_data_dir(args.data_dir, os.environ, os.path.realpath(__file__))
+    except ValueError as exc:
+        print("orch-check-in: %s" % exc, file=sys.stderr)
+        return 2
     if not data_dir:
         print("orch-check-in: cannot find the plugin data dir; pass --data-dir <dir>", file=sys.stderr)
         return 2
     try:
         lines, code = checkin.run(args.dir, data_dir, time.time(), args.full, args.long_minutes, args.idle_minutes,
-                                  args.quiet_minutes)
+                                  args.quiet_minutes, own=own)
     except Exception as exc:  # a crashed run must never read as exit 1 ("flagged"): that means a seat needs a look
         print("orch-check-in: internal error (%s); nothing was checked" % exc.__class__.__name__)
         return 2

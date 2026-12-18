@@ -131,8 +131,9 @@ Tell the person why it is shaped this way:
   whole-command `roster` rule kept in a settings file this run does not edit (a project's, or one saved at a prompt)
   still allows every write, and nothing here can see it. A close still asks, but it trusts the roster's rows.
 - Some write or remove fixed-name files outside the working folders without the edit prompt, in the folder a flag names:
-  `--data-dir` (mark, check-in, pr-watch), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope),
-  and `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given.
+  `--data-dir` (pr-watch; mark and check-in only in the plugin's own data dir when they can find it, else they write
+  but remove nothing in the folder named, `docs/reference.md` § Which sessions the hooks run in), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope), and
+  `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given.
 - `inbox write --file <path>` copies any file the account can read into the records folder's inbox, which step 1 lets
   every session read without asking, so a file a session would be asked about before reading can reach a folder it is
   not asked about, and the orchestrator's session reads it.

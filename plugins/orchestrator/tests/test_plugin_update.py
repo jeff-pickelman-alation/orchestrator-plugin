@@ -112,7 +112,10 @@ class BinTest(Tree):
         os.makedirs(self.dir)
         with open(os.path.join(self.dir, "roster"), "w") as fh:
             fh.write("")
-        self.data = os.path.join(self.tmp, "data")
+        # The bins run from a cache layout, so their own data dir is the layout's: `orch-check-in` refuses a
+        # `--data-dir` naming any other folder (pointer.own_data_dir).
+        self.env.pop("CLAUDE_PLUGIN_DATA", None)
+        self.data = os.path.join(self.cfg, "plugins", "data", "orchestrator-" + MARKET)
         os.makedirs(self.data)
 
     def cached(self, version):

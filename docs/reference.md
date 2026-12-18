@@ -52,7 +52,8 @@ shell per gated hook and writes nothing.
   session set), by `orch-check-in` when it matches a roster row, or by the seat itself with `orch-mark`
   (`orch-mark --status` reads it; `orch-unmark`, which asks first, undoes it). The context-seam, session-state, prose-ask and question
   hooks run in marked sessions. Every mark (`orch-boot`, session start, `orch-check-in`, `orch-mark`) also deletes the
-  session's hold record (`held/<session id>`): a marked session is held as a marked session, with no hand-over bound.
+  session's hold record (`held/<session id>`): a marked session is held as a marked session, with no hand-over bound
+  (in a data dir taken as given, below, the record stays and the marker still wins).
 - **Watched:** `${CLAUDE_PLUGIN_DATA}/watch/<session id>/` holds one entry per records folder whose roster row could
   be this session's seat: its terminal is the row's, its working directory's own checkout root is the row's worktree (a
   folder with no `.git`, `/` and `$HOME` match nothing, and a checkout does not claim a worktree nested in it), or the row
@@ -62,6 +63,13 @@ shell per gated hook and writes nothing.
   is not watched for it). A watched session records its
   state (so `orch-check-in` can read it) but is not marked, and a headless (`claude -p`) session is never watched. A
   watch ends when `orch-check-in` marks the session or finds no row for it, or after 24 hours.
+- **Another data dir:** `orch-check-in`, `orch-mark` and `orch-unmark` take `--data-dir`, which must name the plugin's
+  own data dir (`$CLAUDE_PLUGIN_DATA`, else the one a cached install implies), compared by real path; a flag naming
+  another folder is bad input (exit 2) and nothing is read or written. So the two the allow list runs unasked can
+  never remove state in a folder the caller names. When no own data dir can be found (a plugin loaded in place), the
+  flag is taken as given: `orch-mark` and `orch-check-in` then remove nothing there (no hold record, watch, old
+  state, release or prune; the session-start hook still prunes its own), the check-in moves no waiting entry on its
+  states and says so in a last `->` line, and a registration trusts no holder's state there.
 - **Fail-open:** when the gate cannot read the session id or the data directory it runs the script, so a plain
   session then behaves as it did before the gate. The startup banner's gate is the exception: with no session id or
   data directory no banner can have been armed, so it exits 0 without starting Python.
@@ -78,7 +86,7 @@ session id, the mode and the registration time; the time it entered its state is
 
 | Command or hook | What it does |
 | --- | --- |
-| `orch-mark --dir <records> --from <seat> [--every-turn]` | After the mark, registers the session as the seat whose live roster row carries that `from`, idle. Refused (exit 3, one line; the mark stands) for the session the address names, for a `from` no live seat row carries, for a row that names a terminal, workspace, worktree or branch this session is not in (a `worktree=` that is no checkout root places no session, so it alone binds nothing), for a seat a still-running session holds unless the row places this one by terminal or workspace (a re-seat's successor; a worktree or branch match comes from the current directory, so it never displaces a running holder), and for a folder outside the records root; exit 3 too when the entry cannot be written. A session holds one seat: its entries in other folders under the records root go. `--every-turn` (a brainstorm seat) counts every finished turn as a wait. Run again after every `/clear`. Inside a session, a `--session` naming another session than `$CLAUDE_CODE_SESSION_ID` is bad input (exit 2), for the mark, `--status` and the registration; a registration with a `--data-dir` other than the hooks' own is bad input too. When the hooks' own cannot be found (a plugin loaded in place), the `--data-dir` is taken as given and any other holder of the seat counts as running. `--remove` is bad input naming `orch-unmark`. |
+| `orch-mark --dir <records> --from <seat> [--every-turn]` | After the mark, registers the session as the seat whose live roster row carries that `from`, idle. Refused (exit 3, one line; the mark stands) for the session the address names, for a `from` no live seat row carries, for a row that names a terminal, workspace, worktree or branch this session is not in (a `worktree=` that is no checkout root places no session, so it alone binds nothing), for a seat a still-running session holds unless the row places this one by terminal or workspace (a re-seat's successor; a worktree or branch match comes from the current directory, so it never displaces a running holder), and for a folder outside the records root; exit 3 too when the entry cannot be written. A session holds one seat: its entries in other folders under the records root go. `--every-turn` (a brainstorm seat) counts every finished turn as a wait. Run again after every `/clear`. Inside a session, a `--session` naming another session than `$CLAUDE_CODE_SESSION_ID` is bad input (exit 2), for the mark, `--status` and the registration; a `--data-dir` other than the hooks' own is bad input too (§ Which sessions the hooks run in, "Another data dir"). When the hooks' own cannot be found (a plugin loaded in place), the `--data-dir` is taken as given and any other holder of the seat counts as running. `--remove` is bad input naming `orch-unmark`. |
 | `orch-unmark [--session <id>]` | Removes the session's mark, and a self re-seat predecessor's hold record, so its hooks (the close guard with the Paradev preset, the auto-compact hold) stop: not pre-allowed, so it asks. Inside a session, only `$CLAUDE_CODE_SESSION_ID`. |
 | `orch-boot --session <id>` | Inside a session, an id other than `$CLAUDE_CODE_SESSION_ID` is bad input (exit 2) and nothing is written: a session boots only as itself. Outside a session (the variable unset) the flag stands. |
 | `orch-inbox address rename --session <id>` | The same rule: inside a session, an id other than `$CLAUDE_CODE_SESSION_ID` is bad input (exit 2) and the address is unchanged, so a rename points the address, and the question hooks it steers, only at the session it runs in. |

@@ -280,9 +280,10 @@ def _build(prior, payload, env, at, event, found):
     return state
 
 
-def record(data_dir, payload, env, now, ps=default_ps, ppid=None):
+def record(data_dir, payload, env, now, ps=default_ps, ppid=None, prune=True):
     """Fold one hook event into the session's state file. Never raises for a bad session id; a lock that stays
-    held skips the write silently."""
+    held skips the write silently. A start event also prunes the folder's old records unless `prune` is False (a data
+    dir the caller cannot vouch for: `pointer.own_data_dir`)."""
     if not isinstance(payload, dict):
         return
     sid = payload.get("session_id")
@@ -302,7 +303,7 @@ def record(data_dir, payload, env, now, ps=default_ps, ppid=None):
         return
     starts = event in ("start", "resume", "clear", "compact", "fork")
     found = _claude_process(ps, os.getppid() if ppid is None else ppid) if starts else None  # before the lock
-    if starts:
+    if starts and prune:
         _prune(directory, now)
     tmp = None
     with locked(directory, sid) as held:
