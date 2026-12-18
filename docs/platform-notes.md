@@ -289,12 +289,19 @@ Probed with scratch workspaces and sessions (Claude Code 2.1.327, superset CLI 2
 - `agents create --json` returns `{kind, sessionId, label}`, and `sessionId` is the terminal id. A terminal launched
   from the CLI is not shown in a pane (`attached: false`) until `panes new-tab --terminal <id>`. `new-tab --focus` is rejected by some CLI versions (reported, not probed
   here); `panes focus --pane <id>` after the `new-tab` is the portable form.
-- A workspace created from the CLI that the desktop app has never opened has no pane layout: `panes list` is empty and
-  `panes new-tab` fails with "This workspace has no pane layout in the desktop app yet. Open it there once, then retry."
-  `workspaces open <id> --local --json` opens it in the app (it is a deep link, so it brings the app forward; `--print`
-  prints the URL instead), after which the workspace has a layout. Observed on CLI 2.0.16 on two workspaces created back to
-  back, where the opened workspace came up with a pane already on the seat's terminal. Not probed on a workspace the app
-  already shows.
+- `panes new-tab` can fail on a workspace created from the CLI with "This workspace has no pane layout in the desktop
+  app yet. Open it there once, then retry." (seen on CLI 2.0.16 on two workspaces created back to back with `--agent`;
+  the human's sidebar did not list them and `panes list` was empty). `workspaces open <id> --local --json` fixed it:
+  the workspace came up with a pane already on the seat's terminal. Not reproduced on 2.0.16 with a workspace created
+  with `--command` and no agent: `panes list` was empty, yet `new-tab` succeeded with no open. What triggers the
+  error is unknown.
+- `workspaces open` is a deep link (`--print` prints it, `paradev://v2-workspace/<id>`), and it brings the app to the
+  front. `open -g <url>` on macOS does not stop that: probed on 2.0.16 with Finder frontmost, the frontmost process
+  read `Superset` three seconds after `open -g` exited 0.
+- `panes new-tab` and `agents create` do not bring the app to the front. Probed on 2.0.16 with Finder frontmost: the
+  frontmost process, read each second for 20 seconds after each, stayed Finder, and the human saw no flash and no Dock
+  bounce; the app only played its sound. A `new-tab` on a terminal one pane already shows returned that pane's id and
+  opened no second pane.
 - The screen's banner line carries `Claude Code v<version>`; `terminals wait --match 'Claude Code v[0-9]'` exits 0 on
   a match. It proves a Claude Code screen drew, not that the session read its prompt.
 - `panes close --pane <id>` ends the pane's terminal; `terminals close` returns `status: disposed`.

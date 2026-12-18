@@ -89,10 +89,14 @@ for a human and can expire unseen, which is one reason the inbox, not the messag
 
 A session launched from the CLI runs in a terminal that no pane shows (`attached: false`). To show it:
 
-0. `superset workspaces open <id> --local --json` first. A workspace created from the CLI that the desktop app has never opened has no pane layout: it is missing from the human's sidebar, `panes list` is empty, and `panes new-tab` fails with "This workspace has no pane layout in the desktop app yet. Open it there once, then retry." Opening it gives it a layout and, in the cases seen, a pane already on the seat's terminal.
-1. `superset panes list --workspace <id> --json`. **If a pane already shows the terminal, focus that pane with `superset panes focus --workspace <id> --pane <paneId>` and stop.** `agents
+1. `superset panes list --workspace <id> --json` first. **If a pane already shows the terminal, focus that pane with `superset panes focus --workspace <id> --pane <paneId>` and stop.** `agents
    create` can open a tab itself, and `attached` is no guide: it read `false` for a terminal with two panes showing
    it. A second `new-tab` makes a second pane on one terminal, and closing either ends it (§ *Close through the pane* in `SKILL.md`).
 2. `superset terminals list --workspace <id> --local --json` and pick the terminal by `terminalId`.
 3. `superset panes new-tab --workspace <id> --terminal <terminalId> --json`, then `superset panes focus --workspace <id> --pane <paneId> --json`, with `paneId` from the `new-tab` output (if it carries none, `panes list` and take the pane whose `terminalId` is the terminal, as in step 1). The new tab opens behind the active one, so focus it;
    the `--focus` flag on that command is not accepted by every CLI version.
+4. Only if `new-tab` fails with "This workspace has no pane layout in the desktop app yet. Open it there once, then
+   retry.": run `superset workspaces open <id> --local --json`, then step 1 again (focus a pane that now shows the
+   terminal and stop, else `new-tab` once more). The error was seen on workspaces created from the CLI that the
+   desktop app had never opened. **Never open on the normal path:** `workspaces open` is a deep link, and it brings
+   the Paradev app to the front over whatever you are working in (`open -g` on the link does not stop it).

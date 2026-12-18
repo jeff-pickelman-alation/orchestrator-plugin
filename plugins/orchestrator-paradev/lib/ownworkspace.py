@@ -522,7 +522,8 @@ def run(args):
         print("own terminal: %s (%s) shown in %d pane(s)" % (own, own_source, len(shown)))
         if not shown:
             print("  show it: %s, then %s (check again before running it: a pane opened by agents create may not be "
-                  "listed yet; if new-tab reports no pane layout, run %s first)" % (
+                  "listed yet; only if new-tab reports no pane layout, run %s, which brings the app to the front, "
+                  "and retry)" % (
                       " ".join(paradevws.new_tab_cmd(wid, own)),
                       " ".join(paradevws.focus_cmd(wid, "<paneId from its output>")),
                       " ".join(paradevws.open_cmd(wid))))
