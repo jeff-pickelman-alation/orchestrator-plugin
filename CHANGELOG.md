@@ -2,6 +2,18 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.11.2 (2026-12-18)
+
+### Fixes
+
+- keep settings values out of the printed plan and never follow a symlinked backup or state folder ([2a724ef](https://github.com/ryan-mcginty/orchestrator-plugin/commit/2a724ef6b15eb286e2abd9bd14a824cb42e09ba5))
+- keep orch-close and the close guard off a deleted folder, a live chat and work git hides ([792aa16](https://github.com/ryan-mcginty/orchestrator-plugin/commit/792aa16ddbc85618fe1697fea3bc41b85a1dcb32))
+- record a pick list submitted with nothing ticked as answered with no pick ([d2de7e8](https://github.com/ryan-mcginty/orchestrator-plugin/commit/d2de7e8e09ad5906245114a497f34fb003f57767))
+- remove state only in the plugin's own data dir ([2b7e7e3](https://github.com/ryan-mcginty/orchestrator-plugin/commit/2b7e7e34ab91d727a892683b5485a0db5cd1820d))
+- skip the model probe on launchers that take any model and check the banner instead ([c31889d](https://github.com/ryan-mcginty/orchestrator-plugin/commit/c31889d7a8e272e40a607b3bd00ad4dba9cbf061))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.11.1...v3.11.2
+
 ## 3.11.1 (2026-12-18)
 
 ### Fixes
