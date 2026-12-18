@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.11.3 (2026-12-18)
+
+### Fixes
+
+- flag a stalled hand-over and a doorbell from before a restart, and check the seat's pane focus ([647de89](https://github.com/ryan-mcginty/orchestrator-plugin/commit/647de8901aa847590bae8e65cdbd3d1f8b5327b1))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.11.2...v3.11.3
+
 ## 3.11.2 (2026-12-18)
 
 ### Fixes
