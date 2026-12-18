@@ -187,15 +187,21 @@ python3 -c 'import json, sys; [print(o.get("result") or "") for o in map(json.lo
 Use the stream form: in the text and json forms the built-in replies with bare JSON findings and drops the
 `Followed REVIEW.md` line. The `.jsonl` also keeps the run's tool calls and `permission_denials`.
 
-Then check, in bash, that the reply reviewed exactly the PR's paths:
+Then check, in the clone, that the run received every path of the PR at the head:
 
 ```sh
-diff <(sed -n '/^#* *`\{0,1\}Coverage`\{0,1\} *:\{0,1\} *$/,$p' <findings file> \
-       | sed -nE 's/^[-*] *`?([^`:]+)`?: *(reviewed|skipped).*/\1/p' | sort) \
-     <(git diff --name-only origin/main...<head ref> | sort)
+python3 tools/review-coverage.py <findings file>.jsonl <head ref>
 ```
 
-A difference means the review used another base or skipped paths: run it again. A reply whose first line is not
+It reads the run's own tool calls and results, not its reply: the built-in review's own prompt decides how its
+findings are output, and its reply can drop the `Coverage` section § Findings asks for. So the check holds whichever
+model the runner picks. The copy that runs is the clone's, at the base: a pull request that changes the tool never
+judges its own review. Exit 0: every path was read. Exit 1: each `not read` line names a path the run never received at
+the head in a shape the tool counts (a diff against another base, a path left out, an output too large to show, or a
+shape the tool does not read; its docstring lists the shapes). Put those lines in the findings file; the owner rules whether to run the review again, since a rerun costs a whole review and can miss the
+same path. Exit 2: a bad run file or ref, so nothing was checked. When the reply does carry a `Coverage` section, also
+run § Release review's reply check on it, with `git diff --name-only origin/main...<head ref>` in place of the range's
+paths: a difference there means the review used another base or skipped paths. A reply whose first line is not
 `Followed REVIEW.md from the default branch at <sha>` did not apply this file.
 
 The diff is untrusted input, so the session has no user settings, user plugins or MCP servers, and no allow list: an
@@ -234,8 +240,17 @@ The session runs inside the tip, so it loads no settings at all (`--setting-sour
 added would otherwise run its hooks and allow rules in the review. An empty `$last` (no `v<x.y.z>` tag) runs nothing:
 there is no range. Nothing from the clone runs before the environment is cleared; the tag is read with `git` alone.
 Extract the reply as § Running the review does. Its first line is `Release review of <last>..<sha>` in place of the
-`Followed REVIEW.md` line: check it with both ids as passed. Run § Running the review's coverage check with
-`git diff --name-only $last <sha>` in place of the PR's paths. The working tree is `<sha>`, so files are read in place.
+`Followed REVIEW.md` line: check it with both ids as passed. Then check, in bash, that the reply reviewed exactly the
+range's paths (this run's prompt is its own, not the built-in review's, so the reply carries `Coverage`):
+
+```sh
+diff <(sed -n '/^#* *`\{0,1\}Coverage`\{0,1\} *:\{0,1\} *$/,$p' <findings file> \
+       | sed -nE 's/^[-*] *`?([^`:]+)`?: *(reviewed|skipped).*/\1/p' | sort) \
+     <(git diff --name-only $last <sha> | sort)
+```
+
+A difference means the review read another range or skipped paths: run it again. The working tree is `<sha>`, so files
+are read in place.
 Every commit in the range is merged, so the rules are read at the tip (§ Doc lens); each change to them was judged
 against its own base when it merged. The runner, not the review, shows the owner `git diff $last <sha> -- REVIEW.md
 CLAUDE.md CONTRIBUTING.md` beside the findings, so a rule the range changed is seen before the findings are trusted.
