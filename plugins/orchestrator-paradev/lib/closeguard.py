@@ -479,8 +479,7 @@ def close_terminal(call, workspace, tid, pane):
 def cleanup_panes(call, workspace, predecessor, closed_pane, say):
     """After a close: a second pane that showed `predecessor` is now dead and is closed too; any other dead pane is
     reported, never closed (it may be the owner's). `say(line)` prints a verdict line. Returns the pane listing."""
-    listing = paradevws.json_of(["superset", "panes", "list", "--workspace", workspace, "--json"],
-                                "superset panes list")
+    listing = paradevws.panes_listing(workspace)
     sessions = paradevws.sessions(workspace)
     for tid, panes in sorted(paradevws.panes_of(listing).items()):
         live = sessions.get(tid)

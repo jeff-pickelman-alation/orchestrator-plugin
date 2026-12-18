@@ -1,0 +1,19 @@
+⏺ The review run is on disk, so I am waiting for nothing else. Its completion woke me, and its count goes in the
+  report.
+
+✻ Churned for 7m 9s · done 12:32 PM
+ 
+⏺ This session stopped at a clean point for the restart. The next session starts from its continuation file, which
+  lints OK:
+
+  @@CONTINUATION@@
+
+✻ Cogitated for 30s · done 12:42 PM
+
+∷ Copied to @@ADDRESS@@. The original stays with the account that started it.
+   
+────────────────────────────────────── Review the draft and list what is left to do before the next step of the plan, then start on it now. (Branch) ─
+❯  
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⎇ feat/example-branch · #N · 272k/1M (27%) · Model X
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · PR #N

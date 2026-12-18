@@ -90,6 +90,16 @@ def json_of(cmd, what):
         raise Stop(EXIT_FAILED, "%s printed no JSON" % what)
 
 
+def panes_list_cmd(workspace):
+    """The `superset panes list` command for `workspace`: `panes_listing` runs it and a dry run prints it."""
+    return ["superset", "panes", "list", "--workspace", workspace, "--json"]
+
+
+def panes_listing(workspace):
+    """One `superset panes list` of `workspace`, parsed (Stop when it fails)."""
+    return json_of(panes_list_cmd(workspace), "superset panes list")
+
+
 def address_fields(text):
     """The `key: value` lines of ONE `orch-inbox address get` output, as a dict: the first value of a key wins and an
     empty value is no value, so every field a caller reads comes from the same read."""
@@ -132,6 +142,11 @@ def panes_of(listing):
     return by_terminal
 
 
+def first_pane(listing, tid):
+    """The first pane `listing` shows `tid` in (`panes_of` order), or None."""
+    return (panes_of(listing).get(tid) or [None])[0]
+
+
 def agent_states(listing):
     """Every pane's Claude agent state by the terminal the pane shows: terminal id -> one entry per pane, the agent's
     `state` string, or None for a pane with no Claude agent (or no readable state)."""
@@ -141,3 +156,24 @@ def agent_states(listing):
         state = agent.get("state") if isinstance(agent, dict) and agent.get("id") == "claude" else None
         by_terminal.setdefault(pane["terminalId"], []).append(state if isinstance(state, str) else None)
     return by_terminal
+
+
+def idle_reason(states):
+    """None when `states` (the agent state of each pane showing one terminal, `agent_states`) says the agent is idle in
+    every pane, else why not. No pane showing the terminal is not idle: its state is unknown."""
+    if not states:
+        return "no pane lists an agent for this terminal, so its state is unknown"
+    if any(state != "idle" for state in states):
+        return "the pane listing reports the agent %s, not idle" % ", ".join(
+            sorted(set(st or "absent (no Claude agent on the pane)" for st in states)))
+    return None
+
+
+def new_tab_cmd(workspace, tid):
+    """The `panes new-tab` call that opens a pane on `tid`; its output's `paneId` is the pane to focus."""
+    return ["superset", "panes", "new-tab", "--workspace", workspace, "--terminal", tid, "--json"]
+
+
+def focus_cmd(workspace, pane):
+    """The `panes focus` call that makes `pane` the active one."""
+    return ["superset", "panes", "focus", "--workspace", workspace, "--pane", pane, "--json"]

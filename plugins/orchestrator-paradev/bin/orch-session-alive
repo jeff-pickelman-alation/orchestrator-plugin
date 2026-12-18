@@ -84,7 +84,7 @@ def sessions_of(listing):
 def verdict(wid, tid):
     if not workspace_present(wid):
         return "no-session workspace gone"
-    shown = panes_showing(read_json(["superset", "panes", "list", "--workspace", wid, "--json"], "panes list"), tid)
+    shown = panes_showing(read_json(paradevws.panes_list_cmd(wid), "panes list"), tid)
     if shown:
         for pane in shown:
             agent = pane.get("agent")

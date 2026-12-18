@@ -51,6 +51,7 @@ nothing in flight). Re-check each of those right before acting, then:
    read-back failed, the predecessor is your fallback: keep it, close the failed launch, and tell your partner.
    Then, as the last action, `panes list`, find the pane showing the successor's terminal and make it the active one (`panes focus --pane <id>`, as in `references/create.md` § Make a session visible): closing the predecessor can activate another tab, and nobody should type into the old one.
 5. Update the row: `orch-roster set <name> terminal=<id> session=<name> dispatched=<now>`, with `dispatched` set before the launch and `terminal` after the read-back (the old terminal id stays on a `retired-terminal ... seat=<name>` row), and tell your partner in one line:
-   the new terminal id, the model and the continuation path. Keep the row's `workspace=`: the successor is recognised
+   the new terminal id, the model and the continuation path. A row that keeps a `pane=` gets the successor's pane in the same
+   write (`pane=<id>` from step 4's `panes list`): the old one names a closed pane, and nothing else updates it. Keep the row's `workspace=`: the successor is recognised
    at its start, and its `orch-mark --dir --from` takes the seat over from the predecessor, by that workspace (or the
    row's terminal or `successor=` terminal).

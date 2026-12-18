@@ -197,7 +197,7 @@ def gather(call, records, target, args, env_terminal, env_workspace, session_id,
         return (closeguard.Live(workspaces=workspaces, dirty=dirty, live_terminals=terminals),
                 closeguard.Own(env_terminal, env_workspace))
     sessions = paradevws.sessions(wid)
-    listing = paradevws.json_of(["superset", "panes", "list", "--workspace", wid, "--json"], "superset panes list")
+    listing = paradevws.panes_listing(wid)
     live = closeguard.Live(sessions.keys(), closeguard.listed_panes(listing))
     tid = target["id"] if target["kind"] == "terminal" else (live.panes.get(target["id"]) or {}).get("terminalId")
     classes = {}
@@ -213,7 +213,7 @@ def gather(call, records, target, args, env_terminal, env_workspace, session_id,
 
 
 def relist_pane_gone(wid, pid):
-    listing = paradevws.json_of(["superset", "panes", "list", "--workspace", wid, "--json"], "superset panes list")
+    listing = paradevws.panes_listing(wid)
     return pid not in closeguard.listed_panes(listing)
 
 

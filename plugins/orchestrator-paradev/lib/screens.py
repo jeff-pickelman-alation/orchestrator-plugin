@@ -173,6 +173,12 @@ HARNESS_ECHO = re.compile(r"^\s*› Message from @\S")
 HARNESS_IDLE_NOTICE = re.compile(r"^\s*∷ .*asked to be told when this session is next idle(?P<dash>\s+—)?\s*$")
 IDLE_NOTICE_WRAP = re.compile(r"^\s+it will get one automated status notice\b")
 IDLE_NOTICE_WRAP_MORE = 2
+# The notice a resumed session shows after it was copied to another Claude account
+# (`∷ Copied to <address>. The original stays with the account that started it.`; REAL capture, the fixture
+# `finished-copied-notice-real.txt` with its address redacted). It starts no turn, so `skip_harness` passes it where it
+# passes an idle notice. Matched whole from column 0: the address (one token holding one `@`) is the only variable
+# part, so any other text on the line, before or after, is still unrecognised.
+HARNESS_COPIED_NOTICE = re.compile(r"^∷ Copied to [^\s@]+@[^\s@]+\. The original stays with the account that started it\.\s*$")
 # The line Claude Code draws when a resumed session had a background shell command running when the previous process
 # exited. The sentence is a fixed literal in Claude Code 2.1.348 (found in its binary, no interpolation; its sibling
 # sentences for workflows and agents are other strings and are not accepted) and its screen position (after the done line,
@@ -212,7 +218,11 @@ FOOTER_SELECTION = re.compile(r"esc to cancel|enter to select|to navigate", re.I
 FOOTER_MAX = 8
 # The most rows between the input box's two rules that `above_box` looks across for the top rule (a wrapped draft).
 BOX_ROWS_MAX = 10
-RULES_MISSING = "input box rules missing from the read: the buffer may be stale; focus the pane and run again"
+# The cause alone; `orch-seat-reseat` puts the two rows around the prompt row (`box_rows_seen`) and the command that
+# focuses the seat's current pane after it.
+RULES_GONE = "input box rules missing from the read"
+RULES_LOST = RULES_GONE + ": the buffer may be stale"
+RULES_MISSING = RULES_LOST + "; focus the pane and run again"
 NO_BOX = "no input box (two rules around a `❯` row) at the end of the screen"
 PROMPT_NUMBERED = re.compile(r"^❯\s*\d+\.")
 SURVEY_QUESTION = re.compile(r"^\s*⏺ How is Claude doing this session\?(?: \(optional\))?\s*$")
@@ -336,6 +346,11 @@ def strip_agents(line):
     return rest, [m.group(0) for m in AGENTS_SEGMENT.finditer(line)]
 
 
+def strip_agents_lines(lines):
+    """`lines` with the agents segments `strip_agents` drops taken out."""
+    return [strip_agents(line)[0] for line in lines]
+
+
 def agents_segments(lines):
     """The agents segments `footer_reason(agents_ok=True)` drops from the footer `lines`, in order."""
     return [seg for line in lines for seg in strip_agents(line)[1]]
@@ -352,7 +367,7 @@ def footer_reason(lines, hint_ok=False, agents_ok=False):
     if len(footer) > FOOTER_MAX:
         return "more than %d lines after the input box" % FOOTER_MAX
     if agents_ok:  # after `esc to interrupt` and the line count, which judged the unstripped lines
-        footer = [strip_agents(line)[0] for line in footer]
+        footer = strip_agents_lines(footer)
     if any(footer_busy(line) for line in footer):
         return "the footer names a shell, task or monitor"
     if any(FOOTER_SELECTION.search(line) for line in footer):
@@ -387,10 +402,71 @@ def rules_missing(lines):
     return last_rule(lines) is None and bool(rows) and is_blank(rows[-1][1:])
 
 
-def degraded_box(lines):
+def row_seen(line, edge):
+    """One row of a read, named by its shape and never by its text (a titled rule's title and a draft are the partner's
+    words): `blank`, a titled rule and its width, the count of `─` with its width and the classes of the other
+    characters, or text with its width and its classes. A control character is shown escaped (`\\r`, `\\x1b`): it is
+    the evidence a read was mangled. `edge` names a row past the end of the read."""
+    if line is None:
+        return "nothing (%s)" % edge
+    if is_blank(line):
+        return "blank"
+    width = display_width(line.rstrip(" "))
+    if TITLED_RULE.match(line) and line.count("─") >= 10:
+        return "a titled rule, %d columns" % width
+    kinds = set()
+    for c in line:
+        if c == "─":
+            continue
+        if unicodedata.category(c) == "Cc":
+            kinds.add(ascii(c)[1:-1])
+        elif c.isdigit():
+            kinds.add("digits")
+        elif c.isalpha():
+            kinds.add("letters")
+        elif is_blank(c):
+            kinds.add("spaces")
+        elif "\u2500" <= c <= "\u257f":
+            kinds.add("box-drawing characters")
+        else:
+            kinds.add("other characters")
+    named = ", ".join(sorted(kinds))
+    rules = line.count("─")
+    if rules:
+        return "%d `─` in %d columns%s" % (rules, width, ", with " + named if named else "")
+    return "text in %d columns (%s)" % (width, named)
+
+
+def box_rows_seen(lines):
+    """What stands directly above and below the last `❯` row, where an input box's two rules belong: the evidence a
+    rules-missing refusal carries, so a lost read (both blank) is told apart from a mangled rule without a capture."""
+    rows = [i for i, line in enumerate(lines) if line.startswith("❯")]
+    if not rows:
+        return "no `❯` row"
+    k = rows[-1]
+    return "above the `❯` row: %s; below it: %s" % (
+        row_seen(lines[k - 1] if k > 0 else None, "the top of the read"),
+        row_seen(lines[k + 1] if k + 1 < len(lines) else None, "the end of the read"))
+
+
+# Any trace of the footer's agents segment. A read that lost the input box's rules can lose cells too, so a segment
+# whose `↓ to manage` tail is gone reads as a bare `← 1 agent`, which `footer_reason` passes: a path that judges such a
+# read (`orch-seat-reseat --accept-rules-missing`) refuses any of it, save, under `--accept-stopped-agents`, the whole
+# segments `strip_agents` drops.
+AGENTS_TRACE = re.compile(r"←|\bagents?\b", re.IGNORECASE)
+
+
+def agents_trace(lines):
+    """True when a line of `lines` (a footer) holds any trace of the agents segment (`AGENTS_TRACE`) outside its
+    `⎇ <branch>` token, whose name is the partner's and may hold the word."""
+    return any(AGENTS_TRACE.search(FOOTER_BRANCH.sub("", line)) for line in lines)
+
+
+def degraded_box(lines, agents_ok=False):
     """(prompt row index, None) when the screen ends in a bare `❯` row, a blank line directly above and below it,
-    and a footer `footer_reason` accepts, with no rule line anywhere: the input box as a read that lost the rules
-    draws it. Else (None, why). Not an input box by itself: the caller must corroborate it (`Reader.hand_over`)."""
+    and a footer `footer_reason` accepts (`agents_ok` as there), with no rule line anywhere: the input box as a read
+    that lost the rules draws it. Else (None, why). Not an input box by itself: the caller must corroborate it
+    (`Reader.hand_over`)."""
     if last_rule(lines) is not None:
         return None, NO_BOX
     rows = [i for i, line in enumerate(lines) if line.startswith("❯")]
@@ -401,7 +477,7 @@ def degraded_box(lines):
         return None, "the `❯` row holds text, not a bare prompt"
     if k < 1 or k + 1 >= len(lines) or not is_blank(lines[k - 1]) or not is_blank(lines[k + 1]):
         return None, "the `❯` row has no blank line directly above and below it"
-    why = footer_reason(lines[k + 1:])
+    why = footer_reason(lines[k + 1:], agents_ok=agents_ok)
     if why:
         return None, why
     return k, None
@@ -417,15 +493,15 @@ def prompt_text(lines):
 
 
 def skip_harness(lines, i, end):
-    """The index after any `HARNESS_IDLE_NOTICE` lines at `i` and the blank lines around them. A notice whose first line
-    ends ` —` is followed by its wrap: a line starting with the stable words `it will get one automated status notice`,
-    then at most `IDLE_NOTICE_WRAP_MORE` adjacent lines of the same indent that start with no structure glyph and are
+    """The index after any `HARNESS_IDLE_NOTICE` and `HARNESS_COPIED_NOTICE` lines at `i` and the blank lines around
+    them. An idle notice whose first line ends ` —` is followed by its wrap: a line starting with the stable words
+    `it will get one automated status notice`, then at most `IDLE_NOTICE_WRAP_MORE` adjacent lines of the same indent that start with no structure glyph and are
     not spinner-shaped; a dash-ended notice without that wrap is not skipped, so the caller refuses it. An echo is not
     skipped: below the done line it is a pending turn (`after_done`)."""
     while i < end:
         found = HARNESS_IDLE_NOTICE.match(lines[i])
         if found is None:
-            if not is_blank(lines[i]):
+            if not is_blank(lines[i]) and not HARNESS_COPIED_NOTICE.match(lines[i]):
                 break
             i += 1
             continue
@@ -709,12 +785,28 @@ def tail_of_longer_path(lines, i, start, width, strict=False):
     text, and the row above is non-blank, fills the terminal (`full_row`) and ends in a path character. `strict` (the
     one-row match, where a row of prose may end the same way) also needs the last word of the row above to hold a `/`.
     Width 0 (no rule on the screen) tests nothing."""
-    if width <= 0 or i == 0 or not lines[i - 1].strip() or not full_row(lines[i - 1], width):
+    if width <= 0 or i == 0 or not full_row(lines[i - 1], width):
+        return False
+    return tail_shape(lines, i, start, strict)
+
+
+def tail_shape(lines, i, start, strict=False):
+    """`tail_of_longer_path` without the width: the match starts row `i`'s text and the row above is non-blank and
+    ends in a path character (with `strict`, its last word also holds a `/`). On a read with no rules, nothing tells
+    whether the row above filled the terminal, so this shape alone is the hazard (`unknown_width_tail`)."""
+    if i == 0 or not lines[i - 1].strip():
         return False
     above = lines[i - 1].rstrip()
     if start != len(lines[i]) - len(lines[i].lstrip()) or re.match(r"[\w./~-]", above[-1:]) is None:
         return False
     return not strict or "/" in above.split()[-1]
+
+
+def unknown_width_tail(lines, paths, p):
+    """True when a match of `paths` on row `p` has `tail_shape` (the one-row test): on a read with no rules, a path
+    that may be the tail of a longer one, which `path_line` cannot rule out without a width."""
+    return any(tail_shape(lines, p, m.start(), strict=True)
+               for path in paths for m in path_pattern(path).finditer(lines[p]))
 
 
 def wrapped_block_hazard(lines, i, hit, width, echo_ok=False):
@@ -814,7 +906,8 @@ def first_word(line):
 
 def recap_block_end(lines, i, end, width):
     """The index just past the recap block that starts at lines[i] (a RECAP_LINE), or None when a wrap line breaks a
-    rule (a)-(e). A line that is not a wrap line ends the block; the caller judges it."""
+    rule (a)-(e). A line that is not a wrap line ends the block; the caller judges it. Width 0 (a read with no rules)
+    cannot tell a wrap line from a line drawn under the recap, so any wrap line breaks the block there."""
     lead = len(RECAP_LINE.match(lines[i]).group(1))
     text = lines[i].strip()
     j = i + 1
@@ -825,7 +918,7 @@ def recap_block_end(lines, i, end, width):
             break
         stripped = line.lstrip()
         indent = len(line) - len(stripped)
-        if (indent not in (lead, lead + 2, lead + len(RECAP_PREFIX)) or stripped[0] in STRUCTURE_GLYPHS
+        if (width <= 0 or indent not in (lead, lead + 2, lead + len(RECAP_PREFIX)) or stripped[0] in STRUCTURE_GLYPHS
                 or SPINNER.match(line)
                 or len(lines[j - 1].rstrip()) + 1 + len(first_word(line)) <= width):
             return None

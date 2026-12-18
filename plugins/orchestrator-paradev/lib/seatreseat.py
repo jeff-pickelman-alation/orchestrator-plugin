@@ -45,6 +45,8 @@ SEAT_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 QUEUED = re.compile(r"^\s*⎿\s+Queued\b|^❯ Press up to edit queued messages\s*$")
 # What `orch-roster set successor=` holds when no run is in flight.
 NO_SUCCESSOR = "-"
+# What a run writes to a row's hand-kept `pane=` when it moves `terminal=`: no pane is known for the new terminal yet.
+NO_PANE = "-"
 
 
 def say(message):
@@ -91,6 +93,11 @@ class Ctx(object):
     def roster_cmd(self, *fields):
         return ["orch-roster", "--dir", self.records, "set", self.opts.seat] + list(fields)
 
+    def moved(self, *fields):
+        """The fields of a write that moves the row's `terminal=`, with `pane=-` when the row keeps a `pane=`: the key
+        is kept by hand (no command adds it to a seat row), and the pane it names shows the old terminal."""
+        return list(fields) + (["pane=%s" % NO_PANE] if "pane" in self.row else [])
+
     def roster_set(self, *fields):
         """True when `orch-roster set` wrote the fields. A write that could not run is a False too: each caller's own
         exit line says what the row holds."""
@@ -126,6 +133,14 @@ def preflight(ctx):
         raise Stop(EXIT_BAD, "--accept-stopped-agents takes a reason: what shows the seat's agents are stopped or done")
     if opts.accept_turn is not None and not opts.accept_turn.strip():
         raise Stop(EXIT_BAD, "--accept-turn takes a reason: why the last turn is safe to close on")
+    if opts.accept_rules_missing is not None:
+        if not opts.accept_rules_missing.strip():
+            raise Stop(EXIT_BAD, "--accept-rules-missing takes a reason: what you saw on the seat's pane")
+        # A read that lost the rules can lose cells, so the last `⏺` line on it cannot be read reliably enough for the
+        # orchestrator to vouch for a turn that did not end on the path. --accept-stopped-agents may join it: that vouch
+        # is for the seat's agents list, which the orchestrator checks on the pane, not for text on the read.
+        if opts.accept_turn is not None:
+            raise Stop(EXIT_BAD, "--accept-rules-missing cannot be combined with --accept-turn")
     if not os.path.isdir(ctx.records):
         raise Stop(EXIT_BAD, "--dir is not a directory: %s" % opts.dir)
     if not os.path.isfile(ctx.continuation):
@@ -206,7 +221,7 @@ def check_unfinished(ctx):
     raise Stop(EXIT_REFUSED, "seat %s has successor=%s from a run started %s that did not finish (predecessor %s). "
                              "Look first: %s. If only %s is live: %s. If %s is gone: %s"
                % (ctx.opts.seat, succ, ctx.row.get("reseat_started", "at an unknown time"), ctx.predecessor, lst,
-                  succ, quoted(ctx.roster_cmd("terminal=%s" % succ, "successor=-", "session=pending")), succ,
+                  succ, quoted(ctx.roster_cmd(*ctx.moved("terminal=%s" % succ, "successor=-", "session=pending"))), succ,
                   quoted(ctx.roster_cmd("successor=-"))))
 
 
@@ -246,29 +261,36 @@ def fence(sessions, own, ignored):
     others = [(tid, s) for tid, s in sorted(sessions.items(), key=lambda kv: str(kv[0]))
               if tid != own and not s.get("exited") and tid not in ignored]
     if others:
-        listed = "; ".join("%s title=%s createdAt=%s" % (tid, s.get("title"), created(s)) for tid, s in others)
+        listed = "; ".join("%s title=%s createdAt=%s" % (tid, closeguard.terminal_title(s.get("title")), created(s)) for tid, s in others)
         raise Stop(EXIT_REFUSED, "the gate: the workspace holds another live terminal (%s). A successor from an earlier "
                                  "run looks the same as an owner's shell: look, and pass --ignore-terminal <id> only "
                                  "for one you know is not a Claude session for this seat" % listed)
 
 
+class RulesLost(Stop):
+    """The read lost the input box's rules. `gate` adds the pane to focus; the pre-close read adds nothing, since its
+    exit-6 line already names both close commands."""
+
+
 class Judged(object):
     """The gate's reading of one screen."""
 
-    def __init__(self, lines, top, row, done, turn, last, agents=(), restored=False):
+    def __init__(self, lines, top, row, done, turn, last, agents=(), restored=False, degraded=False):
         self.lines = lines
-        self.top = top        # the input box's top rule
+        self.top = top        # the input box's top rule; the bare `❯` row when `degraded`
         self.row = row        # the prompt row's text, stripped ('' when empty)
         self.done = done      # the index of the last turn's done line
         self.turn = turn      # "path" when the last turn ended on the continuation path, else "accepted"
         self.last = last      # the last `⏺` line above the box, or None
         self.agents = list(agents)  # the footer agents segments --accept-stopped-agents dropped
         self.restored = restored    # a restored-session line followed the turn: accepted, and said in the output
+        self.degraded = degraded    # the rules were lost and --accept-rules-missing passed the read
 
 
 def judge(ctx, text, where):
-    """Judge one read of the seat's screen as the gate does; Stop 3 with the reason otherwise. `where` names the read in
-    the message."""
+    """Judge one read of the seat's screen as the gate does; Stop 3 with the reason otherwise (`RulesLost` for a read
+    that lost the input box's rules, without --accept-rules-missing). `where` names the read in the message. It reads
+    the screen only: the pane listing a rules-missing read needs is the caller's."""
     lines = screens.lines_of(text)
     if screens.is_running_wide(lines):
         raise Stop(EXIT_REFUSED, "the gate (%s): a turn is running on the seat's screen" % where)
@@ -281,7 +303,10 @@ def judge(ctx, text, where):
         top = top if why is None else None
     if top is None:
         if screens.rules_missing(lines):
-            raise Stop(EXIT_REFUSED, "the gate (%s): %s" % (where, screens.RULES_MISSING))
+            if ctx.opts.accept_rules_missing is None:
+                raise RulesLost(EXIT_REFUSED, "the gate (%s): %s (%s)" % (where, screens.RULES_LOST,
+                                                                           screens.box_rows_seen(lines)))
+            return judge_lost(ctx, lines, where)
         raise Stop(EXIT_REFUSED, "the gate (%s): the screen does not end idle at the input box (%s)" % (where, why))
     done, why = screens.done_tail(lines, top, recap=True)
     last = screens.last_bullet(lines, top)
@@ -298,6 +323,98 @@ def judge(ctx, text, where):
     agents = screens.agents_segments(lines[top + 3:]) if agents_ok else []
     return Judged(lines, top, "" if screens.is_blank(row) else row.strip(), done, turn, last, agents,
                   screens.restored_seen(lines, top, recap=True))
+
+
+def judge_lost(ctx, lines, where):
+    """A read with no rule line, under --accept-rules-missing: the orchestrator's word, from its own read of the pane
+    after focusing it, that the seat is stopped on its continuation with an empty prompt row. The flag stands in for the rules alone; what the
+    read can still show must hold: a bare `❯` row between blank rows and a footer `screens.degraded_box` accepts, no
+    trace of an agents segment (its tail may be the cells the read lost), and the last turn ending on the continuation
+    path with only the harness's own lines after it (`done_line_reason`, which also refuses a message echoed after the
+    turn). With no rule there is no width, so a recap must be one line (`screens.recap_block_end`), a path that may be
+    a longer path's tail refuses (`screens.unknown_width_tail`), and a path wrapped over rows is not joined. With
+    --accept-stopped-agents the footer drops the agents segments `screens.strip_agents` drops on the strict
+    path, and a trace it leaves (a cut noun, a segment beside another counted one) still refuses. The agent's idle
+    state and the whole-screen comparison of the reads are `gate`'s and `pre_close`'s."""
+    def refuse(why):
+        raise Stop(EXIT_REFUSED, "the gate (%s): %s, and --accept-rules-missing does not pass this read: %s"
+                   % (where, screens.RULES_LOST, why))
+
+    agents_ok = ctx.opts.accept_stopped_agents is not None
+    k, why = screens.degraded_box(lines, agents_ok=agents_ok)
+    if k is None:
+        refuse(why)
+    footer = lines[k + 1:]
+    if agents_ok:
+        if screens.agents_trace(screens.strip_agents_lines(footer)):
+            refuse("the footer holds an agents row that is not one whole agents segment, which "
+                   "--accept-stopped-agents does not pass on a read that lost cells")
+    elif screens.agents_trace(footer):
+        refuse("the footer holds an agents row, which a read that lost cells cannot judge; wait for it to clear, or "
+               "also pass --accept-stopped-agents \"<why>\" only if you know its agents are stopped or done, as that "
+               "flag requires")
+    why = screens.done_line_reason(lines, ctx.paths, k, recap=True)
+    if why is not None:
+        refuse("the last turn must end on the continuation path (%s; a read with no rules joins no wrapped path and "
+               "takes a one-line recap only)" % why)
+    if screens.unknown_width_tail(lines, ctx.paths, screens.turn_path_line(lines, ctx.paths, k)):
+        refuse("the continuation path starts its row under a row ending in a path, so it may be a longer path's tail, "
+               "which a read with no rules cannot rule out")
+    done = screens.done_tail(lines, k, recap=True)[0]  # found: the path's done line holds, so it is the last one
+    return Judged(lines, k, "", done, "path", screens.last_bullet(lines, k),
+                  screens.agents_segments(footer) if agents_ok else [],
+                  restored=screens.restored_seen(lines, k, recap=True), degraded=True)
+
+
+def focus_hint(ctx):
+    """The remedy for a read that lost the input box's rules: focus the pane `panes list` shows for the row's
+    terminal, looked up now because a hand-kept `pane=` on the row goes stale when the pane is replaced. A stale
+    `pane=` gets the `orch-roster set` line that refreshes it, printed and not run: the gate writes nothing. Focusing
+    is not known to refresh a hidden terminal's buffer, so the hint also says what to do when it does not."""
+    then = ("; if a focused run still refuses, read the focused pane again (superset terminals read): pass "
+            "--accept-rules-missing \"<why>\" only if that focused read shows the seat stopped on its continuation with "
+            "an empty prompt row, else hold and tell your partner")
+    try:
+        pane = pane_of(ctx, ctx.predecessor)
+    except Stop as stop:
+        return "focus the pane and run again (the pane listing failed: %s)%s" % (stop, then)
+    if pane is None:
+        return "no pane shows %s: run %s, focus the pane it prints, and run again%s" % (
+            ctx.predecessor, quoted(paradevws.new_tab_cmd(ctx.workspace, ctx.predecessor)), then)
+    hint = "focus the pane and run again: %s" % quoted(paradevws.focus_cmd(ctx.workspace, pane))
+    held = ctx.row.get("pane")
+    if held and held not in (pane, NO_PANE):
+        hint += "; the row's pane=%s is stale: %s" % (held, quoted(ctx.roster_cmd("pane=%s" % pane)))
+    return hint + then
+
+
+def gate_judge(ctx, read, where):
+    """`judge` on a fresh read; a rules-missing refusal gets the pane to focus."""
+    try:
+        return judge(ctx, read(ctx.predecessor), where)
+    except RulesLost as stop:
+        raise Stop(EXIT_REFUSED, "%s; %s" % (stop, focus_hint(ctx)))
+
+
+def pane_states(ctx):
+    """The agent state of each pane showing the seat's terminal, from one `panes list` (Stop when it fails)."""
+    listing = paradevws.panes_listing(ctx.workspace)
+    return paradevws.agent_states(listing).get(ctx.predecessor), listing
+
+
+def check_idle(states, where):
+    """Under --accept-rules-missing: refuse unless every pane showing the seat's terminal reports its agent idle. A
+    stale buffer can fake a screen, not the host's state; `states` is a Stop when the listing failed."""
+    why = str(states) if isinstance(states, Stop) else paradevws.idle_reason(states)
+    if why:
+        raise Stop(EXIT_REFUSED, "the gate (%s): %s, and --accept-rules-missing needs the agent idle: %s"
+                   % (where, screens.RULES_LOST, why))
+
+
+def same_screen(first, second):
+    """Two reads the same on every row, footer included (trailing whitespace aside): the comparison a read with no
+    rules gets, since nothing in it marks where the turn ends and the status line begins."""
+    return screens.same_above(first.lines, len(first.lines), second.lines, len(second.lines))
 
 
 def same_turn(first, second):
@@ -324,8 +441,16 @@ def gate(ctx, read):
     except Stop as stop:
         raise Stop(EXIT_REFUSED, "the gate: %s" % stop)
     fence(sessions, ctx.predecessor, set(opts.ignore_terminal or []))
+    before = None
+    if opts.accept_rules_missing is not None:  # the host's state before the first read, judged if that read lost the rules
+        try:
+            before = pane_states(ctx)[0]
+        except Stop as stop:
+            before = stop
     started = time.monotonic()
-    first = judge(ctx, read(ctx.predecessor), "first read")
+    first = gate_judge(ctx, read, "first read")
+    if first.degraded:
+        check_idle(before, "first read")
     if opts.no_model_check:
         check_line = "model check: not run (--no-model-check)"
     else:
@@ -342,15 +467,28 @@ def gate(ctx, read):
     left = opts.read_gap - (time.monotonic() - started)
     if left > 0:
         time.sleep(left)
-    second = judge(ctx, read(ctx.predecessor), "second read")
-    if not same_turn(first, second) or not screens.same_above(first.lines, first.top, second.lines, second.top):
+    second = gate_judge(ctx, read, "second read")
+    if first.degraded or second.degraded:
+        changed = not (first.degraded and second.degraded and same_screen(first, second))
+    else:
+        changed = not same_turn(first, second) or not screens.same_above(first.lines, first.top, second.lines, second.top)
+    if changed:
         raise Stop(EXIT_REFUSED, "the gate: the seat's screen changed between two reads %ss apart" % opts.read_gap)
+    if second.degraded:
+        try:
+            after = pane_states(ctx)[0]
+        except Stop as stop:
+            after = stop
+        check_idle(after, "after the second read")
     return second, warns, check_line
 
 
 def gate_line(ctx, judged):
     row = "prompt row empty" if not judged.row else "prompt row has text %s" % json.dumps(
         trimmed(judged.row, ROW_TEXT_MAX), ensure_ascii=False)
+    if judged.degraded:
+        row = "prompt row not readable: %s, accepted (--accept-rules-missing: %s)" % (
+            screens.RULES_GONE, ctx.opts.accept_rules_missing.strip())
     if judged.turn == "path":
         turn = "the last turn ended on the continuation path"
     else:
@@ -460,9 +598,7 @@ def read_back(ctx):
 
 def pane_of(ctx, tid):
     """The first pane showing `tid`, from one `panes list`, or None."""
-    listing = paradevws.json_of(["superset", "panes", "list", "--workspace", ctx.workspace, "--json"],
-                                "superset panes list")
-    return (paradevws.panes_of(listing).get(tid) or [None])[0]
+    return paradevws.first_pane(paradevws.panes_listing(ctx.workspace), tid)
 
 
 def close_terminal(ctx, tid, pane, launched_here=False):
@@ -492,8 +628,7 @@ def judged(ctx, tid):
     if proc.returncode != 0:
         return "the roster could not be read for the close guard: %s" % ((proc.stderr or "").strip() or proc.returncode)
     owned = closeguard.owned(closeguard.parse_roster(proc.stdout), {})
-    listing = paradevws.json_of(["superset", "panes", "list", "--workspace", ctx.workspace, "--json"],
-                                "superset panes list")
+    listing = paradevws.panes_listing(ctx.workspace)
     live = closeguard.Live(paradevws.sessions(ctx.workspace).keys(), closeguard.listed_panes(listing))
     own = closeguard.Own(os.environ.get("SUPERSET_TERMINAL_ID") or None, os.environ.get("SUPERSET_WORKSPACE_ID") or None)
     verdict = closeguard.judge({"kind": "terminal", "id": tid, "workspace": ctx.workspace}, owned, live, own)
@@ -509,15 +644,18 @@ def not_closed(ctx, what):
                                 "terminal=%s and successor=%s; after a close, finish it with %s or %s"
                % (ctx.workspace, ctx.predecessor, what, ctx.successor, quoted(ctx.close_pred_cmd()),
                   quoted(ctx.close_succ_cmd()), ctx.predecessor, ctx.successor,
-                  quoted(ctx.roster_cmd("terminal=%s" % ctx.successor, "successor=-", "session=pending")),
+                  quoted(ctx.roster_cmd(*ctx.moved("terminal=%s" % ctx.successor, "successor=-", "session=pending"))),
                   quoted(ctx.roster_cmd("successor=-"))))
 
 
 def pre_close(ctx, gated, read):
-    """Resolve the pane first, so the screen read is the last call before the close; then the gate's judgement on
-    that read, and the same turn and prompt row as the gate saw. Anything else is exit 6."""
+    """Resolve the pane first, from the one listing that also gives the agent's state, so the screen read is the last
+    call before the close; then the gate's judgement on that read, and the same turn and prompt row as the gate saw. A
+    read with no rules passes only where the gate's did (--accept-rules-missing), the same on every row and with the
+    agent idle on that listing. Anything else is exit 6."""
     try:
-        ctx.pane = pane_of(ctx, ctx.predecessor)
+        states, listing = pane_states(ctx)
+        ctx.pane = paradevws.first_pane(listing, ctx.predecessor)
         text = read(ctx.predecessor)
     except Stop as stop:
         not_closed(ctx, "its screen could not be read before the close: %s" % stop)
@@ -525,6 +663,12 @@ def pre_close(ctx, gated, read):
         now = judge(ctx, text, "before the close")
     except Stop as stop:
         not_closed(ctx, "its screen changed since the gate: %s" % str(stop).split(": ", 1)[-1])
+    if now.degraded:
+        if not gated.degraded or not same_screen(gated, now):
+            not_closed(ctx, "its screen changed since the gate: a read with no input box rules that differs from the gate's")
+        why = paradevws.idle_reason(states)
+        if why:
+            not_closed(ctx, "its agent is not idle on the listing before the close: %s" % why)
     if now.row != gated.row:
         not_closed(ctx, "its prompt row changed since the gate, from %s to %s" % (
             json.dumps(trimmed(gated.row, ROW_TEXT_MAX), ensure_ascii=False),
@@ -538,16 +682,18 @@ def save_row(ctx, judged):
     """Before the close: the prompt row's text, the --accept-turn reason and the turn's last `⏺` line go to a file
     in the records folder, so a draft the close destroys can still be shown to the partner. Returns the path, or
     None when there is nothing to keep (an empty row on a turn that ended on the path)."""
-    if not judged.row and judged.turn == "path" and not judged.agents:
+    if not judged.row and judged.turn == "path" and not judged.agents and not judged.degraded:
         return None
     folder = os.path.join(ctx.records, "seat-reseat")
     privatefs.make_dirs(folder)
     path = os.path.join(folder, "%s-%s-prompt-row.txt" % (ctx.opts.seat, utc_now().replace(":", "")))
     privatefs.write_new(path, ("seat: %s\nterminal: %s\nprompt row: %s\nlast turn: %s\naccept-turn reason: %s\nlast ⏺ line: %s\n"
-                                 "accept-stopped-agents reason: %s\nagents segments dropped: %s\n" % (
+                                 "accept-stopped-agents reason: %s\nagents segments dropped: %s\n"
+                                 "accept-rules-missing reason: %s\n" % (
         ctx.opts.seat, ctx.predecessor, judged.row, judged.turn,
         ctx.opts.accept_turn.strip() if ctx.opts.accept_turn else "-", judged.last or "-",
-        ctx.opts.accept_stopped_agents.strip() if judged.agents else "-", " | ".join(judged.agents) or "-")).encode("utf-8"))
+        ctx.opts.accept_stopped_agents.strip() if judged.agents else "-", " | ".join(judged.agents) or "-",
+        ctx.opts.accept_rules_missing.strip() if judged.degraded else "-")).encode("utf-8"))
     return path
 
 
@@ -560,34 +706,47 @@ def cleanup_panes(ctx, closed_pane):
 
 def show(ctx, listing):
     """Focus the successor's pane, opening one when none shows it. `listing` is the re-list after the close, or None
-    when it failed: then this lists the panes itself, so a pane that already shows the successor is not doubled."""
+    when it failed: then this lists the panes itself, so a pane that already shows the successor is not doubled.
+    Returns (None, the pane focused), or (what to do by hand, None)."""
     focus = None
     try:
         if listing is None:
-            listing = paradevws.json_of(["superset", "panes", "list", "--workspace", ctx.workspace, "--json"],
-                                        "superset panes list")
-        pane = (paradevws.panes_of(listing).get(ctx.successor) or [None])[0]
+            listing = paradevws.panes_listing(ctx.workspace)
+        pane = paradevws.first_pane(listing, ctx.successor)
         if pane is None:
-            out = paradevws.json_of(["superset", "panes", "new-tab", "--workspace", ctx.workspace, "--terminal",
-                                     ctx.successor, "--json"], "superset panes new-tab")
+            out = paradevws.json_of(paradevws.new_tab_cmd(ctx.workspace, ctx.successor), "superset panes new-tab")
             pane = out.get("paneId") if isinstance(out, dict) else None
             if not pane:
                 raise Stop(EXIT_FOLLOWUP, "panes new-tab returned no paneId")
-        focus = ["superset", "panes", "focus", "--workspace", ctx.workspace, "--pane", pane, "--json"]
+        focus = paradevws.focus_cmd(ctx.workspace, pane)
         proc = ctx.call(focus, failed=EXIT_FOLLOWUP)
         if proc.returncode != 0:
             raise Stop(EXIT_FOLLOWUP, "panes focus failed: %s" % ((proc.stderr or "").strip() or proc.returncode))
     except Stop as stop:
         return "showing it failed (%s): show it as references/create.md § Make a session visible says%s" % (
-            stop, " (%s)" % quoted(focus) if focus else "")
+            stop, " (%s)" % quoted(focus) if focus else ""), None
     verdict("shown: pane %s focused" % pane)
-    return None
+    return None, pane
+
+
+def record_pane(ctx, pane):
+    """A row that keeps `pane=` (`record` set it to `-`) gets the successor's pane once `show` focused it. A row
+    without one gets none. None, or what to run by hand."""
+    if not ctx.row.get("pane") or pane is None:
+        return None
+    return write_row(ctx, "pane=%s" % pane)
 
 
 def record(ctx):
     """Point the row at the successor; None, or what to run by hand. It runs before `show`: the row is the record
-    every other command reads, and it does not depend on a pane."""
-    fields = ("terminal=%s" % ctx.successor, "model=%s" % ctx.opts.model, "successor=-", "session=pending")
+    every other command reads, and it does not depend on a pane. A row's `pane=` is set to `-` in the same write, so
+    a `show` that fails leaves no closed pane on the row."""
+    return write_row(ctx, *ctx.moved("terminal=%s" % ctx.successor, "model=%s" % ctx.opts.model, "successor=-",
+                                     "session=pending"))
+
+
+def write_row(ctx, *fields):
+    """Write `fields` to the seat's row: None, or the command to run by hand when the write failed."""
     if not ctx.roster_set(*fields):
         return "the roster write failed: run %s" % quoted(ctx.roster_cmd(*fields))
     return None
@@ -607,14 +766,14 @@ def dry_run(ctx, gated, warns, check_line):
                  "--match", launcher.BANNER, "--timeout", str(ctx.opts.banner_timeout), "--json"],
                 ["superset", "terminals", "read", "--workspace", ctx.workspace, "--local", "--terminal", "<sessionId>",
                  "--json"],
-                ["superset", "panes", "list", "--workspace", ctx.workspace, "--json"],
+                paradevws.panes_list_cmd(ctx.workspace),
                 ["superset", "terminals", "read", "--workspace", ctx.workspace, "--local", "--terminal",
                  ctx.predecessor, "--json"],
                 ctx.close_pred_cmd(),
-                ["superset", "panes", "focus", "--workspace", ctx.workspace, "--pane", "<the successor's pane>",
-                 "--json"],
-                ctx.roster_cmd("terminal=<sessionId>", "model=%s" % ctx.opts.model, "successor=-",
-                               "session=pending")):
+                paradevws.focus_cmd(ctx.workspace, "<the successor's pane>"),
+                ctx.roster_cmd(*ctx.moved("terminal=<sessionId>", "model=%s" % ctx.opts.model, "successor=-",
+                                          "session=pending"))) + ((ctx.roster_cmd("pane=<the successor's pane>"),)
+                                                      if ctx.row.get("pane") else ()):
         verdict("  " + quoted(cmd))
     return 0
 
@@ -656,8 +815,9 @@ def unexpected(ctx, what):
     raise Stop(EXIT_FOLLOWUP, "re-seated %s on %s, then an unexpected failure (%s): finish with %s and show it as "
                               "references/create.md § Make a session visible says" % (
                                   ctx.opts.seat, ctx.successor, what,
-                                  quoted(ctx.roster_cmd("terminal=%s" % ctx.successor, "model=%s" % ctx.opts.model,
-                                                        "successor=-", "session=pending"))))
+                                  quoted(ctx.roster_cmd(*ctx.moved("terminal=%s" % ctx.successor,
+                                                                   "model=%s" % ctx.opts.model, "successor=-",
+                                                                   "session=pending")))))
 
 
 def reseat(ctx, gated, warns, check_line, read):
@@ -725,7 +885,9 @@ def reseat(ctx, gated, warns, check_line, read):
         listing = None
         say("the pane re-list after the close failed (%s); re-list by hand" % stop)
 
-    left = [why for why in (record(ctx), show(ctx, listing)) if why]
+    recorded = record(ctx)
+    shown, pane = show(ctx, listing)
+    left = [why for why in (recorded, shown, record_pane(ctx, pane)) if why]
     if left:
         raise Stop(EXIT_FOLLOWUP, "re-seated %s on %s, but %s" % (opts.seat, ctx.successor, "; and ".join(left)))
     verdict("re-seated: %s on %s (%s), continuation %s; session name unknown until its first report" % (

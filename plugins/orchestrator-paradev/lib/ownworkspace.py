@@ -15,7 +15,7 @@ import closeguard
 import orcname
 import paradevws
 import screens
-from paradevws import Stop, agent_states, json_of, panes_of, tag_set
+from paradevws import Stop, agent_states, panes_of, tag_set
 
 UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 ME_TERMINAL = re.compile(r"\bterminal\W{0,3}(%s)" % UUID)
@@ -194,7 +194,7 @@ def predecessor_classes(records, wid, own, continuation, session_id, read_gap=3.
     """{terminal: class} for each predecessor candidate (or just `only`'s), read the way `run` reads them once: the same
     address, listing, sessions and classifier. `orch-close` judges an own-workspace close on this."""
     address = address_fields(records)
-    listing = json_of(["superset", "panes", "list", "--workspace", wid, "--json"], "superset panes list")
+    listing = paradevws.panes_listing(wid)
     reader = Reader(wid, own, continuation, None, None, clock_override(), session_id, read_gap)
     reader.use_address(address)
     reader.pane_agents = agent_states(listing)
@@ -317,8 +317,7 @@ class Reader:
             time.sleep(self.read_gap)
         try:
             again = screens.lines_of(self.read_text(tid))
-            fresh = agent_states(json_of(["superset", "panes", "list", "--workspace", self.workspace, "--json"],
-                                         "superset panes list"))
+            fresh = agent_states(paradevws.panes_listing(self.workspace))
         except Stop as exc:  # one failed read must not end the run: it stays `other`, reported, not closed
             return "other", "older orchestrator: the second read failed (%s)" % exc
         if screens.is_running_wide(again):
@@ -358,12 +357,7 @@ class Reader:
 
     def idle_reason(self, tid, states):
         """None when `states` (the agent state of each pane showing `tid`) says the agent is idle in every pane."""
-        if not states:
-            return "no pane lists an agent for this terminal, so its state is unknown"
-        if any(state != "idle" for state in states):
-            return "the pane listing reports the agent %s, not idle" % ", ".join(
-                sorted(set(st or "absent (no Claude agent on the pane)" for st in states)))
-        return None
+        return paradevws.idle_reason(states)
 
     def corroboration_reason(self, tid, lines, k):
         """None when a degraded input box (a bare `❯` row at lines[k], its rules lost from the read) is corroborated,
@@ -405,8 +399,7 @@ class Reader:
         if not screens.same_above(lines, k, again, k2):
             return "other", "%s (the two reads differ above the input box: the screen is still changing)" % screens.RULES_MISSING
         try:
-            fresh = agent_states(json_of(["superset", "panes", "list", "--workspace", self.workspace, "--json"],
-                                         "superset panes list"))
+            fresh = agent_states(paradevws.panes_listing(self.workspace))
         except Stop as exc:
             return "other", "%s (the pane listing after the second read failed: %s)" % (screens.RULES_MISSING, exc)
         why = self.idle_reason(tid, fresh.get(tid))
@@ -441,7 +434,7 @@ class Reader:
                 else:
                     by = "hand-over (prev_terminal, address online for this session)"
                 if note == "degraded":
-                    by += "; input box rules missing from the read, accepted on corroboration"
+                    by += "; %s, accepted on corroboration" % screens.RULES_GONE
                 prompt = "empty" if screens.is_blank(screens.prompt_text(screens.lines_of(text))) else "has text"
             elif cls == "running":
                 reason = None
@@ -480,7 +473,7 @@ def run(args):
         own, own_source = args.terminal, "--terminal"
     elif os.environ.get("SUPERSET_TERMINAL_ID"):
         own, own_source = os.environ["SUPERSET_TERMINAL_ID"], "$SUPERSET_TERMINAL_ID"
-    listing = json_of(["superset", "panes", "list", "--workspace", wid, "--json"], "superset panes list")
+    listing = paradevws.panes_listing(wid)
     panes = panes_of(listing)
     session_id = args.session or os.environ.get("CLAUDE_CODE_SESSION_ID") or None
     address = address_fields(records)
@@ -497,8 +490,7 @@ def run(args):
     def evaluate():
         reader.use_address(address_fields(records))  # the address too is read again: a wait can outlast what it said
         try:  # and so can an agent's state; one failed listing leaves no state (the degraded path then reads `other`) rather than ending the wait
-            reader.pane_agents = agent_states(json_of(["superset", "panes", "list", "--workspace", wid, "--json"],
-                                                      "superset panes list"))
+            reader.pane_agents = agent_states(paradevws.panes_listing(wid))
         except Stop:
             reader.pane_agents = {}  # fail closed: no state is not an idle one
         sess = reader.sessions()
@@ -529,13 +521,13 @@ def run(args):
         shown = panes.get(own, [])
         print("own terminal: %s (%s) shown in %d pane(s)" % (own, own_source, len(shown)))
         if not shown:
-            print("  show it: superset panes new-tab --workspace %s --terminal %s --json, then superset panes focus "
-                  "--workspace %s --pane <paneId from its output> --json (check again before running "
-                  "it: a pane opened by agents create may not be listed yet)" % (wid, own, wid))
+            print("  show it: %s, then %s (check again before running it: a pane opened by agents create may not be "
+                  "listed yet)" % (" ".join(paradevws.new_tab_cmd(wid, own)),
+                                   " ".join(paradevws.focus_cmd(wid, "<paneId from its output>"))))
         elif len(shown) > 1:
             print("  note: %d panes show your terminal; closing any one ends your session; leave them" % len(shown))
         elif shown[0] in background_panes(listing):
-            print("  focus it: superset panes focus --workspace %s --pane %s --json" % (wid, shown[0]))
+            print("  focus it: %s" % " ".join(paradevws.focus_cmd(wid, shown[0])))
         # the exact `me` line for this session: the row names this terminal (and its pane when one shows it), never
         # the predecessor's
         print("  roster: orch-roster me --dir %s --name <name> --workspace %s --terminal %s%s" % (
@@ -598,7 +590,7 @@ def run(args):
                   "prints no close: and no running line")
         else:
             text = (session or {}).get("_text", "")
-            title = (session or {}).get("title")
+            title = closeguard.terminal_title((session or {}).get("title"))
             print("  report: title=%s last lines: %s" % (title, last_lines(text)))
             if cls == "other":
                 if (session or {}).get("_reason"):
@@ -618,7 +610,7 @@ def run(args):
         if tid in known or (own and tid == own):
             continue
         print("other terminal %s title=%s exited=%s: presumed the owner's; report it, never close it" % (
-            tid, session.get("title"), str(bool(session.get("exited"))).lower()))
+            tid, closeguard.terminal_title(session.get("title")), str(bool(session.get("exited"))).lower()))
     dead = set(tid for tid in panes if tid not in sessions or sessions[tid].get("exited"))
     for tid in sorted(dead):
         if tid in known:

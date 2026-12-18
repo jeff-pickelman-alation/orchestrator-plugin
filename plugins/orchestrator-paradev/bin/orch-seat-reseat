@@ -3,7 +3,8 @@
 
   orch-seat-reseat --dir <records> --seat <roster name> --model <a model name the launcher accepts>
                    --continuation <the seat's continuation> --token <the orchestrator's token> --no-seat-work
-                   [--agent claude] [--accept-turn "<why>"] [--accept-stopped-agents "<why>"] [--ignore-terminal <id> ...] [--read-gap 3]
+                   [--agent claude] [--accept-turn "<why>"] [--accept-stopped-agents "<why>"]
+                   [--accept-rules-missing "<why>"] [--ignore-terminal <id> ...] [--read-gap 3]
                    [--launch-timeout 120] [--banner-timeout 120] [--landed-timeout 60] [--dry-run] [--no-model-check]
 
 The orchestrator runs it, never the seat. The seat's row names the predecessor (`workspace=`, `terminal=`). In order,
@@ -15,19 +16,23 @@ stopping at the first refusal:
      continuation lints clean (`--kind seat`; its WARN lines are printed); the fence: no live terminal in the workspace
      but the row's, unless named by --ignore-terminal after a look (a successor of an earlier run looks the same as an
      owner's shell); the seat's screen, read twice --read-gap apart with the model check between: not running, no
-     queued message, the idle input box (rules missing: focus the pane and run again), the last turn's done line
-     with only the harness's own lines after it, the continuation path directly above that line (or --accept-turn),
-     and the two reads the same.
+     queued message, the idle input box (rules missing: the refusal says what stands where the two rules belong and
+     names the `panes focus` command for the pane `panes list` shows for the row's terminal, and the `orch-roster set`
+     line for a stale `pane=` on the row; focus it and run again, or see --accept-rules-missing), the last turn's done
+     line with only the harness's own lines after it, the continuation path directly above that line (or
+     --accept-turn), and the two reads the same.
   3. Writes `dispatched=now` on the row (the old value, when the row had one, is written back on exits 4 and 5).
   4. Launches `superset agents create --prompt "Read <continuation> and follow it."` and writes `successor=<id>
      reseat_started=<UTC>` on the row before waiting on anything.
   5. Reads back: the Claude Code banner, then the prompt landing (a running turn, or the path above the input box).
   6. Reads the seat's screen again (the pane resolved first, so the read is the last call before the close): the gate's
-     judgement must still hold, on the same turn and the same prompt row. A prompt row with text, or a turn accepted
-     by --accept-turn, is saved to `<records>/seat-reseat/<seat>-<UTC>-prompt-row.txt` first. Then closes it through
+     judgement must still hold, on the same turn and the same prompt row. A prompt row with text, a turn accepted
+     by --accept-turn or a read passed by --accept-rules-missing is saved to `<records>/seat-reseat/<seat>-<UTC>-prompt-row.txt` first. Then closes it through
      its pane (else `terminals close`) and re-lists: a second pane on it is closed, any other dead pane is printed.
-  7. Writes `terminal=<successor> model=<m> successor=- session=pending` on the row.
-  8. Shows the successor (focus its pane, else `panes new-tab` then focus).
+  7. Writes `terminal=<successor> model=<m> successor=- session=pending` on the row, and `pane=-` in the same write
+     when the row keeps a `pane=` (every printed by-hand command that moves `terminal=` carries `pane=-` too).
+  8. Shows the successor (focus its pane, else `panes new-tab` then focus). A row that keeps `pane=` then gets that
+     pane (a row without one gets none).
 
 --accept-turn "<why>" is the orchestrator's assertion, after reading the screen, that the seat's last turn is its stop
 though it did not end on the continuation path; the reason is printed on the `gate:` line and saved. It never passes a
@@ -40,6 +45,16 @@ when it is the line's one counted segment; a shell, task, monitor, other counted
 It is false while a subagent runs (the same segment shows), and the footer clears by itself within minutes, so waiting is
 the alternative. The reason and the dropped segment are printed on the `gate:` line, saved with the prompt row, and must
 match on every read. The model check is `orch-reseat`'s (`lib/launcher.py`).
+
+--accept-rules-missing "<why>" is the orchestrator's assertion, from its own read of the seat's pane after focusing it,
+that a read which lost the input box's rules (no rule line at all, a bare `❯` row) shows the seat stopped on its continuation with an
+empty prompt row. It stands in for the rules alone: the read must still show the bare `❯` row between blank rows, an
+idle footer with no trace of an agents segment, and the last turn ending on the continuation path with only the
+harness's own lines after it; every pane showing the terminal must report its agent idle (on a listing before the first
+read, after the second, and before the close); and the reads must match on every row, footer included. With
+--accept-stopped-agents as well, the footer drops the agents segments that flag drops on a read with rules, and any trace
+left (a cut noun, a segment beside another counted one) still refuses. It is refused with --accept-turn. The reason is
+printed on the `gate:` line and saved with the prompt row.
 
 Output: verdict lines on stdout (`gate:`, `restored:` (only when the seat's session was resumed by a restart; a second wording ("restarted during the re-seat"), before `closed:`, when the line first shows after the gate), `lint:`, `model check:`, `launched:`, `banner:`, `landed:`, `prompt row
 saved:`, `closed:`, `dead pane`, `shown:`, `re-seated:`); a refusal or failure is one line on stderr,
@@ -84,6 +99,8 @@ def parser():
                    help="pass a last turn that did not end on the continuation path, for this reason")
     p.add_argument("--accept-stopped-agents", metavar="WHY",
                    help="pass a footer whose only busy sign is `<- N agent . down to manage`, for this reason")
+    p.add_argument("--accept-rules-missing", metavar="WHY",
+                   help="pass a read that lost the input box's rules, when a focused re-read shows the seat idle, for this reason")
     p.add_argument("--ignore-terminal", action="append", default=[], metavar="ID",
                    help="a live terminal in the workspace that is not a session for this seat (repeatable)")
     p.add_argument("--read-gap", type=float, default=3, help="seconds between the gate's two reads (default 3)")

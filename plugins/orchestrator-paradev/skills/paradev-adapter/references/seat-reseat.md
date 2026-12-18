@@ -12,7 +12,8 @@ nothing in flight). Then, from the orchestrator's session:
 ```
 orch-seat-reseat --dir <records> --seat <roster name> --model <a model name the launcher accepts>
                  --continuation <the seat's continuation> --token <your token> --no-seat-work
-                 [--accept-turn "<why>"] [--accept-stopped-agents "<why>"] [--ignore-terminal <id> ...]
+                 [--accept-turn "<why>"] [--accept-stopped-agents "<why>"] [--accept-rules-missing "<why>"]
+                 [--ignore-terminal <id> ...]
 ```
 
 Give the Bash call a timeout above the run's budget (600000 ms). The command holds the gate, the launch, the
@@ -47,16 +48,36 @@ prints the flags) holds every step.
   its line; a shell, task, monitor, `esc to interrupt` or any other `to manage` source still refuses. The reason and the
   dropped segment are printed on the `gate:` line, saved beside the prompt row, and must match on every read. The
   segment's spelling is one peer's report, not a capture; a different spelling is simply refused.
+- **`--accept-rules-missing "<why>"`** is your assertion, from your own read of the seat's pane after focusing it, that
+  a read which lost the input box's rules shows the seat stopped on its continuation with an empty prompt row. Focus
+  the seat's pane (the `panes focus` command the refusal names), read it again (`superset terminals read`), and pass
+  the flag only if that focused read shows the seat idle that way; quote what it showed as the reason. The command
+  cannot tell whether the pane was focused, so that order is yours to keep. The refusal
+  itself stays: the flag is yours to give, never a path the command
+  takes on its own, because a stale buffer can hide a later turn or a draft. It stands in for the rules alone. The read
+  must still show a bare `❯` row between blank rows, a footer with no shell, task, monitor or trace of an agents
+  segment (a lost cell can turn `← 1 agent · ↓ to manage` into a bare `← 1 agent`), and the last turn ending
+  on the continuation path with only the harness's own lines after it. With no rule there is no width, so such a read
+  joins no path wrapped over two rows, takes a recap of one line only, and refuses a path that starts its row under a
+  row ending in a path (it may be a longer path's tail): those screens refuse with the flag too. Every pane showing the terminal must report its
+  agent idle on a listing before the first read, after the second and before the close, and the reads must match on
+  every row, footer included. An agents row refuses it alone: wait for the row to clear, or, after checking the seat's
+  agents list as `--accept-stopped-agents` (above) requires, pass that flag too. Together they drop the agents segments
+  `--accept-stopped-agents` drops on a read with rules, and any trace left (a cut noun, a segment beside another counted
+  one) still refuses. It cannot be combined with `--accept-turn`. The reasons are printed on the `gate:` line and saved
+  beside the prompt row.
 - **The auto-compact hint and the idle-subscription notice** need no flag: the gate skips the right-aligned
   `<N>% until auto-compact` / `auto-compact next` line (real capture, once, in the slot above the box) and the wrapped
   `∷ ... asked to be told when this session is next idle —` notice with its `it will get one automated status notice`
-  wrap lines (reported, never captured), and the `✘ Auto-update failed · Run claude doctor` notice (real capture, alone or
-  joined to the other notices). The footer rule ignores only the status line's `⎇ <branch>` token: a branch named for a
+  wrap lines (reported, never captured), the `✘ Auto-update failed · Run claude doctor` notice (real capture, alone or
+  joined to the other notices), and a resumed session's `∷ Copied to <address>. The original stays with the account that
+  started it.` (real capture, after the session was copied to another Claude account; the address is the only part
+  that varies, so the line with any other text on it still refuses). The footer rule ignores only the status line's `⎇ <branch>` token: a branch named for a
   shell is idle, and every other shell, task or monitor word still refuses. A hint beside a joined notice row, a weekly-limit line or an effort line is
   refused until a capture backs it.
 - **A titled top rule and a restored session's line** need no flag. The input box's top rule may carry the session's
   title inline (`──── <title> (Branch) ─`, a real capture); it counts when it is as wide as the plain bottom rule and
-  its title holds no `❯`, `⏺`, `✻`, `⎿`, `※` or `esc to interrupt`; a titled bottom rule is refused. A title with an emoji or a joiner is measured per code point and may read as no box (no capture settles how the harness pads it), and the gate then refuses: follow the by-hand steps (focusing the pane does not help: the width mismatch is in the title, not the read). The one line
+  its title holds no `❯`, `⏺`, `✻`, `⎿`, `※` or `esc to interrupt`; a titled bottom rule is refused. A title with an emoji or a joiner is measured per code point and may read as no box (no capture settles how the harness pads it), and the gate then refuses: hold and tell your partner, as for any exit 3 (focusing the pane does not help: the width mismatch is in the title, not the read). The one line
   `⏺ Background shell command didn't finish before the previous session ended` (a session resumed after an app restart; the
   sentence is from Claude Code's binary, its position a peer's report) is skipped right after the done line or the recap,
   once; any other `⏺` text there, the line twice or with extra words still refuses. When it is there the gate prints a `restored:` line after `gate: ok (...)` (a dry run too), and `orch-own-workspace` one under `by: screen` (a hand-over close accepts the line too, through the same reading, and prints none): the seat's session was resumed by a restart and a background shell command it had running was cut off, so check what that command was doing before you rely on the seat's last report. A line that is absent at the gate's two reads and present at the read just before the close prints a second `restored:` wording (before `closed:`): the seat's session restarted during the re-seat, so the `--no-seat-work` declaration did not hold, and the successor may have been restarted too: read its screen. The run still closes (the gate accepts the line it saw, and two live sessions cost more than the line); a line that shows between the gate's own two reads refuses.
@@ -70,8 +91,15 @@ prints the flags) holds every step.
 - **`--ignore-terminal <id>`** passes the fence for a live terminal that is not a session for this seat (your
   partner's shell). Pass it only after you have read that terminal: a successor an earlier run or a by-hand re-seat
   started looks exactly like it, and the fence refuses both so that a seat never gets two successors.
-- **A refusal that says the input box rules are missing** is a background pane whose read lost them: focus the seat's
-  pane (`panes focus`) and run again.
+- **A refusal that says the input box rules are missing** is a read that lost them, usually a background pane's. It
+  says what stands where the two rules belong (`blank` for a lost read, or a rule's `─` count, width and the classes of
+  any other characters; never a title or other text), so quote that part when you report it. Run the `panes focus`
+  command it names and run again. It names the pane `panes list` shows for the row's terminal, never a `pane=` kept on
+  the row; when that `pane=` is stale it also names the `orch-roster set` line that refreshes it (the gate writes
+  nothing). Focusing is not known to refresh a hidden terminal's buffer: if a focused run still refuses, read the
+  focused pane again and pass `--accept-rules-missing` (above) only if that read shows the seat idle, or hold and tell
+  your partner. The by-hand steps
+  (`references/reseat.md`) keep none of the checks the flag keeps, so an exit 3 is never a reason for them.
 
 ## Exit 6: two sessions live
 

@@ -7,6 +7,8 @@ hex digits is a parse error.
 
     orchestrator name= terminal= workspace= pane=          (0 or 1, the first row)
     seat name= from= session= workspace= terminal= worktree= branch= base= dispatch= dispatched= model= slice= cache-ttl=
+         [pane=]                                (kept by hand; `orch-seat-reseat` sets it to `-` as it moves `terminal=`,
+                                                 then to the successor's pane once shown)
     retired name= workspace= terminal= archived=
     retired-terminal terminal= of= [handed=]  (the orchestrator's own replaced terminal; `handed=<time>` only when it
                                               was the address's prev_terminal as `me` replaced it: a hand-over)
