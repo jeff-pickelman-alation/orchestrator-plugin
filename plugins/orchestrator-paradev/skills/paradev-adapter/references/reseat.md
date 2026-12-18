@@ -36,12 +36,15 @@ nothing in flight). Re-check each of those right before acting, then:
    it." --json`, and note its `sessionId`. To change the model, pass a different `--model` here. **Never send
    `/model` into a session:** the in-session switch rewrites your partner's global default. Pass the full model ID
    the policy names rather than an alias, since an alias can resolve to an older model; it is the launcher's own name (no
-   provider or region prefix, so not the id a session on a hosted provider reports). The CLI rejects an ID it
-   doesn't know and prints the ones it accepts; choose from that list. `orch-reseat` makes that check itself, before it
-   writes `reseating`. Where you pass an alias (the core's no-policy
+   provider or region prefix, so not the id a session on a hosted provider reports). Below Paradev CLI 2.0.20 the CLI
+   rejects an ID it doesn't know and prints the ones it accepts; choose from that list. From 2.0.20 it takes any
+   `--model` and rejects nothing (`superset --version`; `docs/platform-notes.md`), so only the banner in step 3 can show
+   a bad name. `orch-reseat` and `orch-seat-reseat` make the check themselves. Where you pass an alias (the core's no-policy
    default, or a model the list names only by alias), the banner in step 3 is what confirms the model it resolved to.
 3. Read it back: `superset terminals wait --workspace <id> --local --terminal <sessionId> --match 'Claude Code v[0-9]'
-   --timeout 120 --json`, then read the screen: the banner names the model you passed. The banner proves a Claude
+   --timeout 120 --json`, then read the screen: the banner's model row must match, as `references/create.md` § Create a seat's workspace
+   step 6 says (the name shown as given, or an `isn't recognized` notice, is a mismatch: close the new session, never
+   the predecessor). The banner proves a Claude
    Code screen drew, not that the successor read its prompt; its first report proves that. If its screen shows no running
    turn a few minutes later, the prompt didn't land: send it once, with the full command of `references/create.md` § Create a seat's workspace
    step 6, then read back again. A seat that is merely slow and is sent the prompt twice runs it twice.

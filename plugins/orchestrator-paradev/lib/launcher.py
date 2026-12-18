@@ -5,6 +5,7 @@ check can tell "the call timed out, so a session may have started" from "the cal
 `Stop` is `paradevws.Stop`, so both commands map its code to their own exit.
 """
 import json
+import os
 import re
 import subprocess
 
@@ -19,8 +20,18 @@ PROBE_PROMPT = "Reply with the one word probe and do nothing else."
 CHECKED_AGENT = "claude"
 REJECTION = re.compile(r'Unsupported model "(?P<model>[^"]*)" for [^.\n]*\. Choose one of: (?P<names>[^\n]*)')
 VERSION_TAILS = (re.compile(r"\[[^\]]*\]$"), re.compile(r":\d+$"), re.compile(r"-v\d+$"), re.compile(r"-\d{8}$"))
-CANNOT = ("cannot check the model: %s. Nothing was written. Only when this says the list could not be read, and only "
-          "with a name you know the launcher takes, pass --no-model-check")
+# The first launcher version that takes any --model and starts a session with it (CLI 2.0.20, read in `agents create -h`
+# and `agents list --local --json`, 2026-12-18): from it on, the sentinel probe would launch a real session.
+VALIDATES_BELOW = (2, 0, 20)
+VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+# The banner's logo glyphs before the model line's text. `_` is kept: an unrecognised name is shown as given.
+LOGO = re.compile(r"^[^A-Za-z0-9_~/\[]+")
+EFFORT = re.compile(r"\s+with\s+\S+\s+effort$")
+# Claude Code's notice for a --model it does not know (2.1.352), matched on any quoted name: between the banner and the
+# first prompt row it can only name the model this launch passed, however Claude Code rewrote its case or tail.
+NOTICE = re.compile(r'Model "[^"]*" isn\'t recognized')
+CANNOT = ("cannot check the model: %s. Nothing was written. Only when this says the list or the launcher's version "
+          "could not be read, and only with a name you know the launcher takes, pass --no-model-check")
 
 
 def run(cmd, timeout=None, failed=EXIT_BAD, stands=None):
@@ -86,13 +97,51 @@ def check_command(launch):
     return cmd
 
 
+def version_command(launch):
+    """The launch command's own launcher (everything before `agents`) with `--version`: the same binary the probe and
+    the launch reach."""
+    return launch[:launch.index("agents")] + ["--version"]
+
+
+def launcher_version(launch, timeout):
+    """The launcher's version as (major, minor, patch) and its text, or (None, why it could not be read). One
+    `--version` call: it launches nothing."""
+    cmd = version_command(launch)
+    try:
+        proc = run(cmd, timeout=timeout)
+    except Stop as stop:
+        return None, str(stop)
+    found = VERSION.search(proc.stdout or "") if proc.returncode == 0 else None
+    if not found:
+        return None, "`%s --version` exited %d with no version" % (os.path.basename(cmd[-2]), proc.returncode)
+    return tuple(int(part) for part in found.groups()), found.group(0)
+
+
+def check_line(state, detail):
+    """The verdict line for a check that let the run go on: `accepted`, or `deferred` to the banner read-back."""
+    if state == "deferred":
+        return "model check: not run (%s); the banner read-back checks it" % detail
+    return "model check: accepted"
+
+
 def model_check(agent, model, launch, workspace, call_timeout, close=None):
-    """Ask the launcher which models it accepts. Returns ("accepted", None), ("rejected", message) or
-    ("cannot", reason); raises Stop when the check itself started a session. `close(terminal id)` ends such a session
-    (None: closed, else why not): the id comes from this run's own `agents create` output, so it is closed here, never
-    printed as a raw command; with no `close` it is reported to the partner."""
+    """Ask the launcher which models it accepts. Returns ("accepted", None), ("rejected", message), ("cannot", reason)
+    or ("deferred", reason). A probe that started a session is `deferred` once that session is closed, and raises Stop
+    when it could not be (or there is no `close`). `close(terminal id)` ends such a
+    session (None: closed, else why not): the id comes from this run's own `agents create` output, so it is closed here,
+    never printed as a raw command; with no `close` it is reported to the partner.
+
+    The probe runs only on a launcher whose version is below VALIDATES_BELOW. A newer one is never probed (the probe
+    would start a session): the state is `deferred`, and the caller checks the model in the successor's banner instead
+    (`readback_model`). A version that cannot be read is `cannot`: nothing is launched on a launcher that cannot say
+    what it is."""
     if agent != CHECKED_AGENT:
         return "cannot", "only --agent %s can be checked (got %r)" % (CHECKED_AGENT, agent)
+    version, text = launcher_version(launch, call_timeout)
+    if version is None:
+        return "cannot", "the launcher's version could not be read (%s)" % text
+    if version >= VALIDATES_BELOW:
+        return "deferred", "launcher does not validate models: CLI %s" % text
     cmd = check_command(launch)
     try:
         proc = run(cmd, timeout=call_timeout)
@@ -107,13 +156,18 @@ def model_check(agent, model, launch, workspace, call_timeout, close=None):
     if isinstance(data, dict):
         started = data.get("sessionId") or data.get("terminalId")
     if proc.returncode == 0 or started:
-        if started and close is not None:
-            why = close(started)
-            outcome = "closed: %s" % started if why is None else "could not close it (%s): report it to your partner" % why
-        else:
-            outcome = "report it to your partner%s" % (" (session %s)" % started if started else "")
-        raise Stop(EXIT_BAD, "the model check started a session%s (the launcher took the invalid sentinel model); %s. "
-                             "Nothing was written" % (" %s" % started if started else "", outcome))
+        # The launcher took the sentinel, so it validates nothing whatever its version says. Once the probe's own
+        # session is closed this is the same case as a launcher at VALIDATES_BELOW or later: the banner read-back
+        # checks the model. A session it could not close (or one with no id) stops the run for the partner.
+        why = close(started) if started and close is not None else "no close was possible"
+        if why is None:
+            return "deferred", ("the launcher took the invalid sentinel model, so it does not validate models (CLI %s); "
+                                "the probe's session %s was closed" % (text, started))
+        outcome = ("could not close it (%s): report it to your partner" % why if started and close is not None else
+                   "report it to your partner%s" % (" (session %s)" % started if started else ""))
+        raise Stop(EXIT_BAD, "the model check started a session%s (the launcher took the invalid sentinel model, so "
+                             "this launcher does not validate models); %s. Nothing was written" % (
+                                 " %s" % started if started else "", outcome))
     if proc.returncode == 124:
         return "cannot", ("the check call %s, so a session may have started: look with `superset terminals list "
                           "--workspace %s --local` and report any you did not start to your partner" % (
@@ -132,3 +186,66 @@ def model_check(agent, model, launch, workspace, call_timeout, close=None):
     hint = hint_for(model, names)
     return "rejected", "the launcher does not accept %r. Accepted: %s. Nothing was written%s" % (
         model, ", ".join(names), "; did you mean `%s`?" % hint if hint else "")
+
+
+
+def banner_row(lines):
+    """The index of the banner's version row (`Claude Code v<n>`), or None."""
+    for i, line in enumerate(lines):
+        if re.search(BANNER, line):
+            return i
+    return None
+
+
+def unlogo(line):
+    """A banner row with the logo glyphs before its text taken off."""
+    return LOGO.sub("", line).strip()
+
+
+def banner_model(lines):
+    """The model name on the row under the banner's version row (the logo glyphs, the ` · <plan>` tail and a ` with <x>
+    effort` tail taken off), or None until that row has the shape Claude Code draws (`<name> · <plan>`): a row of
+    another shape (a narrow pane's layout, a notice) is not read as a model."""
+    i = banner_row(lines)
+    if i is None or i + 1 >= len(lines):
+        return None
+    row = unlogo(lines[i + 1])
+    if " · " not in row:
+        return None
+    return EFFORT.sub("", row.split(" · ")[0].strip()) or None
+
+
+def readback_model(model, lines):
+    """Judge --model on a fresh session's screen. Returns (None, None) while the banner's model row is unread, else
+    ("unrecognised", why), ("ok", the name shown) or ("unnamed", the name shown).
+
+    Claude Code shows a model it recognises by its display name (`opus`, `claude-opus-5-5` and `default` all as
+    `Opus 5.5`) and one it does not as given, with an `isn't recognized` notice between the banner and the prompt
+    (Claude Code 2.1.352 through CLI 2.0.20, docs/platform-notes.md). So `unrecognised` (the notice, or the name shown as
+    given) is positive evidence of a model Claude Code does not know. `unnamed` (a display name sharing no word with
+    --model) is not: an alias such as `default` resolves to another family's name, so the caller only reports it."""
+    i = banner_row(lines)
+    if i is not None:
+        end = next((k for k in range(i, len(lines)) if lines[k].lstrip().startswith("\u276f")), len(lines))
+        if any(NOTICE.search(line) for line in lines[i:end]):  # the notice can only name the model just launched
+            return "unrecognised", "Claude Code does not recognise --model %r: its banner says the model isn't recognized" % model
+    name = banner_model(lines)
+    if name is None:
+        return None, None
+    if bare(name) == bare(model):  # a variant of --model (case, a `[1m]` tail) is still the name shown as given
+        return "unrecognised", "Claude Code does not recognise --model %r: its banner shows the name as given" % model
+    words = re.findall(r"[a-z]{3,}", re.sub(r"\([^)]*\)", "", name).lower())
+    return ("ok" if any(word in model.lower() for word in words) else "unnamed"), name
+
+
+def bare(name):
+    """A model name compared without case or a `[...]` tail (`sonnet[1m]`): Claude Code may draw either way."""
+    return re.sub(r"\[[^\]]*\]$", "", name.strip()).casefold()
+
+
+def readback_line(state, name, model):
+    """The `model read-back:` verdict line for a model Claude Code recognised."""
+    if state == "ok":
+        return "model read-back: ok (the banner shows %s)" % json.dumps(name, ensure_ascii=False)
+    return ("model read-back: recognised; the banner shows %s, which shares no word with --model %s: check it is the "
+            "model you meant" % (json.dumps(name, ensure_ascii=False), model))

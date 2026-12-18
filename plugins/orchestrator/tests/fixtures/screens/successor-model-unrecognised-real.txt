@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.352
+▝▜██████▀  __orch_probe_invalid__ · Claude Max
+ ▝▝   ▝▝   ~/work/demo
+
+⚠ Model "__orch_probe_invalid__" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  https://code.claude.com/docs/en/model-config
+
+❯ Reply with the one word probe and do nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+· Percolating…
+                                                                                                      ● high · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents

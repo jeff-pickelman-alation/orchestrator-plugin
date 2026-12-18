@@ -24,12 +24,21 @@ the model check (read-only) and says `model check: accepted`, `rejected` or `not
 The model check: --model must be a name the launcher accepts, so a bad one fails as bad input (exit 2, nothing written)
 and not after `reseating` stands. Two layers. (1) A provider-prefixed id (`<prefix>.<vendor>.<name>`: two or more dotted
 parts before the name) is always refused, with no launcher call, and the error names the plain name; --no-model-check
-never skips this. (2) For --agent claude, one `superset agents create` call, the launch command with only --model
-(an invalid sentinel) and --prompt replaced, is rejected by the launcher before it creates anything (probed on CLI
-2.0.13; see docs/platform-notes.md) and prints the accepted names, which are read from that rejection. A model not in
-the list is refused with the list printed. If the list cannot be read (another agent, a timeout, an unfamiliar
-message), the check FAILS CLOSED: exit 2 naming the reason; --no-model-check, for that case only, skips layer (2). A
-check call that succeeds started a session: exit 2 naming it and the command that closes it.
+never skips this. (2) For --agent claude, `superset --version` first (it launches nothing). Below 2.0.20, one
+`superset agents create` call, the launch command with only --model (an invalid sentinel) and --prompt replaced, is
+rejected by the launcher before it creates anything (probed on CLI 2.0.13; see docs/platform-notes.md) and prints the
+accepted names, which are read from that rejection. A model not in the list is refused with the list printed. If the
+list or the version cannot be read (another agent, a timeout, an unfamiliar message), the check FAILS CLOSED: exit 2
+naming the reason; --no-model-check, for that case only, skips layer (2). A check call that succeeds started a
+session, so that launcher validates nothing: the session is closed and the check is deferred to the banner, as from
+2.0.20 (exit 2 naming it when it could not be closed). From 2.0.20 the launcher takes any model (a probe would start a session), so none
+runs (`model check: not run (launcher does not validate models: CLI <v>); the banner read-back checks it`) and layer
+(2) moves after the launch: inside the online poll, one `superset terminals read` of the successor per pass, for up
+to 20 s, judges the row under the banner (lib/launcher.py `readback_model`). Claude Code's `isn't recognized` notice,
+or the name shown as given, on two reads in a row: the address is read once more (online at a newer epoch: handed
+over, with the finding printed), else the successor is closed and the run exits 4 with `reseating` standing. A
+recognised name that shares no word with --model, or a row unread after 20 s, is printed and the hand-over goes on.
+--no-model-check skips this read-back too.
 
 The bound: --bound-minutes, else the `reseat_bound_minutes` option, else that option's default in this plugin's
 manifest. The launch gets --launch-timeout seconds (default 120); a launch that outlasts it is a failed launch (exit
@@ -40,16 +49,19 @@ The budget: launch + banner + 30 (the banner call's own allowance) + online may 
 (120 + 120 + 30 + 300) sits exactly at the cap and normally fits a shell call's 600 s limit. A larger sum is refused with exit 2,
 nothing written, `--dry-run` included, and the same holds when a human runs it in a shell with no cap. The cap covers
 the three waits only: the gate's and the poll's own calls each get $ORCH_RESEAT_CALL_TIMEOUT seconds (default 20,
-normally under 3 s used), so the true worst case is the sum plus up to 120 s (three gate calls, the model check, the read-back after a
-timed-out write, and the last poll read), which a shell call may cut off; its exit then follows the skill's table.
+normally under 3 s used), so the true worst case is the sum plus up to 140 s (three gate calls, the version read, the model
+check, the read-back after a timed-out write, and the last poll read), and up to 80 s more when a model read-back closes
+the successor (the close, and its re-list at 60 s), which a shell call may cut off; its exit then follows the skill's table.
 A call that times out after `reseating` is one failed poll, never a stop; a `reseating` write that times out is read
 back (`reseating` held by this token means it landed and the run continues; `online` means it did not, exit 3).
 
 Exit codes: 0 handed over; 2 bad input (including a bad $ORCH_RESEAT_POLL, timeouts summing past the 570 s cap, a model
-the launcher does not accept or a check that could not be made, or a check that started a session) or a
+the launcher does not accept or a check that could not be made, or a check that started a session it could not
+close) or a
 command missing from PATH (nothing written); 3 the gate refused
-(nothing written); 4 launched and the read-back failed, or the `reseating` write timed out and could not be read back
-(`reseating` may stand); 5 the launch failed (`reseating` stands).
+(nothing written); 4 launched and the read-back failed (a model Claude Code does not recognise included: the successor
+closed), or the `reseating` write timed out and could not be read back (`reseating` may stand); 5 the launch failed
+(`reseating` stands).
 """
 import os
 import sys
@@ -80,7 +92,8 @@ def parser():
     p.add_argument("--online-timeout", type=int, default=300,
                    help="seconds to wait, after the banner, for the successor to go online (default 300)")
     p.add_argument("--no-model-check", action="store_true",
-                   help="skip the launcher's model check, for a list that cannot be read; a prefixed id is still refused")
+                   help="skip the model check and the banner read-back, for a list or version that cannot be read; "
+                        "a prefixed id is still refused")
     p.add_argument("--dry-run", action="store_true",
                    help="print every command; run the read-only model check, nothing that writes or launches")
     return p

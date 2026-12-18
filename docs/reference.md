@@ -203,11 +203,16 @@ How a seat's workspace is created, re-seated and closed depends on the backend.
   cannot run, is refused (exit 3) with no retrier, `orch-seat-reseat`, which re-seats a roster seat on a fresh session in one
   process (a read-only gate on the seat's screen, the launch, the read-back, the close and the roster row, which sets
   a hand-kept `pane=` to `-` as it moves `terminal=`, then to the successor's pane once it is shown; it prints only verdict lines; a read that lost the input box's rules is
-  refused unless the orchestrator vouches for it with `--accept-rules-missing`, every other check still running), and
+  refused unless the orchestrator vouches for it with `--accept-rules-missing`, every other check still running; on a
+  launcher that takes any model, Paradev CLI 2.0.20 and later, it runs no probe and reads the successor's banner instead:
+  a model Claude Code does not recognise, or a model row still unread when the prompt lands, closes the launch with
+  exit 4 and the seat untouched, failing closed where `orch-reseat` goes on), and
   `orch-reseat`, the
   orchestrator's **self-re-seat**: at a boundary, when no subagent or background task is running and no question waits
   on you, the orchestrator writes `reseating`, launches its successor, reads back the banner and the address epoch, and
-  closes. The successor's first prompt tells it to run every step of the `orchestrator-reseat` successor boot before
+  closes. On a launcher that takes any model (Paradev CLI 2.0.20 and later) its model check reads the successor's
+  banner instead of probing the launcher, and closes a successor whose banner says Claude Code does not recognise the
+  model. The successor's first prompt tells it to run every step of the `orchestrator-reseat` successor boot before
   the continuation's Next step; a hand-cleared orchestrator's prompt does not name it, so it runs `orch-boot` itself first (`context-continuation` § Clear and resume). The successor
   sets `online` with a new token and processes the inbox. This is a standing authorisation, so it is off unless your
   policy says `reseat-self: yes`. Without it, take the human path above.

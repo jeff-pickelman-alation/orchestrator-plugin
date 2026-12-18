@@ -13,6 +13,7 @@ import time
 import closeguard
 import launcher
 import paradevws
+import screens
 from paradevws import Stop
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -22,6 +23,7 @@ POLL_VAR = "ORCH_RESEAT_POLL"
 CALL_VAR = "ORCH_RESEAT_CALL_TIMEOUT"
 MAX_POLL_SECONDS = 86400
 DEFAULT_CALL_TIMEOUT = 20
+MODEL_READ_SECONDS = 20  # how long the model read-back reads the successor's banner, inside the online wait
 
 EXIT_BAD = 2
 EXIT_REFUSED = 3
@@ -173,7 +175,7 @@ def reseat(args):
             state, detail = model_check(args, steps[3], call_timeout)
             if state == "rejected":
                 raise Stop(EXIT_BAD, "model check: rejected: %s" % detail)
-            print("model check: accepted" if state == "accepted" else "model check: not run (%s)" % detail)
+            print("model check: not run (%s)" % detail if state == "cannot" else launcher.check_line(state, detail))
         print("dry run: no command that writes or launches is executed. The commands, in order (the last one repeats "
               "until the epoch moves):")
         for cmd in steps:
@@ -200,6 +202,7 @@ def reseat(args):
             say(line)  # a size warning on a passing gate: the successor prunes at its first boundary
 
     # The model check: after the gate, before anything is written.
+    readback = False
     if args.no_model_check:
         say("model check skipped (--no-model-check)")
     else:
@@ -208,6 +211,9 @@ def reseat(args):
             raise Stop(EXIT_BAD, "model check: rejected: %s" % detail)
         if state == "cannot":
             raise Stop(EXIT_BAD, launcher.CANNOT % detail)
+        readback = state == "deferred"
+        if readback:
+            say(launcher.check_line(state, detail))
 
     # 2. Reseating. From here on this session only reads back.
     steps[2][steps[2].index("<epoch from address get>")] = epoch
@@ -259,17 +265,89 @@ def reseat(args):
                                   "`reseating` stands; do not set online yourself. Tell your partner."
                    % (successor, args.banner_timeout, proc.stderr.strip()))
     deadline = time.time() + args.online_timeout
+    model = ModelReadback(args, successor, call_timeout) if readback else None
+
+    def address():
+        return paradevws.address_fields(run(steps[5], timeout=call_timeout, failed=EXIT_READBACK, stands=True).stdout)
     while True:
-        now = paradevws.address_fields(run(steps[5], timeout=call_timeout, failed=EXIT_READBACK, stands=True).stdout)
-        if now.get("state") == "online" and positive_int(now.get("epoch")) and int(now["epoch"]) > int(epoch):
-            print("handed over: %s%s is online at epoch %s on terminal %s" % (
-                now.get("name", "?"), " [%s]" % now["ref"] if now.get("ref") else "", now["epoch"], successor))
+        if model is not None and model.step(address, epoch):  # the screen first: the banner is freshest now
             return 0
+        now = address()
+        if moved_online(now, epoch):
+            return handed_over(now, successor)
         if time.time() >= deadline:
             raise Stop(EXIT_READBACK, "read-back failed: the banner showed on terminal %s, but the address did not "
                                       "move past epoch %s to online within %ss. `reseating` stands; do not set "
                                       "online yourself. Tell your partner." % (successor, epoch, args.online_timeout))
         time.sleep(min(interval, max(deadline - time.time(), 0.01)))
+
+
+def moved_online(now, epoch):
+    return now.get("state") == "online" and positive_int(now.get("epoch")) and int(now["epoch"]) > int(epoch)
+
+
+def handed_over(now, successor):
+    print("handed over: %s%s is online at epoch %s on terminal %s" % (
+        now.get("name", "?"), " [%s]" % now["ref"] if now.get("ref") else "", now["epoch"], successor))
+    return 0
+
+
+class ModelReadback(object):
+    """The model check a launcher that does not validate defers to, run one screen read per pass of the online poll so
+    the address is still read on every pass. Only positive evidence closes the successor: Claude Code's banner saying
+    it does not recognise --model (`launcher.readback_model`) on two reads in a row (a first strike gets its second
+    read even past the window), with the address read once more before the close and again after it. A banner row
+    still unread after MODEL_READ_SECONDS, or a failed read, closes nothing: the hand-over goes on unchecked and says so,
+    since a successor that boots and goes online must never be closed under it."""
+
+    def __init__(self, args, successor, call_timeout):
+        self.args, self.successor, self.call_timeout = args, successor, call_timeout
+        self.until = time.time() + MODEL_READ_SECONDS
+        self.strikes = 0
+        self.done = False
+
+    def step(self, address, epoch):
+        """One read and judgement. Returns True when the successor went online in the meantime (handed over, printed
+        here); raises Stop 4 after closing a successor on an unrecognised model; else False."""
+        if self.done:
+            return False
+        if not self.strikes and time.time() >= self.until:  # a standing strike always gets its second read
+            say("model read-back: not read (the banner's model row did not show within %ds); the hand-over goes on "
+                "without it" % MODEL_READ_SECONDS)
+            self.done = True
+            return False
+        try:
+            lines = screens.lines_of(paradevws.read_text(self.args.workspace, self.successor,
+                                                         timeout=self.call_timeout))
+        except Stop as stop:
+            say("a read of the successor failed (%s); reading again" % stop)
+            return False
+        state, detail = launcher.readback_model(self.args.model, lines)
+        if state is None:
+            return False
+        if state != "unrecognised":
+            say(launcher.readback_line(state, detail, self.args.model))
+            self.done = True
+            return False
+        self.strikes += 1
+        if self.strikes < 2:
+            return False
+        now = address()
+        if moved_online(now, epoch):
+            say("model read-back: %s, yet the successor went online: tell your partner which model it runs" % detail)
+            return handed_over(now, self.successor) == 0
+        closed = closeguard.close_terminal(
+            lambda cmd: run(cmd, timeout=self.call_timeout, failed=EXIT_READBACK, stands=True), self.args.workspace,
+            self.successor, None)
+        outcome = ("Closed the launch %s" % self.successor if closed is None else
+                   "The launch %s could not be closed (%s): name it to your partner" % (self.successor, closed))
+        after = address()  # the successor may have gone online between the read above and the close
+        if moved_online(after, epoch):
+            raise Stop(EXIT_READBACK, "read-back failed: %s. %s, but the address went online at epoch %s on it "
+                                      "meanwhile: the address now names a session that may be closed. Do not set the "
+                                      "address yourself. Tell your partner." % (detail, outcome, after["epoch"]))
+        raise Stop(EXIT_READBACK, "read-back failed: %s. %s. `reseating` stands; do not set online yourself. Tell "
+                                  "your partner." % (detail, outcome))
 
 
 def validate(args):

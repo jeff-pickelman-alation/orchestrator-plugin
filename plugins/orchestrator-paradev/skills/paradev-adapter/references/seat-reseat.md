@@ -18,15 +18,15 @@ orch-seat-reseat --dir <records> --seat <roster name> --model <a model name the 
 
 Give the Bash call a timeout above the run's budget (600000 ms). The command holds the gate, the launch, the
 read-back, the close, the pane and the roster row in one process, and prints only verdict lines: `gate:`, `model
-check:`, `launched:`, `banner:`, `landed:`, `closed:`, `shown:`, `re-seated:` (and `restored:` after `gate:` when a restored-session line was accepted, or before `closed:` when it first showed after the gate's reads). Its docstring (`orch-seat-reseat -h`
+check:`, `launched:`, `banner:`, `model read-back:` (on a launcher that takes any model), `landed:`, `closed:`, `shown:`, `re-seated:` (and `restored:` after `gate:` when a restored-session line was accepted, or before `closed:` when it first showed after the gate's reads). Its docstring (`orch-seat-reseat -h`
 prints the flags) holds every step.
 
 | Exit | Meaning | What you do |
 | --- | --- | --- |
-| 0 | re-seated: the successor is live, shown and on the row; the seat's old session is closed | Check the `banner:` line names the model you passed (a mismatch retires the row, as `references/create.md` step 6 says); when a `restored:` line says the session "was restarted during the re-seat", read the successor's screen first; tell your partner in one line: the new terminal, the model, the continuation path, and the prompt row the `gate:` line printed |
-| 2 | bad input, or the launcher refuses the model: nothing done | Fix the input. A model check that started a session closes it (`closed: <id>`), or names it for your partner when it could not |
+| 0 | re-seated: the successor is live, shown and on the row; the seat's old session is closed | Check the `banner:` line names the model you passed (a mismatch retires the row, as `references/create.md` step 6 says); a `model read-back: recognised; ... shares no word with --model` line is that check left to you; when a `restored:` line says the session "was restarted during the re-seat", read the successor's screen first; tell your partner in one line: the new terminal, the model, the continuation path, and the prompt row the `gate:` line printed |
+| 2 | bad input, or the launcher refuses the model: nothing done | Fix the input. A model check that started a session it could not close names it for your partner (one it closed goes on to the banner read-back). `--no-model-check` only as `orchestrator-reseat` § When to fire says |
 | 3 | the gate refused: nothing launched | Read the line. Hold and tell your partner; run again only once what it names has changed |
-| 4 | launched, and the read-back failed: the seat's session is untouched | The line says whether the failed launch was closed; if not, run the `orch-close` line it prints (with your token). The seat keeps its session |
+| 4 | launched, and the read-back failed (on a launcher that takes any model, also: the banner says Claude Code does not recognise the model, or its model row could not be read before the prompt landed): the seat's session is untouched | The line says whether the failed launch was closed; if not, run the `orch-close` line it prints (with your token). The seat keeps its session |
 | 5 | the launch failed: the seat's session is untouched | Look with the `terminals list` the line prints: a timed-out launch may have started a session |
 | 6 | **two sessions are live in the workspace** | Close neither until you have looked (below) |
 | 7 | re-seated, and showing it or the roster write failed | Run the command the line names |

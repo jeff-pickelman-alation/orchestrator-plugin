@@ -35,6 +35,7 @@ EXIT_FOLLOWUP = 7
 COMMANDS = ("superset", "orch-inbox", "orch-roster", "orch-continuation-lint")
 CALL_TIMEOUT = 30
 LANDED_POLL = 3.0
+RETRY_POLL = 0.5
 ROW_TEXT_MAX = 200
 BANNER_MAX = 120
 SEAT_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
@@ -86,6 +87,7 @@ class Ctx(object):
         self.old_dispatched = None
         self.pane = None  # the pane showing the predecessor, resolved right before the pre-close read
         self.closed = False  # the predecessor is closed: past that, a failure is a follow-up (exit 7)
+        self.model_readback = False  # the model check deferred to the successor's banner (`launcher.readback_model`)
 
     def call(self, cmd, timeout=CALL_TIMEOUT, failed=EXIT_REFUSED):
         return launcher.run(cmd, timeout=timeout, failed=failed)
@@ -463,7 +465,8 @@ def gate(ctx, read):
             raise Stop(EXIT_BAD, "model check: rejected: %s" % detail)
         if state == "cannot":
             raise Stop(EXIT_BAD, launcher.CANNOT % detail)
-        check_line = "model check: accepted"
+        ctx.model_readback = state == "deferred"
+        check_line = launcher.check_line(state, detail)
     left = opts.read_gap - (time.monotonic() - started)
     if left > 0:
         time.sleep(left)
@@ -540,11 +543,21 @@ def close_failed_launch(ctx, why):
 
 def banner_text(lines):
     """The banner's version line and the model line under it, logo glyphs stripped, or None."""
-    for i, line in enumerate(lines):
-        if re.search(launcher.BANNER, line):
-            parts = [re.sub(r"^[^A-Za-z0-9~/]+", "", l).strip() for l in lines[i:i + 2]]
-            return trimmed(" / ".join(p for p in parts if p), BANNER_MAX)
-    return None
+    i = launcher.banner_row(lines)
+    if i is None:
+        return None
+    return trimmed(" / ".join(p for p in (launcher.unlogo(l) for l in lines[i:i + 2]) if p), BANNER_MAX)
+
+
+def model_readback(ctx, lines):
+    """True once the banner's model row is judged (said as a `model read-back:` line); a model Claude Code does not
+    recognise closes the launch and exits 4; False while that row is unread."""
+    state, detail = launcher.readback_model(ctx.opts.model, lines)
+    if state == "unrecognised":
+        close_failed_launch(ctx, "read-back failed: %s" % detail)
+    if state is not None:
+        verdict(launcher.readback_line(state, detail, ctx.opts.model))
+    return state is not None
 
 
 def landed(ctx, lines):
@@ -573,9 +586,10 @@ def read_back(ctx):
             ctx.successor, opts.banner_timeout, (proc.stderr or "").strip() or proc.returncode))
     deadline = time.monotonic() + opts.landed_timeout
     shown = None
+    model = not ctx.model_readback  # judged already when the launcher checked it
     while True:
         try:
-            lines = screens.lines_of(paradevws.read_text(ctx.workspace, ctx.successor))
+            lines = screens.lines_of(paradevws.read_text(ctx.workspace, ctx.successor, timeout=CALL_TIMEOUT))
         except Stop as stop:
             lines = []
             say("a read of the successor failed (%s); reading again" % stop)
@@ -583,7 +597,12 @@ def read_back(ctx):
             shown = banner_text(lines)
             if shown:
                 verdict("banner: %s" % shown)
+        if not model and lines:
+            model = model_readback(ctx, lines)
         how = landed(ctx, lines)
+        if how and not model:
+            close_failed_launch(ctx, "read-back failed: the banner's model line could not be read on %s, so --model "
+                                     "was not checked" % ctx.successor)
         if how:
             verdict("landed: yes (%s)" % how)
             return
@@ -591,7 +610,9 @@ def read_back(ctx):
             close_failed_launch(ctx, "read-back failed: the successor %s showed neither a running turn nor the "
                                      "continuation path within %ss: the prompt did not land" % (
                                          ctx.successor, opts.landed_timeout))
-        time.sleep(min(LANDED_POLL, max(deadline - time.monotonic(), 0.05)))
+        # A failed read while the model row is unjudged is retried at once: by the next poll the first turn may have
+        # pushed the banner off the visible screen.
+        time.sleep(min(LANDED_POLL if model or lines else RETRY_POLL, max(deadline - time.monotonic(), 0.05)))
 
 
 # ---------------------------------------------------------------- close (exit 6)

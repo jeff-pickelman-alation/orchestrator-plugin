@@ -62,8 +62,10 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    (the seat's terminal id) for step 6, which gates `orch-roster set <name> terminal=<id> workspace=<id>`.
 6. Once step 5 leaves the new session standing, read it back as `references/reseat.md` § *Re-seat a seat* step 3 does (`terminals wait` for
    the banner, then read the screen, with `--workspace <workspace.id> --local --terminal
-   <agents[0].sessionId>`): the banner names the model you passed. Set the row's `terminal=` only once it
-   matches (a mismatch retires the row). If it doesn't, close the new session as in step 5 (`orch-roster launched` with the
+   <agents[0].sessionId>`): the banner names the model you passed. Its model row (the line under `Claude Code v`)
+   shows a model Claude Code recognises by its display name (`opus` and `claude-opus-5-5` both read `Opus 5.5`) and one
+   it does not as given, with an `isn't recognized` notice (`docs/platform-notes.md`): the name as given, or that
+   notice, is a mismatch. Set the row's `terminal=` only once it matches (a mismatch retires the row). If it doesn't, close the new session as in step 5 (`orch-roster launched` with the
    workspace id, then `orch-close`) and tell your partner. **Then check that the prompt
    landed:** read the screen (`terminals read`): a seat that is working shows a running turn and a token count. If it
    shows neither a few minutes after the banner, the prompt didn't land. Send it once, and only then, with

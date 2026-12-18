@@ -298,7 +298,8 @@ Probed with scratch workspaces and sessions (Claude Code 2.1.327, superset CLI 2
   whether the reuse key is the branch alone.
 - `--model` takes the CLI's own aliases (`haiku`, `sonnet`, `opus`, ...) and a fixed list of full ids; a full id missing
   from that list exits 1 with `Unsupported model`, prints the accepted list (`Choose one of: …`) and creates
-  nothing. That is `workspaces create`; the `orch-reseat` model check rests on `agents create` (next entry).
+  nothing (probed below CLI 2.0.20; `workspaces create -h` on 2.0.20 says `agent-specific`, and that was not re-probed).
+  That is `workspaces create`; the `orch-reseat` model check rests on `agents create` (next entry).
 - `agents create --workspace <own> --local --agent claude --model <an unknown name> --prompt <text> --json` (probed on
   CLI 2.0.13, non-TTY, stdout and stderr captured separately, 2026-12-02): exit 1, stdout empty, stderr
   `Error: Unsupported model "<name>" for Claude. Choose one of: fable, opus, sonnet, haiku, claude-fable-5-2, ...,
@@ -308,6 +309,24 @@ Probed with scratch workspaces and sessions (Claude Code 2.1.327, superset CLI 2
   model list. Unprobed: whether the launcher's match is case-sensitive, other agent presets (`orch-reseat` checks
   `claude` only; any other agent is "cannot check"), and the message under a CLI version that words it differently
   (the check then fails closed). A provider-prefixed id (`<prefix>.<vendor>.<name>`) is refused locally, with no call.
+- **CLI 2.0.20 does not validate `--model` in `agents create`** (2026-12-18). `agents create -h`: `--model <string>
+  Model for this launch (agent-specific; omit to use the agent default)`; `agents list --local --json` carries no model
+  list; `superset --version` prints `2.0.20` alone. Launched on a throwaway session workspace (`--agent claude --prompt
+  <one-word reply>`): `--model __orch_probe_invalid__`, `claude-opus-9-9`, `opus` and `default` each exited 0 with a
+  `sessionId`, and each session started. So the sentinel probe starts a real session from this version on, and the
+  model check (`orch-reseat` docstring) gates it on the version. Not probed: which version between 2.0.14 and 2.0.19
+  changed it, if any did.
+- **Claude Code shows a model it recognises by its display name and one it does not as given** (Claude Code 2.1.352,
+  2026-12-18; first in a pty with no prompt, then through the launches above, read with `terminals read`). The row under
+  the banner's `Claude Code v` row read `Opus 5.5 with high effort · <plan>` for `opus`, `claude-opus-5-5` and
+  `default`, `Sonnet 5.5 · <plan>` for `sonnet[1m]`, `Haiku 5.5 · <plan>` for `haiku` (those two in the pty only), and
+  `<m> · <plan>` for `__orch_probe_invalid__` and `claude-opus-9-9`, each of those two with a notice above the prompt
+  row: `⚠ Model "<m>" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see <docs URL>`.
+  After the turn the same two showed `∷ There's an issue with the selected model (<m>). It may not exist or you may not
+  have access to it. Run /model to pick a different model.` and the input row `❯ Once fixed, send a message`. In the
+  pty a startup with two notices folded one under `1 more notice hidden`, so the row shown as given is the read-back's
+  first signal and the notice its second. Captures: `plugins/orchestrator/tests/fixtures/screens/successor-model-*-real.txt`.
+  Not probed: a narrow pane's banner layout.
 - Probed on CLI 2.0.15 and Claude Code 2.1.339 (two scratch sessions in one workspace, 103 `terminals read`s over
   about 7 minutes each, 2026-12-08):
   - A message sent while a turn runs is drawn above the input box as `❯ <message>` with `⎿  Queued · ctrl+x ctrl+s to

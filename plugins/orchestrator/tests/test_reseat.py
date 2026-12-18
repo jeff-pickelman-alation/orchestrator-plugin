@@ -4,7 +4,9 @@
 CLI prints, and (when asked) starts a fake successor that goes online in the address file a moment later, the way a
 real successor boots on its own. `orch-inbox` and `orch-continuation-lint` are the real core commands.
 """
+import contextlib
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -51,11 +53,28 @@ STUB = textwrap.dedent(r'''
     args = sys.argv[1:]
     def opt(name):
         return args[args.index(name) + 1] if name in args else None
+    if args == ["--version"]:
+        print(os.environ.get("STUB_VERSION", "2.0.13"))
+        sys.exit(0)
+    if args[:2] == ["terminals", "read"]:
+        # The successor's screen, for the model read-back of a launcher that does not validate (STUB_SCREEN: the line
+        # under the banner; unset: the version line alone, as a banner still drawing).
+        if os.environ.get("STUB_READ") == "fail":
+            sys.stderr.write("error: terminal not found\n")
+            sys.exit(1)
+        shown = os.environ.get("STUB_SCREEN")
+        text = " \u2590\u259b\u2588\u259c\u258c   Claude Code v2.1.352" + ("\n\u259d\u259c\u2588\u259b\u2598  " + shown if shown else "")
+        print(json.dumps({"terminalId": opt("--terminal"), "text": text}))
+        sys.exit(0)
     if args[:2] == ["agents", "create"]:
         # The launcher validates --model before it creates anything (CLI 2.0.13, probed: exit 1, nothing created, the
-        # accepted list on stderr). STUB_CHECK shapes what the sentinel (the model check) gets instead.
+        # accepted list on stderr). STUB_CHECK shapes what the sentinel (the model check) gets instead. From CLI 2.0.20
+        # (STUB_VERSION) it validates nothing: every --model, the sentinel too, starts a session.
         model = opt("--model")
         mode = os.environ.get("STUB_CHECK", "reject") if model == "__orch_probe_invalid__" else None
+        if os.environ.get("STUB_VERSION") == "2.0.20":
+            mode = "creates" if mode else None
+            os.environ["STUB_MODELS"] = model
         accepted = os.environ.get("STUB_MODELS", @@MODELS@@).split(",")
         if mode == "creates":
             print(json.dumps({"kind": "terminal", "sessionId": "term-probe", "label": "Claude"}))
@@ -203,11 +222,18 @@ class ReseatCase(unittest.TestCase):
         args += list(extra)
         return subprocess.run(args, capture_output=True, text=True, timeout=timeout, env=env or self.env())
 
-    def all_calls(self):
+    def raw_calls(self):
         if not os.path.exists(self.log):
             return []
         with open(self.log) as fh:
             return [json.loads(line) for line in fh]
+
+    def all_calls(self):
+        """Every call but the model check's version read, which launches nothing (`version_calls`)."""
+        return [c for c in self.raw_calls() if c != ["--version"]]
+
+    def version_calls(self):
+        return [c for c in self.raw_calls() if c == ["--version"]]
 
     def is_check(self, call):
         return call[:2] == ["agents", "create"] and "--model" in call and call[call.index("--model") + 1] == SENTINEL
@@ -434,11 +460,12 @@ class HandOverTests(ReseatCase):
     def test_a_command_that_cannot_start_after_reseating_is_a_failed_launch(self):
         # `superset` is on PATH but can't be executed (its interpreter is gone): the failure comes after the
         # write, so it must read as a failed launch with `reseating` standing, not as bad input.
-        # The model check (before the write) runs through the stub first, which answers it, then breaks itself, so the
-        # LAUNCH is the call that cannot start.
+        # The model check (before the write) runs through the stub first, which answers its version read and its
+        # probe, then breaks itself, so the LAUNCH is the call that cannot start.
         stub = os.path.join(self.stubdir, "superset")
         with open(stub, "w") as fh:
             fh.write("#!%s\nimport sys\n"
+                     "if sys.argv[1:] == ['--version']:\n    print('2.0.13')\n    sys.exit(0)\n"
                      "print('Error: Unsupported model \"__orch_probe_invalid__\" for Claude. Choose one of: "
                      "claude-test-model-1.', file=sys.stderr)\n"
                      "open(%r, 'w').write('#!/nonexistent/interpreter\\n')\nsys.exit(1)\n" % (sys.executable, stub))
@@ -736,16 +763,20 @@ class ModelCheckTests(ReseatCase):
         self.assertIn("cannot check", proc.stderr)
         self.assertIn("--no-model-check", proc.stderr)
 
-    def test_a_check_that_started_a_session_is_closed_in_code_and_is_its_own_outcome(self):
-        before = self.snapshot()
-        proc = self.go(STUB_CHECK="creates")
-        self.refused(proc, before, checks=1)
-        self.assertIn("started a session", proc.stderr)
-        self.assertIn("closed: term-probe", proc.stderr)
+    def test_a_check_that_started_a_session_is_closed_in_code_and_defers_to_the_banner(self):
+        # A launcher below 2.0.20 that took the sentinel validates nothing: its probe session is closed and the banner
+        # read-back checks the model, as on 2.0.20, rather than an exit that sends the agent to --no-model-check.
+        proc = self.go(STUB_CHECK="creates", STUB_SCREEN="Test Model 1 \u00b7 Claude Max")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(self.check_calls()), 1)
         self.assertIn(["terminals", "close", "--workspace", "ws-1", "--local", "--terminal", "term-probe", "--json"],
                       self.calls())
         self.assertNotIn("superset terminals close", proc.stderr)  # never a raw command for the agent to paste
-        self.assertIn("Nothing was written", proc.stderr)
+        self.assertIn("model check: not run (the launcher took the invalid sentinel model, so it does not validate "
+                      "models (CLI 2.0.13); the probe's session term-probe was closed); the banner read-back checks it",
+                      proc.stderr)
+        self.assertIn('model read-back: ok (the banner shows "Test Model 1")', proc.stderr)
+        self.assertIn("handed over", proc.stdout)
 
     def test_a_check_session_that_cannot_be_closed_is_reported_to_the_partner(self):
         before = self.snapshot()
@@ -882,6 +913,173 @@ class ModelCheckTests(ReseatCase):
         self.assertEqual(proc.returncode, EXIT_REFUSED, proc.stderr)
         self.assertEqual(self.all_calls(), [])
 
+
+
+class NonValidatingLauncherTests(ReseatCase):
+    """CLI 2.0.20 takes any --model and starts a session with it (read in its help and launched, 2026-12-18; the stub
+    plays it with STUB_VERSION=2.0.20). The check reads the version, never probes, and judges the model in the
+    successor's banner inside the online poll (STUB_SCREEN: the row under the banner)."""
+
+    UNRECOGNISED = "claude-test-model-1 \u00b7 Claude Max"
+
+    def go(self, *extra, **env):
+        env.setdefault("STUB_VERSION", "2.0.20")
+        env.setdefault("STUB_SUCCESSOR", "1")
+        return self.reseat("--no-background-tasks", *extra, env=self.env(STUB_BANNER="1", **env))
+
+    def closes(self):
+        return [c for c in self.calls() if c[:2] == ["terminals", "close"]]
+
+    def test_no_probe_one_launch_and_the_banner_read_back_hands_over(self):
+        proc = self.go(STUB_SCREEN="Test Model 1 with high effort \u00b7 Claude Max", STUB_SUCCESSOR_DELAY="1.5")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.check_calls(), [])  # the sentinel would have started a session
+        self.assertEqual(len(self.version_calls()), 1)
+        self.assertEqual([c[:2] for c in self.calls()][:3], [["agents", "create"], ["terminals", "wait"],
+                                                              ["terminals", "read"]])
+        self.assertIn("model check: not run (launcher does not validate models: CLI 2.0.20); the banner read-back "
+                      "checks it", proc.stderr)
+        self.assertIn('model read-back: ok (the banner shows "Test Model 1")', proc.stderr)
+        self.assertIn("handed over", proc.stdout)
+
+    def test_the_dry_run_starts_nothing(self):
+        before = self.snapshot()
+        proc = self.go("--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertUntouched(before)
+        self.assertEqual(self.check_calls(), [])
+        self.assertIn("model check: not run (launcher does not validate models: CLI 2.0.20)", proc.stdout)
+
+    def test_a_model_claude_code_does_not_recognise_closes_the_launch_and_exits_4(self):
+        proc = self.go(STUB_SCREEN=self.UNRECOGNISED, STUB_SUCCESSOR="0")
+        self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
+        for word in ("read-back failed: Claude Code does not recognise --model 'claude-test-model-1'",
+                     "Closed the launch term-successor", "`reseating` stands"):
+            self.assertIn(word, proc.stderr)
+        self.assertEqual(len([c for c in self.calls() if c[:2] == ["terminals", "read"]]), 2)  # two reads in a row
+        self.assertEqual(len(self.closes()), 1)
+        self.assertEqual(self.addr()["state"], "reseating")
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_a_close_that_fails_is_named(self):
+        proc = self.go(STUB_SCREEN=self.UNRECOGNISED, STUB_SUCCESSOR="0", STUB_CLOSE="fail")
+        self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
+        self.assertIn("The launch term-successor could not be closed", proc.stderr)
+        self.assertIn("`reseating` stands", proc.stderr)
+
+    def test_a_display_name_sharing_no_word_is_reported_and_the_hand_over_goes_on(self):
+        # `--model default` shows as `Opus 5.5` (probed through CLI 2.0.20): another family's name is no refusal.
+        proc = self.go(STUB_SCREEN="Opus 5.5 \u00b7 Claude Max", STUB_SUCCESSOR_DELAY="1.5")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('model read-back: recognised; the banner shows "Opus 5.5", which shares no word with --model '
+                      'claude-test-model-1', proc.stderr)
+        self.assertEqual(self.closes(), [])
+
+    def test_an_unread_banner_or_a_failed_read_never_closes_a_successor_that_goes_online(self):
+        for env in ({}, {"STUB_READ": "fail"}):
+            with self.subTest(env):
+                open(self.log, "w").close()
+                self.inbox("address", "set", "--token", "old-token", "--epoch", self.addr()["epoch"], "--state",
+                           "online", "--name", "orch-old", "--ref", "a1a1a1")
+                proc = self.go(STUB_SUCCESSOR_DELAY="1", **env)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn("handed over", proc.stdout)
+                self.assertEqual(self.closes(), [])
+
+    def test_no_model_check_skips_the_version_read_and_the_read_back(self):
+        proc = self.go("--no-model-check", STUB_SCREEN=self.UNRECOGNISED)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.version_calls(), [])
+        self.assertNotIn(["terminals", "read"], [c[:2] for c in self.calls()])
+
+    def test_an_unreadable_version_is_a_cannot_check_before_anything_is_written(self):
+        before = self.snapshot()
+        proc = self.go(STUB_VERSION="garbage")
+        self.assertEqual(proc.returncode, EXIT_BAD, proc.stderr)
+        self.assertIn("cannot check the model: the launcher's version could not be read", proc.stderr)
+        self.assertUntouched(before)
+        self.assertEqual(self.check_calls(), [])
+
+    def test_an_accepted_model_on_a_validating_launcher_runs_no_read_back(self):
+        proc = self.go(STUB_VERSION="2.0.13", STUB_SCREEN=self.UNRECOGNISED)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(self.check_calls()), 1)
+        self.assertNotIn(["terminals", "read"], [c[:2] for c in self.calls()])
+
+
+class ModelReadbackTests(unittest.TestCase):
+    """`selfreseat.ModelReadback` against a scripted screen and address: the races a stub run cannot pin."""
+
+    UNRECOGNISED = [" \u2590\u259b\u2588\u259c\u258c   Claude Code v2.1.352",
+                    "\u259d\u259c\u2588\u259b\u2598  m-1 \u00b7 Claude Max"]
+
+    def setUp(self):
+        self.closed = []
+        self.screens = []
+        saved = (selfreseat.paradevws.read_text, selfreseat.closeguard.close_terminal)
+        self.addCleanup(lambda: (setattr(selfreseat.paradevws, "read_text", saved[0]),
+                                 setattr(selfreseat.closeguard, "close_terminal", saved[1])))
+        selfreseat.paradevws.read_text = lambda ws, tid, timeout=60: "\n".join(self.screens.pop(0))
+        selfreseat.closeguard.close_terminal = lambda call, ws, tid, pane: self.closed.append(tid)
+
+    def readback(self):
+        class Args(object):
+            workspace, model = "ws-1", "m-1"
+        return selfreseat.ModelReadback(Args(), "term-successor", 5)
+
+    def test_a_successor_online_before_the_second_strike_is_handed_over_not_closed(self):
+        self.screens = [self.UNRECOGNISED, self.UNRECOGNISED]
+        model = self.readback()
+        online = lambda: {"state": "online", "epoch": "3", "name": "orch-successor"}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertFalse(model.step(online, "1"))  # one read is never enough
+            self.assertTrue(model.step(online, "1"))
+        self.assertEqual(self.closed, [])
+        self.assertIn("handed over: orch-successor is online at epoch 3", out.getvalue())
+
+    def test_two_strikes_close_and_exit_4(self):
+        self.screens = [self.UNRECOGNISED, self.UNRECOGNISED]
+        model = self.readback()
+        reseating = lambda: {"state": "reseating", "epoch": "1"}
+        self.assertFalse(model.step(reseating, "1"))
+        with self.assertRaises(selfreseat.Stop) as caught:
+            model.step(reseating, "1")
+        self.assertEqual(caught.exception.code, EXIT_READBACK)
+        self.assertEqual(self.closed, ["term-successor"])
+
+    def test_a_first_strike_gets_its_second_read_past_the_window(self):
+        # A slow poll ($ORCH_RESEAT_POLL) can put the second read after MODEL_READ_SECONDS: the strike still decides.
+        self.screens = [self.UNRECOGNISED, self.UNRECOGNISED]
+        model = self.readback()
+        reseating = lambda: {"state": "reseating", "epoch": "1"}
+        self.assertFalse(model.step(reseating, "1"))
+        model.until = time.time() - 1
+        with self.assertRaises(selfreseat.Stop) as caught:
+            model.step(reseating, "1")
+        self.assertEqual(caught.exception.code, EXIT_READBACK)
+        self.assertEqual(self.closed, ["term-successor"])
+
+    def test_a_successor_that_goes_online_during_the_close_is_named_not_left_as_reseating(self):
+        self.screens = [self.UNRECOGNISED, self.UNRECOGNISED]
+        model = self.readback()
+        reads = [{"state": "reseating", "epoch": "1"}, {"state": "online", "epoch": "2", "name": "orch-successor"}]
+        address = lambda: reads.pop(0)
+        self.assertFalse(model.step(address, "1"))
+        with self.assertRaises(selfreseat.Stop) as caught:
+            model.step(address, "1")
+        self.assertEqual(caught.exception.code, EXIT_READBACK)
+        self.assertEqual(self.closed, ["term-successor"])
+        self.assertIn("the address went online at epoch 2", str(caught.exception))
+        self.assertNotIn("`reseating` stands", str(caught.exception))
+
+    def test_a_banner_still_unread_at_the_cap_closes_nothing(self):
+        model = self.readback()
+        model.until = time.time() - 1
+        self.assertFalse(model.step(lambda: {}, "1"))
+        self.assertTrue(model.done)
+        self.assertFalse(model.step(lambda: {}, "1"))
+        self.assertEqual(self.closed, [])
 
 if __name__ == "__main__":
     unittest.main()

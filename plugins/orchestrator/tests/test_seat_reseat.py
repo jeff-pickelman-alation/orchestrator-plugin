@@ -90,8 +90,13 @@ STUB = textwrap.dedent(r'''
             state["sessions"] = [s for s in state["sessions"] if s["terminalId"] != tid]
         save("terminals.json", state)
     op = " ".join(args[:2])
+    if args == ["--version"]:
+        print(os.environ.get("STUB_VERSION", "2.0.13"))
+        sys.exit(0)
     if op == "agents create":
         model = opt("--model")
+        if model == "__orch_probe_invalid__" and os.environ.get("STUB_VERSION") == "2.0.20":
+            os.environ["STUB_CHECK"] = "creates"  # CLI 2.0.20 validates nothing: the sentinel starts a session
         if model == "__orch_probe_invalid__":
             mode = os.environ.get("STUB_CHECK", "reject")
             if mode == "creates":
@@ -341,7 +346,7 @@ class SeatReseatCase(unittest.TestCase):
         """The calls as short names, the model check and the roster's `show` left out."""
         out = []
         for c in self.calls():
-            if c[:2] == ["agents", "create"] and c[c.index("--model") + 1] == SENTINEL:
+            if c[:2] == ["agents", "create"] and c[c.index("--model") + 1] == SENTINEL or c == ["--version"]:
                 continue
             if c[0] == "orch-roster":
                 if c[3] == "set":
@@ -401,9 +406,9 @@ class InputTests(SeatReseatCase):
         proc = self.run_cmd(env=env)
         self.assert_refused(proc, EXIT_BAD, "orch-inbox")
 
-    def test_probe_that_starts_a_session_is_its_own_stop(self):
-        proc = self.run_cmd(env={"STUB_CHECK": "creates"})
-        self.assert_refused(proc, EXIT_BAD, "term-probe", "closed: term-probe")
+    def test_probe_that_starts_a_session_it_cannot_close_is_its_own_stop(self):
+        proc = self.run_cmd(env={"STUB_CHECK": "creates", "STUB_FAIL": "terminals close"})
+        self.assert_refused(proc, EXIT_BAD, "term-probe", "could not close it")
         self.assertNotIn("superset terminals close", proc.stderr)
 
 
@@ -735,7 +740,7 @@ class GateTests(SeatReseatCase):
             if c[0] == "orch-roster":
                 continue
             order.append("check" if c[:2] == ["agents", "create"] else " ".join(c[:2]))
-        self.assertEqual(order, ["terminals list", "terminals read", "check", "terminals read"])
+        self.assertEqual(order, ["terminals list", "terminals read", "--version", "check", "terminals read"])
 
     def test_gate_passes_empty_prompt(self):
         """The positive control for every refusal above: the fixture they edit reaches the launch."""
@@ -1107,6 +1112,101 @@ HINT_NEXT = " " * 61 + "auto-compact next"        # REAL layout: 61 spaces
 IDLE_DASH = "∷ A process claiming the address uds:/x… asked to be told when this session is next idle —"
 IDLE_WRAP = "  it will get one automated status notice; it replies on its own"  # REPORTED (2.1.346), never captured
 AGENTS_FOOTER = "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent · ↓ to manage"
+
+
+class NonValidatingLauncherTests(SeatReseatCase):
+    """CLI 2.0.20 takes any --model and starts a session with it (read in its help and launched, 2026-12-18;
+    STUB_VERSION=2.0.20 plays it). The gate reads the version and never probes; the read-back judges the model in the
+    successor's banner (the row under `Claude Code v`) before the prompt counts as landed."""
+
+    V20 = {"STUB_VERSION": "2.0.20"}
+
+    def succ(self, row, where="landed"):
+        return successor_screen(self.cont, where).replace("Opus 5.5 \u00b7 Claude Max", row)
+
+    def sentinel_calls(self):
+        return [c for c in self.calls() if c[:2] == ["agents", "create"] and c[c.index("--model") + 1] == SENTINEL]
+
+    def test_no_probe_and_a_recognised_banner_re_seats(self):
+        self.world(succ=[self.succ("Test Model 1 \u00b7 Claude Max")])
+        proc = self.run_cmd(env=self.V20)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.sentinel_calls(), [])
+        out = proc.stdout.splitlines()
+        self.assertIn("model check: not run (launcher does not validate models: CLI 2.0.20); the banner read-back "
+                      "checks it", out)
+        self.assertIn('model read-back: ok (the banner shows "Test Model 1")', out)
+        self.assertLess(out.index('model read-back: ok (the banner shows "Test Model 1")'),
+                        out.index("landed: yes (path on screen)"))
+
+    def test_a_probe_that_started_a_session_is_closed_and_defers_to_the_banner(self):
+        # Below 2.0.20 a launcher that still took the sentinel validates nothing: the probe's session is closed and the
+        # banner judges the model, as on 2.0.20.
+        self.world(succ=[self.succ("Test Model 1 \u00b7 Claude Max")])
+        proc = self.run_cmd(env={"STUB_CHECK": "creates"})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(self.sentinel_calls()), 1)
+        self.assertIn(["terminals", "close"], [c[:2] for c in self.calls() if "term-probe" in c])
+        out = proc.stdout.splitlines()
+        self.assertIn("model check: not run (the launcher took the invalid sentinel model, so it does not validate "
+                      "models (CLI 2.0.13); the probe's session term-probe was closed); the banner read-back checks it",
+                      out)
+        self.assertIn('model read-back: ok (the banner shows "Test Model 1")', out)
+
+    def test_an_empty_read_before_the_model_row_is_judged_is_retried_at_once(self):
+        # Two empty reads, then the landed screen: at the 3 s landed poll the run's 2 s --landed-timeout would close
+        # the launch.
+        self.world(succ=["", "", self.succ("Test Model 1 \u00b7 Claude Max")])
+        proc = self.run_cmd(env=self.V20)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("landed: yes (path on screen)", proc.stdout.splitlines())
+
+    def test_an_unrecognised_model_closes_the_launch_and_leaves_the_seat(self):
+        self.world(succ=[self.succ("%s \u00b7 Claude Max" % MODEL)])
+        proc = self.run_cmd(env=self.V20)
+        self.assert_failed_read_back(proc, "Claude Code does not recognise --model '%s'" % MODEL)
+
+    def test_a_banner_whose_model_row_never_reads_fails_closed_once_landed(self):
+        self.world(succ=[self.succ("Test Model 1")])  # no ` \u00b7 <plan>`: not a model row's shape
+        proc = self.run_cmd(env=self.V20)
+        self.assert_failed_read_back(proc, "the banner's model line could not be read")
+
+    def test_a_display_name_sharing_no_word_is_reported_not_refused(self):
+        proc = self.run_cmd(env=self.V20)  # the default successor shows `Opus 5.5`, as `--model default` does
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('model read-back: recognised; the banner shows "Opus 5.5", which shares no word with --model %s'
+                      % MODEL, proc.stdout)
+
+    def test_the_dry_run_starts_nothing(self):
+        proc = self.run_cmd("--dry-run", env=self.V20)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.sentinel_calls(), [])
+        self.assertEqual(self.launches(), [])
+        self.assertIn("model check: not run (launcher does not validate models: CLI 2.0.20)", proc.stdout)
+
+    def test_no_model_check_skips_the_read_back(self):
+        self.world(succ=[self.succ("%s \u00b7 Claude Max" % MODEL)])
+        proc = self.run_cmd("--no-model-check", env=self.V20)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn(["--version"], self.calls())
+        self.assertNotIn("model read-back", proc.stdout)
+
+    def test_an_accepted_model_on_a_validating_launcher_runs_no_read_back(self):
+        self.world(succ=[self.succ("%s \u00b7 Claude Max" % MODEL)])
+        proc = self.run_cmd()  # the stub's default version, 2.0.13, refuses the sentinel with its list
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(self.sentinel_calls()), 1)
+        self.assertIn("model check: accepted", proc.stdout)
+        self.assertNotIn("model read-back", proc.stdout)
+
+    def assert_failed_read_back(self, proc, why):
+        self.assertEqual(proc.returncode, EXIT_READBACK, proc.stdout + proc.stderr)
+        self.assertIn("read-back failed: %s" % why, proc.stderr)
+        self.assertIn("Closed the failed launch %s" % SUCC, proc.stderr)
+        self.assertNotIn("landed:", proc.stdout)
+        self.assertNotIn(["terminals", "close", "--workspace", WS, "--local", "--terminal", PRED, "--json"],
+                         self.calls())
+        self.assertEqual(self.row()["terminal"], PRED)
 
 
 class HintGateTests(SeatReseatCase):

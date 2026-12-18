@@ -76,11 +76,14 @@ nothing, while holding idles the effort until it ends.
 | Not authorised | The human path; never `orch-reseat` |
 
 Run it with `--dry-run` first when you are unsure of the arguments: it prints every command, runs none that writes or
-launches, and does run the model check (read-only), saying `model check: accepted`, `rejected` or `not run (<reason>)`. A real
+launches, and does run the model check (read-only), saying `model check: accepted`, `rejected` or `not run (<reason>)`
+(on a launcher that takes any model: `not run (launcher does not validate models: CLI <version>); the banner read-back
+checks it`, since only a real launch can show the model). A real
 run takes up to the three timeouts together (about 9.5 minutes at the defaults, 570 s: launch 120 + banner 120 + 30 +
 online 300); give the shell call a 600000 ms timeout. The command refuses a sum over 570 s (exit 2, `--dry-run`
 included), so keep any override's total under that. The gate's, the model check's and the poll's own calls ride on top
-(up to 120 s when every one hangs), so a very slow run can still outlive the shell call: see the background row below.
+(up to 140 s when every one hangs, more when a model read-back closes the successor), so a very slow run can still
+outlive the shell call: see the background row below.
 
 ```
 orch-reseat --dir <records> --workspace <your workspace id> --agent <preset> --model <a model name the launcher accepts> \
@@ -90,9 +93,24 @@ orch-reseat --dir <records> --workspace <your workspace id> --agent <preset> --m
 Pass the model by a name the launcher accepts (the one the policy names: no provider or region prefix, so not the id your
 own session reports if that carries one), so the successor runs on the model the next stretch needs, never on whatever
 default the launcher has. `orch-reseat` checks the name BEFORE it writes `reseating`: a prefixed id, or a name the
-launcher's own list lacks, is refused with exit 2 and nothing written, and the error prints the accepted names. Pass
-`--no-model-check` only when the message says the list could not be read, and only with a name you know the launcher
-takes (an alias the policy names); never after a rejection. It does not skip the prefixed-id refusal.
+launcher's own list lacks, is refused with exit 2 and nothing written, and the error prints the accepted names.
+
+A launcher that takes any model (Paradev CLI 2.0.20 and later, read from `superset --version`) has no list to read
+and would start a session for the probe, so none runs. The check moves after the launch: the successor's banner shows
+a model Claude Code recognises by its display name and one it does not as given, with an `isn't recognized` notice.
+That notice, or the name as given, on two reads in a row closes the successor and exits 4 (`reseating` stands). A
+recognised name that shares no word with `--model` (`default` reads `Opus 5.5`) is printed for you to judge, and the
+hand-over goes on; so does a banner whose model row cannot be read within 20 s, said in a `model read-back: not read`
+line. This read-back proves only that Claude Code knows the name, never which version runs.
+
+Pass `--no-model-check` only when the message says the list or the launcher's version could not be read, and only
+with a name you know the launcher takes (an alias the policy names); never after a rejection. A probe that started a
+session is closed by the command, which then checks the banner as it does from 2.0.20. After an `isn't recognized`
+exit 4 from `orch-seat-reseat` (the seat untouched), the one other case: your partner confirms the name is served (a
+model newer than this Claude Code). The same exit from `orch-reseat` leaves `reseating` standing, so you stop as its
+exit-4 row says; any retry is your partner's to start. `--no-model-check` skips the launcher check and the banner
+read-back; it does not skip the prefixed-id refusal. In `orch-seat-reseat` the same rule holds, with one more case: there a banner whose model row
+cannot be read before the prompt lands fails closed (exit 4, the seat untouched), and that message is one too.
 
 ## After `reseating`: you only read back
 
@@ -104,15 +122,16 @@ That read-back is your last act. From the moment `reseating` is written:
   refused anyway; a reply or a dispatch isn't, which is exactly why you mustn't send one.
 - **Never reclaim `online`,** not even to back out of a launch that seems to have failed. A successor you can't see
   may be booting, and two `online` holders is the split-brain.
-- **Never launch a second successor** and never close the successor's terminal.
+- **Never launch a second successor** and never close the successor's terminal. `orch-reseat` itself closes one whose
+  banner says Claude Code does not recognise the model; that is the command's act, never yours.
 - **Don't close your own terminal.** The successor closes it through its pane, after it is online.
 
 | `orch-reseat` exit | Meaning | Do this |
 | --- | --- | --- |
 | 0 | Successor online at a new epoch | End your turn. Issue nothing further, not even a `done` you forgot: the successor reconciles it. **Your reply's LAST line is your continuation's absolute path, nothing after it:** your successor closes your terminal by what it finds: that path as your finished turn's last line, or the address naming your terminal and your successor online (the hand-over path), so keep the path last either way |
-| 2 | Bad arguments (timeouts summing past 570 s included), a model the launcher does not accept (or a check that could not be made, or one that started a session: the error names it and how to close it), or a command missing from `PATH`; nothing was written | You are still online. Fix what the error names, or hold |
+| 2 | Bad arguments (timeouts summing past 570 s included), a model the launcher does not accept (or a check that could not be made, or one that started a session it could not close: the error names it), or a command missing from `PATH`; nothing was written | You are still online. Fix what the error names, or hold |
 | 3 | The gate refused; nothing was written | You are still online. Fix what the refusal names, or hold |
-| 4 | Launched, but the read-back failed (no banner, or no new epoch in time: the successor's `orch-boot` waiting at its permission prompt is one cause, since it asks unless permissions are bypassed); or the `reseating` write timed out and its outcome could not be read, or another session now holds the address (nothing was launched) | Leave `reseating` standing. Tell your partner in your own reply (not a message to a seat): the successor's terminal id (none if nothing was launched), the item paths anyone is waiting on, and that the bound runs out at `since + bound_minutes`. Print your continuation's path last. Then stop |
+| 4 | Launched, but the read-back failed (no banner; the banner said Claude Code does not recognise the model, and the command closed the successor; or no new epoch in time: the successor's `orch-boot` waiting at its permission prompt is one cause, since it asks unless permissions are bypassed); or the `reseating` write timed out and its outcome could not be read, or another session now holds the address (nothing was launched) | Leave `reseating` standing. Tell your partner in your own reply (not a message to a seat): the successor's terminal id (none if nothing was launched; say when the command closed it), the item paths anyone is waiting on, and that the bound runs out at `since + bound_minutes`. Print your continuation's path last. Then stop |
 | 5 | The launch command failed, or hung past `--launch-timeout` (default 120 s) | As for 4: leave `reseating`, tell your partner, stop |
 | none: the shell call reports it is still running in the background | The call outlived its limit | Do nothing else. Treat its eventual exit by this table, and never start a second `orch-reseat` |
 

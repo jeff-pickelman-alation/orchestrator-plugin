@@ -80,8 +80,8 @@ def find(listing, workspace):
     return found[0]
 
 
-def json_of(cmd, what):
-    proc = run(cmd)
+def json_of(cmd, what, timeout=60):
+    proc = run(cmd, timeout=timeout)
     if proc.returncode != 0:
         raise Stop(EXIT_FAILED, "%s failed: %s" % (what, proc.stderr.strip() or proc.returncode))
     try:
@@ -111,10 +111,10 @@ def address_fields(text):
     return fields
 
 
-def read_text(workspace, tid):
+def read_text(workspace, tid, timeout=60):
     """The `text` of one `superset terminals read` of `tid`."""
     data = json_of(["superset", "terminals", "read", "--workspace", workspace, "--local", "--terminal", tid, "--json"],
-                   "superset terminals read")
+                   "superset terminals read", timeout=timeout)
     text = data.get("text") if isinstance(data, dict) else None
     if not isinstance(text, str):
         raise Stop(EXIT_FAILED, "superset terminals read printed no text")

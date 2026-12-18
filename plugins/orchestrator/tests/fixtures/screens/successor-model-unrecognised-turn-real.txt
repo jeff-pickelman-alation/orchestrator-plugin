@@ -1,0 +1,32 @@
+
+ ▐▛███▛█   Claude Code v2.1.352
+▝▜██████▀  claude-opus-9-9 · Claude Max
+ ▝▝   ▝▝   ~/work/demo
+
+⚠ Model "claude-opus-9-9" isn't recognized · context assumed to be 1m tokens · update Claude Code, or see
+  https://code.claude.com/docs/en/model-config
+
+❯ Reply with the one word probe and do nothing else.
+
+∷ There's an issue with the selected model (claude-opus-9-9). It may not exist or you may not have access to it.
+  Run /model to pick a different model.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                      ● high · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Once fixed, send a message
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⎇ main · 0/1M (0%) · claude-opus-9-9
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents

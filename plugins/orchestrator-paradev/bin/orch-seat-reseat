@@ -24,7 +24,11 @@ stopping at the first refusal:
   3. Writes `dispatched=now` on the row (the old value, when the row had one, is written back on exits 4 and 5).
   4. Launches `superset agents create --prompt "Read <continuation> and follow it."` and writes `successor=<id>
      reseat_started=<UTC>` on the row before waiting on anything.
-  5. Reads back: the Claude Code banner, then the prompt landing (a running turn, or the path above the input box).
+  5. Reads back: the Claude Code banner, then the prompt landing (a running turn, or the path above the input box). On a
+     launcher that takes any model (CLI 2.0.20 and later: the model check read `superset --version` and ran no probe),
+     the row under the banner must show the model before the prompt counts as landed (lib/launcher.py
+     `readback_model`): Claude Code's `isn't recognized` notice, or the name shown as given, or a row still unread when
+     the prompt lands, closes the launch (exit 4). A recognised name sharing no word with --model is printed.
   6. Reads the seat's screen again (the pane resolved first, so the read is the last call before the close): the gate's
      judgement must still hold, on the same turn and the same prompt row. A prompt row with text, a turn accepted
      by --accept-turn or a read passed by --accept-rules-missing is saved to `<records>/seat-reseat/<seat>-<UTC>-prompt-row.txt` first. Then closes it through
@@ -56,7 +60,7 @@ read, after the second, and before the close); and the reads must match on every
 left (a cut noun, a segment beside another counted one) still refuses. It is refused with --accept-turn. The reason is
 printed on the `gate:` line and saved with the prompt row.
 
-Output: verdict lines on stdout (`gate:`, `restored:` (only when the seat's session was resumed by a restart; a second wording ("restarted during the re-seat"), before `closed:`, when the line first shows after the gate), `lint:`, `model check:`, `launched:`, `banner:`, `landed:`, `prompt row
+Output: verdict lines on stdout (`gate:`, `restored:` (only when the seat's session was resumed by a restart; a second wording ("restarted during the re-seat"), before `closed:`, when the line first shows after the gate), `lint:`, `model check:`, `launched:`, `banner:`, `model read-back:`, `landed:`, `prompt row
 saved:`, `closed:`, `dead pane`, `shown:`, `re-seated:`); a refusal or failure is one line on stderr,
 `orch-seat-reseat: <why>`.
 
@@ -109,7 +113,8 @@ def parser():
     p.add_argument("--landed-timeout", type=int, default=60,
                    help="seconds to wait, after the banner, for the prompt to land (default 60)")
     p.add_argument("--no-model-check", action="store_true",
-                   help="skip the launcher's model check, for a list that cannot be read; a prefixed id is still refused")
+                   help="skip the model check and the banner read-back, for a list or version that cannot be read; "
+                        "a prefixed id is still refused")
     p.add_argument("--dry-run", action="store_true",
                    help="run the gate and the model check, print the commands, write and launch nothing")
     return p
