@@ -408,7 +408,7 @@ class RosterVerbTests(unittest.TestCase):
         """A flag added to an allowed read verb is allowed the day it ships: pinned here like the whole-allowed bins."""
         path = glob.glob(os.path.join(PLUGINS, "*", "bin", "orch-roster"))[0]
         for verb, want in (("show", ["--dir"]), ("check", ["--dir"]),
-                           ("find", ["--dir", "--except", "--root", "--terminal"])):
+                           ("find", ["--dir", "--except", "--root", "--terminal", "--workspace"])):
             self.assertEqual(bin_surface(path, verb), want, verb)
 
 

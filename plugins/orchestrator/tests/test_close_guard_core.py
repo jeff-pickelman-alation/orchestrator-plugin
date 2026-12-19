@@ -600,5 +600,119 @@ class FindTerminal(Root):
         self.assertEqual(len(out.stderr.strip().splitlines()), 1)
 
 
+class FindWorkspace(Root):
+    """`find --workspace`: the records folders whose roster names the workspace on any row. The archive guard's launch
+    route asks it whether another effort names a workspace this folder launched into."""
+
+    def find(self, workspace, *extra):
+        return self.run_bin(ROSTER, "find", "--workspace", workspace, "--root", self.root, *extra)
+
+    def test_a_workspace_on_a_roster_row_of_any_kind_matches(self):
+        r = self.folder("e1")
+        self.put_roster(r, "orchestrator name=o terminal=T0 workspace=W0\nseat name=a from=a terminal=T1 workspace=W1\n"
+                           "retired name=old terminal=T3 workspace=W3\nretired-terminal terminal=T4 of=o workspace=W4\n")
+        for workspace in ("W0", "W1", "W3", "W4"):
+            out = self.find(workspace)
+            self.assertEqual(out.returncode, 0, (workspace, out.stderr))
+            self.assertEqual(out.stdout.splitlines(), ["match %s" % r], workspace)
+
+    def test_the_planted_violation_a_workspace_named_by_another_folder_must_match(self):
+        # a finder that reads only `terminal=`, or scans no other folder, fails this
+        mine = self.folder("mine")
+        self.put_roster(mine, "retired-terminal terminal=T1 of=o workspace=WX\n")
+        other = self.folder("other")
+        self.put_roster(other, "seat name=a from=a terminal=T2 workspace=WX\n")
+        out = self.find("WX", "--except", mine)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.splitlines(), ["match %s" % other])
+
+    def test_the_planted_violation_a_roster_with_a_comment_or_blank_line_still_matches(self):
+        # a comment or blank line is a row of no kind: a reader that treats it as a row crashes, and a crash is no match
+        r = self.folder("e1")
+        self.put_roster(r, "# notes\n\nseat name=a from=a terminal=T1 workspace=W1\n")
+        out = self.find("W1")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.splitlines(), ["match %s" % r])
+        self.assertEqual(out.stderr, "")
+
+    def test_a_terminal_id_is_not_a_workspace_match(self):
+        self.put_roster(self.folder("e1"), "seat name=a from=a terminal=W1\n")
+        out = self.find("W1")
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(out.stdout.splitlines(), ["none"])
+
+    def test_an_unreadable_roster_is_a_skip_printed_beside_none(self):
+        self.put_roster(self.folder("a-bad"), "seat name=a from=a workspace=W1\nnonsense row\n")
+        out = self.find("W1")
+        self.assertEqual(out.returncode, 1)
+        lines = out.stdout.splitlines()
+        self.assertEqual(lines[0], "none")
+        self.assertTrue(lines[1].startswith("skipped "), lines)
+
+    def test_both_flags_or_neither_or_a_spaced_id_is_bad_input(self):
+        for args in (["find", "--root", self.root],
+                     ["find", "--terminal", "T1", "--workspace", "W1", "--root", self.root],
+                     ["find", "--workspace", "W 1", "--root", self.root],
+                     ["find", "--workspace", "", "--root", self.root]):
+            out = self.run_bin(ROSTER, *args)
+            self.assertEqual(out.returncode, EXIT_BAD, args)
+            self.assertEqual(len(out.stderr.strip().splitlines()), 1, (args, out.stderr))
+            self.assertNotIn("Traceback", out.stderr)
+
+
+class CaseVariantEntries(Root):
+    """A case-insensitive volume (the macOS default) answers a lookup of `ORCHESTRATOR` or `roster` with any entry
+    whose name differs only in case, such as a skill folder named `orchestrator/`. Such an entry is not the file, so
+    the finders print no skip for it. The lookup is simulated here so the test can fail on a case-sensitive volume too:
+    the probe answers `exists, not a regular file` for the target while the folder lists only the case-swapped entry."""
+
+    def case_folding(self, folder, name):
+        """Patch os.path.lexists/isfile so `folder/name` behaves as it does on a case-insensitive volume holding only
+        `folder/<name with its case swapped>/`."""
+        from unittest import mock
+        target = os.path.join(folder, name)
+        real_lexists, real_isfile = os.path.lexists, os.path.isfile
+        lexists = mock.patch("os.path.lexists", side_effect=lambda p: True if p == target else real_lexists(p))
+        isfile = mock.patch("os.path.isfile", side_effect=lambda p: False if p == target else real_isfile(p))
+        os.makedirs(os.path.join(folder, name.swapcase()))
+        return lexists, isfile
+
+    def test_a_case_variant_folder_is_no_address_and_no_skip_for_either_finder(self):
+        folder = self.folder("skills")
+        lexists, isfile = self.case_folding(folder, address.FILE_NAME)
+        with lexists, isfile:
+            self.assertEqual(address.find_session(self.root, "S1"), ([], []))
+            self.assertEqual(roster.find_terminal(self.root, "T1"), ([], []))
+
+    def test_a_case_variant_folder_is_no_roster_and_no_skip(self):
+        folder = self.folder("skills")
+        lexists, isfile = self.case_folding(folder, roster.ROSTER_NAME)
+        with lexists, isfile:
+            self.assertEqual(roster.find_terminal(self.root, "T1"), ([], []))
+
+    def test_the_planted_violation_an_exact_name_folder_is_still_a_skip(self):
+        # a fix that drops every non-file entry would pass the tests above and fail this one
+        os.makedirs(os.path.join(self.folder("a-dir"), address.FILE_NAME))
+        matches, skipped = address.find_session(self.root, "S1")
+        self.assertEqual([folder for folder, _ in skipped], [os.path.join(self.root, "a-dir")])
+        matches, skipped = roster.find_terminal(self.root, "T1")
+        self.assertEqual([folder for folder, _ in skipped], [os.path.join(self.root, "a-dir")])
+
+    def test_a_folder_that_cannot_be_listed_is_still_a_skip(self):
+        from unittest import mock
+        folder = self.folder("locked")
+        lexists, isfile = self.case_folding(folder, address.FILE_NAME)
+        real_listdir = os.listdir
+
+        def listdir(path):
+            if path == folder:
+                raise OSError("denied")
+            return real_listdir(path)
+
+        with lexists, isfile, mock.patch("os.listdir", side_effect=listdir):
+            matches, skipped = address.find_session(self.root, "S1")
+        self.assertEqual([f for f, _ in skipped], [folder])
+
+
 if __name__ == "__main__":
     unittest.main()

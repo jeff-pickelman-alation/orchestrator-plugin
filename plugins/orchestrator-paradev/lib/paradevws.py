@@ -128,10 +128,15 @@ def read_text(workspace, tid, timeout=60):
     return text
 
 
+def terminals_list(workspace):
+    """One `superset terminals list` of `workspace`, parsed (Stop when it fails)."""
+    return json_of(["superset", "terminals", "list", "--workspace", workspace, "--local", "--json"],
+                   "superset terminals list")
+
+
 def sessions(workspace):
     """The workspace's terminals by id, from one `superset terminals list`."""
-    data = json_of(["superset", "terminals", "list", "--workspace", workspace, "--local", "--json"],
-                   "superset terminals list")
+    data = terminals_list(workspace)
     return dict((s.get("terminalId"), s) for s in data.get("sessions") or [] if isinstance(s, dict))
 
 

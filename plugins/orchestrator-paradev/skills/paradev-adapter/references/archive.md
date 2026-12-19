@@ -17,8 +17,9 @@ archive itself on an older CLI:
    commit is in the PR's head). Read the first half with `orch-close --dir <records> --token <yours> --archive
    <workspace id> --dry-run`, not a plain `git -C <worktree> status --porcelain`, which reads clean when the worktree's
    git config hides untracked files, a skip-worktree or assume-unchanged file differs, or a submodule's change is
-   ignored: the judge reads past each, and checks the worktree before any live terminal or chat, so a refusal for one of
-   those means the worktree holds no work. It also refuses commits on a detached HEAD that no ref holds: create a branch on them
+   ignored: the judge reads past each, and checks a roster row's worktree before any live terminal or chat, so a refusal
+   for one of those means the worktree holds no work (a probe workspace's route checks it later: read its refusal as
+   saying nothing about the worktree). It also refuses commits on a detached HEAD that no ref holds: create a branch on them
    (`git -C <worktree> branch <name>`), then run it again: switching back to the workspace's branch first leaves them
    on no ref, lost with the folder. A `note:` counting
    untracked files hidden by `.git/info/exclude` or `core.excludesFile` does not refuse: read them, and copy out any
@@ -41,7 +42,8 @@ where the close-out deletes the folder, `kept` the case where the folder stays.
 
 Then `orch-close --dir <records> --token <yours> --archive <workspace id>`, as a background task when the worktree
 holds large dependency trees: an older CLI's archive deletes the folder, and a large delete blocks your session for its
-whole run. It judges the workspace first (the effort's tag, a roster row or a closed address, a worktree holding no work
+whole run. It judges the workspace first (the effort's tag, a roster row, a closed address or a probe's launch rows (§ A probe
+workspace), a worktree holding no work
 (condition 4), no live terminal or chat session while `online`), runs `superset workspaces archive <id> --local --json`, checks that the id is in `deleted` and
 that `failed` is empty (exit 6 otherwise), and clears the tags only when the address is `closed`. It prints one
 `worktree:` line: `gone <path>`, or `kept <path>: the host archive leaves the folder on disk until the host deletes the
@@ -82,6 +84,31 @@ The archive leaves the folder on disk like any other (`worktree: kept ...`, CLI 
 session workspace has no project branch (its repository is its folder's own)` in place of the branch step: no branch
 of the folder's repository is deleted or kept by name. Retire the row as for any seat.
 
+## A probe workspace
+
+A throwaway workspace a seat or you made to measure or try something is never left for your partner to archive.
+Create it with `--agent` in one `superset workspaces create` call and record its terminal at once with `orch-roster
+launched <terminal> of=<name> workspace=<id>`. When done, copy out any only copy, then run `orch-close --dir <records>
+--token <yours> --archive <id>` with its launch terminal still open, on an `online` address. A workspace on no roster
+row is archived on this route only when every check holds, each read from the host or git, never from a record alone:
+
+- every terminal it lists is named there by a `launched` row of this folder, none on a seat-side or orchestrator row;
+- the first of them was started within 5 s of the workspace's own `createdAt`: one `create --agent` made both. A
+  launch row alone also records a terminal you started in a workspace a create reused, which may be your partner's, so
+  a workspace created without `--agent` and given an agent later is refused, as is one a create reused;
+- no other records folder names the workspace or its terminals (searched under the policy's records root and beside
+  this folder; a folder the search skips refuses too);
+- no live chat session on any other terminal, and the worktree holds no work (as condition 4 reads it);
+- its branch is a linked worktree's (not the main checkout's), not the remote's default branch, not a seat row's
+  `branch=`, checked out nowhere else, and every commit on it is on a ref of its remote after a fetch.
+
+The archive then closes those terminals (printing `closed:` for each), lists the workspace again, and stops before the
+archive when a terminal is still listed or the worktree now holds work. Once a launch terminal is closed, a stop or a
+failed archive leaves the workspace refused on this route (it lists no launch terminal): the effort's close-out
+archives it on the closed address, as it does any tagged workspace with a clean worktree. A `--terminal` close first
+removes the host's only link between the workspace and the launch row, so the archive then refuses: close nothing
+first. `--dry-run` names the terminals it would close; it fetches the remote to count the commits.
+
 ## Closing out the effort
 
 The backend steps of the `orchestrator` skill's `references/effort-lifecycle.md` (§ Closing out the effort). The end
@@ -100,7 +127,7 @@ removes.
   `online` (`orchestrator`'s `references/effort-lifecycle.md` (§ Closing out the effort), **The roster is empty**); that
   step names live terminals, so raise each live chat session there too. Read them with `superset sessions list
   --workspace <id> --local --json` (read-only; a row with `"live": true` is live): a `--dry-run` names them only for a
-  workspace on a roster row, since it refuses any other while `online` before it reads the chats. Never clear the tags of a workspace you are not archiving in that unit: the tag is how a later look
+  workspace on a roster row or a probe workspace, since it refuses any other while `online` before it reads the chats. Never clear the tags of a workspace you are not archiving in that unit: the tag is how a later look
   finds it, and a seat your partner keeps keeps its tags.
 - **Workspaces archived earlier:** clear the tags by id of each one whose id you still have (the history file, the
   continuation), and report any you cannot identify: an un-archive would bring its tag, and the folder, back.

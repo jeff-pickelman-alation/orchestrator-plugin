@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """orch-roster <command> --dir <records>
-orch-roster find --terminal <id> [--root <dir>] [--except <records>]
+orch-roster find --terminal <id> | --workspace <id> [--root <dir>] [--except <records>]
 
 The roster file (`<records>/roster`): which seat is where. Every write runs under the records lock.
 
@@ -17,9 +17,10 @@ The roster file (`<records>/roster`): which seat is where. Every write runs unde
                                  record a terminal a session started: `retired-terminal ... launched=<now>`. The
                                  verb stamps the time; launched=, seat=, closed= and any other key are bad input
                                  (exit 2), and a terminal any roster row already names is refused (exit 3)
-  find --terminal <id> [--root <dir>] [--except <records>]
+  find --terminal <id> | --workspace <id> [--root <dir>] [--except <records>]
                                  the records folders under the root (else the policy's records-root) that name the
-                                 terminal on a roster row or as the address's prev_terminal; needs no --dir. Prints
+                                 terminal on a roster row or as the address's prev_terminal, or the workspace as a
+                                 roster row's workspace=; exactly one of the two flags; needs no --dir. Prints
                                  `match <folder>` and `skipped <folder>: <why>` lines (a skip never ends the scan),
                                  else `none` first. --except leaves the caller's own folder out (by realpath).
                                  Exit 0 a match; 1 none (and no root); 2 bad input
@@ -82,7 +83,9 @@ def build_parser():
     p.add_argument("terminal")
     p.add_argument("fields", nargs="*")
     p = verb(sub, "find", allow_abbrev=False)
-    p.add_argument("--terminal", required=True)
+    which = p.add_mutually_exclusive_group(required=True)
+    which.add_argument("--terminal")
+    which.add_argument("--workspace")
     p.add_argument("--root")
     p.add_argument("--except", dest="except_records")
     for name in ("add", "set"):
@@ -166,14 +169,15 @@ def edit(records, args):
 
 def find(args):
     """`find`'s output and exit code (the lines are the contract the close guard reads)."""
-    terminal = args.terminal
-    if not terminal or any(c.isspace() for c in terminal):
-        raise Usage("--terminal must be one id with no spaces, found %r" % terminal)
+    flag, wanted, finder = (("--workspace", args.workspace, roster.find_workspace) if args.workspace is not None
+                            else ("--terminal", args.terminal, roster.find_terminal))
+    if not wanted or any(c.isspace() for c in wanted):
+        raise Usage("%s must be one id with no spaces, found %r" % (flag, wanted))
     root = cliargs.scan_root(args.root)
     if root is None:
         print("none")
         return 1
-    matches, skipped = roster.find_terminal(root, terminal, args.except_records)
+    matches, skipped = finder(root, wanted, args.except_records)
     if not matches:
         print("none")
     for folder in matches:

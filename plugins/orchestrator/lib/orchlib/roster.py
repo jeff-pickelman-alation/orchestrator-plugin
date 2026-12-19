@@ -453,7 +453,9 @@ def launched(r, terminal, fields):
     """Record a terminal a session started, so a close of it can be judged: `retired-terminal terminal= of=
     [workspace=] launched=<now>`. The time is stamped here, never given: `launched=`, `seat=` and `closed=` are bad
     input (RosterError), as is any key but `of=` and `workspace=`. A terminal any roster row already names (a seat's
-    live one included) is refused (EditRefused) and never re-stamped, so the 30 minutes the judge allows cannot be restarted."""
+    live one included) is refused (EditRefused) and never re-stamped, so the 30 minutes the judge allows cannot be restarted.
+    A workspace these rows name and no other row does is a probe workspace, which the paradev archive guard's launch
+    route judges."""
     if not terminal or "=" in terminal or any(c.isspace() for c in terminal):
         raise RosterError("launched needs one terminal id with no spaces or `=`, found %r" % terminal)
     for key in fields:
@@ -477,7 +479,8 @@ def launched(r, terminal, fields):
 
 def _scan(root, readers, wanted, except_records=None):
     """`(matches, skipped)` over the folders under `root`: `readers` is `[(file name, reader)]`, each reader returns the
-    list of terminal ids the file names. A file that cannot be read is a skip, never the end of the scan; a folder
+    list of ids (terminal or workspace) the file names. A file that cannot be read is a skip, never the end of the
+    scan; an entry that differs from the file's name only in case is no file (`address.case_variant_only`); a folder
     whose realpath is `except_records`' is left out."""
     skip = os.path.realpath(except_records) if except_records else None
     matches, skipped = [], []
@@ -491,7 +494,8 @@ def _scan(root, readers, wanted, except_records=None):
             if not os.path.lexists(target):
                 continue
             if not os.path.isfile(target):
-                skipped.append((folder, "%s is not a regular file" % file_name))
+                if not address.case_variant_only(folder, file_name):
+                    skipped.append((folder, "%s is not a regular file" % file_name))
                 continue
             try:
                 ids = reader(folder)
@@ -536,6 +540,18 @@ def find_terminal(root, terminal, except_records=None):
     cannot be read or parsed is a skip, so one broken folder neither ends the scan nor stands for an answer."""
     return _scan(root, [(ROSTER_NAME, _roster_terminals), (address.FILE_NAME, _address_terminals)], terminal,
                  except_records)
+
+
+def _roster_workspaces(folder):
+    """Every workspace id a roster names: `workspace=` of a row of any kind. A comment or blank line is `(None, text)`
+    in `rows`, no row, so it is passed over."""
+    return [row["workspace"] for kind, row in read(folder).rows if kind is not None and row.get("workspace")]
+
+
+def find_workspace(root, workspace, except_records=None):
+    """The records folders under `root` whose roster names `workspace` on a row of any kind, as `(matches, skipped)`,
+    with `except_records` and the skips as in `find_terminal`."""
+    return _scan(root, [(ROSTER_NAME, _roster_workspaces)], workspace, except_records)
 
 
 def retire(r, name, archived=None):

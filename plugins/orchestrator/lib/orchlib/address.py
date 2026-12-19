@@ -394,6 +394,17 @@ def set_state_locked(records, token, expected_epoch, state, name=None, bound_min
     return new
 
 
+def case_variant_only(folder, name):
+    """True when `folder/name` is not there by its exact name: a case-insensitive volume (the macOS default) answers
+    a lookup of `name` with an entry whose name differs only in case, such as a skill folder `orchestrator/` beside
+    no `ORCHESTRATOR`. Only a finder's skip of a non-file entry asks: a regular file is read as it is, the way every
+    other reader opens it by path. False when the folder cannot be listed, so that entry is still a skip."""
+    try:
+        return name not in os.listdir(folder)
+    except OSError:
+        return False
+
+
 def find_session(root, session_id):
     """The records folders under `root` that name `session_id`, as `(matches, skipped)`.
 
@@ -401,7 +412,8 @@ def find_session(root, session_id):
     `(folder, state, key)`, `key` being the first of `session`, `closed_session`, `prev_session` that holds the id;
     `skipped` is a list of `(folder, reason)` for an address that is not a regular file, cannot be read, is not UTF-8
     or does not parse. A skip never ends the scan: the guard must still see the folders it can read. A folder with no
-    address file is nothing, not a skip. Folders come in name order."""
+    address file is nothing, not a skip, and neither is one whose only match is an entry differing in case
+    (`case_variant_only`). Folders come in name order."""
     matches, skipped = [], []
     for name in sorted(os.listdir(root)):
         folder = os.path.join(root, name)
@@ -409,7 +421,8 @@ def find_session(root, session_id):
         if not os.path.isdir(folder) or not os.path.lexists(path):
             continue
         if not os.path.isfile(path):
-            skipped.append((folder, "not a regular file"))
+            if not case_variant_only(folder, FILE_NAME):
+                skipped.append((folder, "not a regular file"))
             continue
         try:
             addr = read(folder)

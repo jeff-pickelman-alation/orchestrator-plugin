@@ -32,6 +32,14 @@ CLOSABLE = ("exited", "finished", "gone")   # the predecessor classes `orch-own-
 OPEN_PANE_KINDS = ("diff", "file", "browser")
 CHAT_PANE_KIND = "chat"
 LAUNCHED_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+# A `workspaces create --agent` writes the workspace and starts its agent's terminal in one call: the two host `createdAt`
+# values were 110 to 206 ms apart over five creates (docs/platform-notes.md § Close guard facts). A create that reused an
+# existing workspace, or an agent started by a later call in a workspace made without one, starts its terminal after a
+# person or an agent acted again (12.4 s for a scripted `agents create` right after the create). So a launch terminal
+# within this bound of its workspace's own `createdAt` shows the create that made the workspace started it. The bound is
+# over 20 times the largest gap seen and well under a reuse; never widened to admit a later agent.
+CREATE_GAP_MS = 5 * 1000
+PENDING = object()   # a launch fact counted only once every cheaper condition allows (`LaunchFacts.only_copy`)
 # `superset sessions list` (CLI 2.0.19): the host lists a workspace's chat sessions newest update first, closed ones
 # included, cuts the list at the limit, then drops rows of an unknown harness. Read from the host's source in the app
 # bundle, not seen on a populated listing; docs/platform-notes.md § Close guard hook.
@@ -66,22 +74,32 @@ class Owned(object):
     `terminal=` or `successor=`, a retired row's `terminal=`, a retired-terminal row with `seat=`), `launches` (a
     retired-terminal row with `launched=`, by terminal: not seat-side, judged by the launch rule), the orchestrator
     row's workspace and the address state. A retired-terminal row with only `of=` is the orchestrator's own and is
-    neither."""
+    neither. `orch_terminals`: the orchestrator row's terminal and the address's `prev_terminal`; `seat_branches`: every
+    seat row's `branch=`."""
 
-    def __init__(self, workspaces, seat_terminals, launches, orch_workspace, state):
+    def __init__(self, workspaces, seat_terminals, launches, orch_workspace, state, orch_terminals=(),
+                 seat_branches=()):
         self.workspaces = workspaces
         self.seat_terminals = seat_terminals
         self.launches = launches
         self.orch_workspace = orch_workspace
         self.state = state
+        self.orch_terminals = set(orch_terminals)
+        self.seat_branches = set(seat_branches)
 
 
 def owned(rows, address):
     workspaces, seat_terminals, launches, orch_workspace = set(), set(), {}, None
+    orch_terminals = set(t for t in [(address or {}).get("prev_terminal")] if t)
+    seat_branches = set()
     for kind, row in rows:
         if kind == "orchestrator":
             orch_workspace = row.get("workspace") or orch_workspace
+            if row.get("terminal"):
+                orch_terminals.add(row["terminal"])
         elif kind == "seat":
+            if row.get("branch") not in (None, "", "-"):
+                seat_branches.add(row["branch"])
             for key in ("terminal", "successor"):
                 if row.get(key) and row[key] != "-":
                     seat_terminals.add(row[key])
@@ -97,7 +115,8 @@ def owned(rows, address):
                 launches[row["terminal"]] = row
             elif row.get("seat"):
                 seat_terminals.add(row["terminal"])
-    return Owned(workspaces, seat_terminals, launches, orch_workspace, (address or {}).get("state"))
+    return Owned(workspaces, seat_terminals, launches, orch_workspace, (address or {}).get("state"), orch_terminals,
+                 seat_branches)
 
 
 def predecessors(rows, address, continuation_me):
@@ -183,10 +202,11 @@ class Live(object):
     `live_terminals`: for an archive, terminal id -> title of every terminal the workspace lists that has not exited;
     `live_chats`: for an archive, chat session id -> {"title", "terminal"} of every chat session the workspace lists as
     live (`live_chats_of`); `chats_unread`: the Stop of a chat listing that failed on an online address, raised by the
-    caller only once the judge allows, so every other refusal is still printed."""
+    caller only once the judge allows, so every other refusal is still printed; `launch`: the `LaunchFacts` of an
+    archive on the launch route, None when not gathered."""
 
     def __init__(self, terminals=(), panes=None, workspaces=None, dirty=None, elsewhere=None, now=None,
-                 live_terminals=None, live_chats=None, chats_unread=None):
+                 live_terminals=None, live_chats=None, chats_unread=None, launch=None):
         self.terminals = set(terminals)
         self.panes = panes or {}
         self.workspaces = workspaces or {}
@@ -196,6 +216,25 @@ class Live(object):
         self.live_terminals = live_terminals or {}
         self.live_chats = live_chats or {}
         self.chats_unread = chats_unread
+        self.launch = launch
+
+
+class LaunchFacts(object):
+    """What the launch route of an archive (`_archive_launched`) reads beside `Live`, each None when it was not
+    gathered, which refuses. `listing`: terminal id -> {"exited", "created" (epoch ms)} of every terminal the workspace
+    lists (`listed_terminals_of`); `created`: the workspace's host `createdAt` in epoch ms; `others`: "" when no other
+    records folder names the workspace or a listed terminal, else why; `branch`: "" when the worktree's branch may be
+    counted, else why not; `only_copy`: "" when every commit of that branch is on a ref of its remote, else the count,
+    and PENDING until the judge asks for it (the count fetches, so it runs last); `where`: the (git dir, branch, remote)
+    that count runs on, set by the gatherer when `branch` is ""."""
+
+    def __init__(self, listing=None, created=None, others=None, branch=None, only_copy=PENDING, where=None):
+        self.listing = listing
+        self.created = created
+        self.others = others
+        self.branch = branch
+        self.only_copy = only_copy
+        self.where = where
 
 
 class Own(object):
@@ -209,12 +248,16 @@ class Own(object):
 
 
 class Verdict(object):
-    """`partner`: the raw commands a refusal offers your partner in place of the raw form of the target, or None."""
+    """`partner`: the raw commands a refusal offers your partner in place of the raw form of the target, or None.
+    `closes`: the terminals an allowed archive closes before it runs (the launch route). `pending`: the name of a fact
+    the judge needs before it can answer (`LaunchFacts.only_copy`); such a verdict is never an allow."""
 
-    def __init__(self, allowed, reason, partner=None):
+    def __init__(self, allowed, reason, partner=None, closes=(), pending=None):
         self.allowed = allowed
         self.reason = reason
         self.partner = partner
+        self.closes = list(closes)
+        self.pending = pending
 
 
 def _yes(note):
@@ -375,6 +418,8 @@ def _archive(wid, target, owned_, live, own):
     if own.workspace and wid == own.workspace:
         return _no("%s is your own workspace: use --own" % wid)
     if wid not in owned_.workspaces and not closed:
+        if launch_rows_for(owned_, wid):
+            return _archive_launched(wid, entry, owned_, live)
         return _no("workspace %s is on no roster row and the address is not closed" % wid)
     if closed:
         why = _bound_to_caller(owned_, own)
@@ -402,6 +447,119 @@ def _held(wid, entry, live):
     if dirty:
         return _no("the %s of %s holds work the archive could lose: %s" % (where, wid, dirty))
     return None
+
+
+def launch_rows_for(owned_, wid):
+    """{terminal: row} of this folder's launch rows whose `workspace=` is `wid`."""
+    return dict((tid, row) for tid, row in owned_.launches.items() if row.get("workspace") == wid)
+
+
+def listed_terminals_of(data):
+    """{terminal id: {"exited", "created"}} of a `terminals list` JSON, or None when it is not a `sessions` list of
+    objects each with a non-empty string `terminalId`, a boolean `exited` and a numeric `createdAt` (epoch ms): on the
+    launch route an empty listing is evidence, so a shape this reader does not know must not read as empty."""
+    if not isinstance(data, dict) or not isinstance(data.get("sessions"), list):
+        return None
+    out = {}
+    for row in data["sessions"]:
+        if not isinstance(row, dict) or not isinstance(row.get("terminalId"), str) or not row["terminalId"]:
+            return None
+        created = row.get("createdAt")
+        if not isinstance(row.get("exited"), bool) or isinstance(created, bool) or not isinstance(created, (int, float)):
+            return None
+        out[row["terminalId"]] = {"exited": row["exited"], "created": int(created)}
+    return out
+
+
+def parse_created(value):
+    """Epoch ms of a host `createdAt` stamp (`YYYY-MM-DDThh:mm:ss[.fff]Z`), else None."""
+    if not isinstance(value, str) or not value.endswith("Z"):
+        return None
+    base, dot, frac = value[:-1].partition(".")
+    if dot and not (frac.isdigit() and frac):
+        return None
+    try:
+        secs = calendar.timegm(time.strptime(base, LAUNCHED_FORMAT[:-1]))
+    except ValueError:
+        return None
+    return secs * 1000 + (int((frac + "000")[:3]) if dot else 0)
+
+
+def _archive_launched(wid, entry, owned_, live):
+    """The launch route of an online archive: `wid` is on no roster row, and launch rows of this folder name it. A
+    launch row is also what an orchestrator writes for a terminal it started in a workspace that is NOT its own (a
+    create that reused one), so the row alone never says the effort made the workspace: a host fact must. Allowed only
+    while every terminal the workspace lists is one of those launch rows' terminals, the first of them was started
+    within CREATE_GAP_MS of the workspace's own creation (the `create --agent` that made it), nothing names it or them
+    in another folder, and neither the worktree nor its branch holds anything only there. The allow names the terminals
+    the archive closes first: once closed, a terminal leaves the listing and the host link with it."""
+    rows = launch_rows_for(owned_, wid)
+    facts = live.launch
+    if facts is None:
+        return _no("workspace %s is on no roster row, and the facts its launch rows need were not gathered" % wid)
+    if wid == owned_.orch_workspace:
+        return _no("workspace %s is the roster's orchestrator row workspace" % wid)
+    name = entry.get("name") if isinstance(entry.get("name"), str) else ""
+    if orcname.parse(name):
+        return _no("workspace %s is named like an orchestrator's workspace (%r)" % (wid, name))
+    if facts.listing is None:
+        return _no("the terminal listing of %s could not be read as terminals with an id, an exited flag and a "
+                   "createdAt, so its terminals were not gathered" % wid)
+    if not facts.listing:
+        return _no("workspace %s lists no terminal, so nothing the host wrote ties it to the launch rows that name it: "
+                   "a probe workspace is archived by orch-close --archive alone while its launch terminal is still "
+                   "listed (a --terminal close first removes that link); the effort's close-out archives it once the "
+                   "address is closed" % wid)
+    for tid in sorted(facts.listing):
+        if tid not in rows:
+            return _no("terminal %s is listed in %s and no launch row of this folder names it there: not this "
+                       "effort's to close" % (shown_id(tid), wid))
+        if tid in owned_.seat_terminals:
+            return _no("terminal %s of %s is also on a seat-side roster row" % (tid, wid))
+        if tid in owned_.orch_terminals:
+            return _no("terminal %s of %s is the orchestrator's (its row or the address's prev_terminal)" % (tid, wid))
+        stamp = parse_launched(rows[tid].get("launched"))
+        if stamp is None or stamp > live.now:
+            return _no("the launch row for %s has an unreadable or future launched= (%r)" % (
+                tid, rows[tid].get("launched")))
+    if facts.created is None:
+        return _no("the createdAt of workspace %s could not be read" % wid)
+    first = min(sorted(facts.listing), key=lambda t: facts.listing[t]["created"])
+    gap = facts.listing[first]["created"] - facts.created
+    if abs(gap) > CREATE_GAP_MS:
+        return _no("terminal %s was started %.1f s %s workspace %s was created (bound %d s): a workspace a create reused, "
+                   "or one made without --agent and given an agent later, is not shown to be this effort's. Create a "
+                   "probe workspace with --agent in one call and archive it with orch-close --archive" % (
+                       first, abs(gap) / 1000.0, "after" if gap > 0 else "before", wid, CREATE_GAP_MS // 1000))
+    ending = set(sid for tid in facts.listing for sid in chats_on(live.live_chats, tid))
+    other_chats = sorted(sid for sid in live.live_chats if sid not in ending)
+    if other_chats:
+        return Verdict(False, "; ".join("%s is listed live in workspace %s on no launch terminal: your partner's to "
+                                        "close" % (chat_label(sid, live.live_chats[sid]), wid) for sid in other_chats),
+                       partner=[chat_close_cmd(wid, sid) for sid in other_chats if shown_id(sid) == sid])
+    if facts.others is None:
+        return _no("the other records folders were not searched for %s, so its facts were not gathered" % wid)
+    if facts.others:
+        return _no(facts.others)
+    held = _held(wid, entry, live)
+    if held:
+        return held
+    if facts.branch is None:
+        return _no("the branch of %s could not be read, so its facts were not gathered" % wid)
+    if facts.branch:
+        return _no(facts.branch)
+    if facts.only_copy is PENDING:
+        return Verdict(False, "the commits of the branch of %s are not counted yet" % wid, pending="only_copy")
+    if facts.only_copy is None:
+        return _no("the commits of the branch of %s could not be counted, so its facts were not gathered" % wid)
+    if facts.only_copy:
+        return _no(facts.only_copy)
+    closes = sorted(facts.listing)
+    return Verdict(True, "workspace %s carries the effort's tag, is on no roster row and only this folder's launch rows "
+                         "name it and its terminals (%s, started %.1f s after it was created); no other folder names "
+                         "them, its worktree holds no work and every commit of its branch is on a remote ref: the "
+                         "archive closes %s first" % (wid, ", ".join(closes), gap / 1000.0, ", ".join(closes)),
+                   closes=closes)
 
 
 TITLE_LIMIT = 60

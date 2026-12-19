@@ -15,7 +15,8 @@ A plain `git status --porcelain` reads clean in cases that still hold work, and 
 - commits on a detached HEAD that no ref holds go with the folder: `rev-list HEAD --not` every ref under `refs/` but
   the worktree's own (`refs/worktree/`, `refs/bisect/`, `refs/rewritten/`, kept in the worktree's git dir) counts them.
   A commit pushed by URL with no remote-tracking ref counts too: nothing local says it is pushed, and a branch on it
-  is the way out. Commits on a branch stay with the branch, which the archive keeps (`branchdelete` judges its delete).
+  is the way out. Commits on a branch stay with the branch, which the archive keeps (`branchdelete` judges its delete;
+  the launch route of `closeguard` refuses a branch holding one).
 The git runner is `branchdelete.git`, which drops the variables that would point git at another repo.
 
 Not read: ignored files (the archive keeps the folder for the host's 15 days, and copying out ignored only-copies is a

@@ -33,8 +33,20 @@ kept for any reason is never an error: the exit is the archive's.
 Allowed targets: a terminal live in a roster workspace and named by a seat-side row; your own workspace's predecessor
 (`orch-own-workspace`'s classes exited, finished, gone) or a pane of a diff, file or browser kind; the one terminal a
 `orch-roster launched` row names, within 30 minutes of the row and in its workspace; a workspace on a roster row (or,
-on a closed address, any workspace carrying the effort's tag, found by the sweep) whose worktree is clean; `--own`: your
-own workspace on a closed address (its tags are cleared first, since an older CLI's archive ends this session).
+on a closed address, any workspace carrying the effort's tag, found by the sweep) whose worktree is clean; a probe
+workspace (below); `--own`: your own workspace on a closed address (its tags are cleared first, since an older CLI's
+archive ends this session).
+
+A probe workspace is one on no roster row that this folder's `launched` rows name. On an online address it is archived
+when every terminal it lists is one of those rows' (none on a seat-side or orchestrator row), the first was started
+within 5 s of the workspace's own host `createdAt` (one `workspaces create --agent` made both; a workspace a create
+reused, or one given an agent later, is refused), no other records folder names it or its terminals, its worktree is
+clean, and its branch (not the default, not a seat row's, checked out nowhere else) has every commit on a ref of its
+fetched remote. The archive closes those terminals first, prints a `closed:` line for each, and reads the workspace
+again: a terminal still listed or work written meanwhile stops it before the archive. A stop or a failed archive after
+a launch terminal closed leaves it refused on this route; the effort's close-out archives it on the closed address. A
+`--terminal` close first removes the host's link, so the archive then refuses: archive a probe with `--archive` alone.
+`--dry-run` names the terminals it would close.
 
 Exits: 0 done and re-listed; 1 a CLI call failed; 2 bad input; 3 refused; 6 the close ran and the re-list disagrees.
 """

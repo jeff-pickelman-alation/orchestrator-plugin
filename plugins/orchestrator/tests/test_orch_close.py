@@ -5,6 +5,9 @@ workspaces, terminals and panes in `state.json`; `panes close` ends the pane's t
 `terminals close` disposes one, `workspaces archive` reports `deleted`/`failed`, `workspaces update --clear-tags` clears
 the tags. `STUB_FAIL=<op>` makes an operation exit 1; `STUB_DISPOSE=<status>` changes what `terminals close` reports;
 `STUB_ARCHIVE=failed` makes the archive report a failure; `STUB_BAD_JSON=<op>` prints garbage for an operation.
+`STUB_TOUCH_ON_CLOSE=<path>` makes a pane or terminal close write that file; `STUB_SPAWN_ON_CLOSE=<tid>@<wid>` makes it
+start a terminal there. A workspace or terminal row carries the
+host's `createdAt` only when the state gives it one.
 `sessions list` prints the state's `chats` rows of the workspace; `STUB_NO_CHAT_RUNTIME=1` makes it fail the way a host
 with no chat runtime does, and `STUB_CHATS_RAW=<json>` prints that text instead.
 `orch-roster` and `orch-inbox` are the real core commands, run against a temp records folder. Nothing here touches a
@@ -55,6 +58,12 @@ STUB = textwrap.dedent(r'''
         sys.stdout.write("not json{")
         sys.exit(0)
     st = load()
+    if op in ("panes close", "terminals close") and os.environ.get("STUB_TOUCH_ON_CLOSE"):
+        with open(os.environ["STUB_TOUCH_ON_CLOSE"], "w") as fh:  # an agent writing as its terminal closes
+            fh.write("late")
+    if op in ("panes close", "terminals close") and os.environ.get("STUB_SPAWN_ON_CLOSE"):
+        tid, wid = os.environ["STUB_SPAWN_ON_CLOSE"].split("@")  # a terminal started in the workspace meanwhile
+        st["terminals"][tid] = {"exited": False, "workspace": wid, "createdAt": 1}
     if op == "workspaces list":
         print(json.dumps([w for w in st["workspaces"] if w["id"] not in st["archived"]]))
     elif op == "terminals list":
@@ -128,7 +137,8 @@ class CloseCase(unittest.TestCase):
                         PATH=os.pathsep.join([self.stub, CORE_BIN, os.environ.get("PATH", "")]),
                         SUPERSET_WORKSPACE_ID=WS_OWN, SUPERSET_TERMINAL_ID=T_OWN)
         for key in ("CLAUDE_CODE_SESSION_ID", "STUB_FAIL", "STUB_DISPOSE", "STUB_ARCHIVE", "STUB_BAD_JSON",
-                    "STUB_NO_CHAT_RUNTIME", "STUB_CHATS_RAW", "STUB_FAIL_TEXT"):
+                    "STUB_NO_CHAT_RUNTIME", "STUB_CHATS_RAW", "STUB_FAIL_TEXT", "STUB_TOUCH_ON_CLOSE",
+                    "STUB_SPAWN_ON_CLOSE"):
             self.env.pop(key, None)
         self.trees = {}
         for name in (WS_SEAT, WS_SWEPT, WS_OTHER, WS_OWN):
@@ -872,8 +882,174 @@ class BranchTests(CloseCase):
         self.assertTrue(self.exists("main"))
 
 
-if __name__ == "__main__":
-    unittest.main()
+ROSTER_LOGGER = textwrap.dedent(r'''
+    #!/usr/bin/env python3
+    import json, os, sys
+    with open(os.path.join(os.environ["STUB_DIR"], "roster.log"), "a") as fh:
+        fh.write(json.dumps(sys.argv[1:]) + "\n")
+    os.execv(sys.executable, [sys.executable, os.path.join(os.environ["CORE_BIN_UNDER_TEST"], "orch-roster")]
+             + sys.argv[1:])
+''').lstrip()
+
+WS_PROBE, T_PROBE, PROBE_BRANCH = "ws-probe", "t-probe", "probe/one"
+PROBE_CREATED, PROBE_CREATED_MS = "2026-12-18T10:00:00.000Z", 1797588000000
+
+
+class LaunchArchiveTests(CloseCase):
+    """The launch route: a workspace on no roster row that this folder's launch rows name, made by one
+    `workspaces create --agent` (its terminal started 110 ms after it), is archived on an online address once its launch
+    terminals are closed, its worktree is clean and its branch holds no commit only there. `orch-roster` is wrapped so
+    its calls are logged, then runs the real core command."""
+
+    def setUp(self):
+        super().setUp()
+        self.seat_terminals_exited()
+        path = os.path.join(self.stub, "orch-roster")
+        with open(path, "w") as fh:
+            fh.write(ROSTER_LOGGER)
+        os.chmod(path, 0o755)
+        self.env["CORE_BIN_UNDER_TEST"] = CORE_BIN
+        self.remote = os.path.join(self.tmp, "remote.git")
+        self.main = os.path.join(self.tmp, "main")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remote], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", self.main], check=True)
+        git(self.main, "remote", "add", "origin", self.remote)
+        self.add_file(self.main, "base")
+        git(self.main, "push", "-q", "origin", "main")
+        git(self.main, "fetch", "-q", "origin")
+        self.tree = os.path.join(self.tmp, "tree-" + WS_PROBE)
+        git(self.main, "worktree", "add", "-q", "-b", PROBE_BRANCH, self.tree)
+        self.add_file(self.tree, "probe-work")
+        git(self.tree, "push", "-q", "origin", PROBE_BRANCH)
+        self.state["workspaces"].append({"id": WS_PROBE, "name": "dom-probe", "tags": ["dom"],
+                                         "worktreePath": self.tree, "createdAt": PROBE_CREATED})
+        self.state["terminals"][T_PROBE] = {"exited": False, "workspace": WS_PROBE, "title": "probe",
+                                            "createdAt": PROBE_CREATED_MS + 110}
+        self.state["panes"].append({"id": "pane-probe", "terminalId": T_PROBE, "kind": "terminal"})
+        self.save_state()
+        self.core("orch-roster", "--dir", self.dir, "launched", T_PROBE, "of=orch", "workspace=" + WS_PROBE)
+
+    def add_file(self, tree, name):
+        with open(os.path.join(tree, name), "w") as fh:
+            fh.write(name)
+        git(tree, "add", name)
+        git(tree, "commit", "-q", "-m", name)
+
+    def roster_calls(self):
+        path = os.path.join(self.stub, "roster.log")
+        if not os.path.exists(path):
+            return []
+        with open(path) as fh:
+            return [json.loads(line) for line in fh if line.strip()]
+
+    def assertRefused(self, proc, text):
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn(text, proc.stdout)
+        self.assertEqual(self.mutating(), [])
+        self.assertNoTraceback(proc)
+
+    def test_the_launch_terminal_is_closed_then_the_workspace_archived(self):
+        proc = self.close("--archive", WS_PROBE)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNoTraceback(proc)
+        lines = proc.stdout.splitlines()
+        self.assertTrue(lines[0].startswith("allowed: workspace %s" % WS_PROBE), lines)
+        self.assertIn("closed: %s (pane pane-probe)" % T_PROBE, lines)
+        self.assertIn("archived: %s" % WS_PROBE, lines)
+        self.assertEqual([l for l in lines if l.startswith("terminal: live")], [])  # it closed them before the archive
+        self.assertEqual(self.mutating(), [["panes", "close", "--workspace", WS_PROBE, "--pane", "pane-probe", "--json"],
+                                           ["workspaces", "archive", WS_PROBE, "--local", "--json"]])
+        finds = [c for c in self.roster_calls() if c[:1] == ["find"]]
+        self.assertIn(["find", "--workspace", WS_PROBE, "--except", self.dir], finds)
+        self.assertIn(["find", "--terminal", T_PROBE, "--except", self.dir, "--root", self.tmp], finds)
+
+    def test_a_dry_run_names_the_terminals_it_would_close_and_changes_nothing(self):
+        proc = self.close("--archive", WS_PROBE, "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("dry run: the archive would first close %s" % T_PROBE, proc.stdout)
+        self.assertEqual(self.mutating(), [])
+        self.assertEqual(self.load_state()["archived"], [])
+
+    def test_the_planted_dirty_worktree_is_refused(self):
+        with open(os.path.join(self.tree, "untracked"), "w") as fh:
+            fh.write("x")
+        self.assertRefused(self.close("--archive", WS_PROBE), "holds work the archive could lose")
+
+    def test_the_planted_commit_only_on_the_probe_branch_is_refused(self):
+        self.add_file(self.tree, "only-here")
+        self.assertRefused(self.close("--archive", WS_PROBE), "branch %s has 1 commit on no remote ref" % PROBE_BRANCH)
+
+    def test_a_reused_workspace_is_refused(self):
+        self.state["terminals"][T_PROBE]["createdAt"] = PROBE_CREATED_MS + 60000
+        self.save_state()
+        self.assertRefused(self.close("--archive", WS_PROBE), "was started 60.0 s after workspace %s" % WS_PROBE)
+
+    def test_a_terminal_close_first_leaves_the_archive_refused(self):
+        proc = self.close("--workspace", WS_PROBE, "--terminal", T_PROBE)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        proc = self.close("--archive", WS_PROBE)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("lists no terminal", proc.stdout)
+        self.assertNotIn(["workspaces", "archive", WS_PROBE, "--local", "--json"], self.calls())
+
+    def test_the_planted_other_folder_naming_the_workspace_is_refused(self):
+        other = os.path.join(self.tmp, "other-records")
+        os.mkdir(other)
+        with open(os.path.join(other, "roster"), "w") as fh:
+            fh.write("seat name=a from=a terminal=t-x workspace=%s\n" % WS_PROBE)
+        self.assertRefused(self.close("--archive", WS_PROBE), "match %s" % other)
+
+    def test_a_listing_without_createdat_is_refused(self):
+        del self.state["terminals"][T_PROBE]["createdAt"]
+        self.save_state()
+        self.assertRefused(self.close("--archive", WS_PROBE), "could not be read as terminals")
+
+    def test_a_terminal_that_will_not_close_stops_before_the_archive(self):
+        self.state["panes"] = [p for p in self.state["panes"] if p["id"] != "pane-probe"]
+        self.save_state()
+        proc = self.close("--archive", WS_PROBE, env=dict(self.env, STUB_DISPOSE="busy"))
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn(["workspaces", "archive", WS_PROBE, "--local", "--json"], self.calls())
+        self.assertNoTraceback(proc)
+        # nothing was closed, so a rerun can still take the launch route: no close-out pointer yet
+        self.assertNotIn("close-out", proc.stdout + proc.stderr)
+
+    def test_an_archive_that_fails_after_the_close_names_the_close_out_and_a_rerun_says_it_too(self):
+        proc = self.close("--archive", WS_PROBE, env=dict(self.env, STUB_ARCHIVE="failed"))
+        self.assertEqual(proc.returncode, 6, proc.stdout + proc.stderr)
+        self.assertNoTraceback(proc)
+        self.assertIn("closed: %s" % T_PROBE, proc.stdout)
+        self.assertIn("the effort's close-out archives it once the address is closed", proc.stdout + proc.stderr)
+        again = self.close("--archive", WS_PROBE)
+        self.assertEqual(again.returncode, 3, again.stdout + again.stderr)
+        self.assertIn("lists no terminal", again.stdout)
+        self.assertIn("the effort's close-out archives it once the address is closed", again.stdout)
+        self.close_address()  # the route both messages name
+        swept = self.close("--archive", WS_PROBE, token=False)
+        self.assertEqual(swept.returncode, 0, swept.stdout + swept.stderr)
+        self.assertIn("archived: %s" % WS_PROBE, swept.stdout)
+
+    def test_work_written_as_the_terminal_closes_stops_before_the_archive(self):
+        proc = self.close("--archive", WS_PROBE, env=dict(self.env, STUB_TOUCH_ON_CLOSE=os.path.join(self.tree, "late")))
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("not archived", proc.stderr + proc.stdout)
+        self.assertIn("close-out archives it once the address is closed (copy out any work first)",
+                      proc.stderr + proc.stdout)
+        self.assertNotIn(["workspaces", "archive", WS_PROBE, "--local", "--json"], self.calls())
+
+    def test_a_terminal_started_as_the_launch_terminal_closes_stops_before_the_archive(self):
+        proc = self.close("--archive", WS_PROBE, env=dict(self.env, STUB_SPAWN_ON_CLOSE="t-new@" + WS_PROBE))
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("lists t-new", proc.stderr + proc.stdout)
+        self.assertNotIn(["workspaces", "archive", WS_PROBE, "--local", "--json"], self.calls())
+
+    def test_a_seat_row_archive_never_asks_for_a_workspace_search(self):
+        for tid in (T_SEAT, T_UNSHOWN):  # a listing the strict reader accepts, so a wrongly taken route would search
+            self.state["terminals"][tid]["createdAt"] = PROBE_CREATED_MS
+        self.save_state()
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual([c for c in self.roster_calls() if "--workspace" in c and c[:1] == ["find"]], [])
 
 
 WS_SESSION = "ws-session"
@@ -1010,3 +1186,7 @@ class SessionArchiveTests(CloseCase):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(self.branch_lines(proc), [BRANCH_NONE])
         self.assertEqual([c[:2] for c in self.mutating()], [["workspaces", "update"], ["workspaces", "archive"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

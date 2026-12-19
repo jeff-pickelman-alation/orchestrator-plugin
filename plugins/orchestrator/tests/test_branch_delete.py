@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PARADEV_LIB = os.path.join(os.path.dirname(os.path.dirname(HERE)), "orchestrator-paradev", "lib")
 sys.path.insert(0, PARADEV_LIB)
 import branchdelete  # the lib path is inserted just above
+import closeguard  # the lib path is inserted just above
 import closerun  # the lib path is inserted just above
 
 
@@ -228,6 +229,162 @@ class AssessTests(RepoCase):
         git(self.work, "push", "-q", "origin", "trunk")
         git(self.work, "remote", "set-head", "origin", "main")
         self.assertEqual(branchdelete.default_branch(self.work, "origin"), "main")
+
+
+class OnlyCopiesTests(RepoCase):
+    """`only_copies` is the count `assess` rests on, shared with the archive guard's launch route: it fetches the
+    remote first and counts the branch's commits that no remote ref holds."""
+
+    def test_a_pushed_branch_has_no_only_copy(self):
+        self.branch_with_commit(push=True)
+        self.assertEqual(branchdelete.only_copies(self.work, "feat", "origin"), (0, None))
+
+    def test_a_local_commit_is_counted(self):
+        self.branch_with_commit(push=False)
+        self.assertEqual(branchdelete.only_copies(self.work, "feat", "origin"), (1, None))
+
+    def test_the_remote_is_fetched_with_prune_first(self):
+        self.branch_with_commit(push=True)
+        git(self.remote, "update-ref", "-d", "refs/heads/feat")  # the local tracking ref is stale until a fetch
+        self.assertEqual(branchdelete.only_copies(self.work, "feat", "origin"), (1, None))
+
+    def test_a_squash_merged_branch_counts_its_pr_head(self):
+        self.branch_with_commit(push=True)
+        self.squash_merge_and_delete_remote_branch(pr=7)
+        self.assertEqual(branchdelete.only_copies(self.work, "feat", "origin", pr_numbers=lambda: [7]), (0, None))
+        self.assertEqual(git(self.work, "for-each-ref", "refs/remotes/orch-pr"), "")
+
+    def test_a_remote_that_is_not_configured_is_a_reason_not_a_count(self):
+        self.branch_with_commit(push=True)
+        count, why = branchdelete.only_copies(self.work, "feat", "upstream")
+        self.assertIsNone(count)
+        self.assertIn("no remote named upstream", why)
+
+    def test_a_fetch_that_fails_is_a_reason_not_a_count(self):
+        self.branch_with_commit(push=True)
+        shutil.rmtree(self.remote)
+        count, why = branchdelete.only_copies(self.work, "feat", "origin")
+        self.assertIsNone(count)
+        self.assertIn("could not fetch origin", why)
+
+    def test_a_missing_branch_is_a_reason_not_a_count(self):
+        count, why = branchdelete.only_copies(self.work, "nope", "origin")
+        self.assertIsNone(count)
+        self.assertIn("could not count", why)
+
+    def test_option_shaped_names_are_refused_before_git_runs(self):
+        for branch, remote in (("-feat", "origin"), ("feat", "-origin")):
+            with mock.patch.object(branchdelete, "git") as run:
+                self.assertEqual(branchdelete.only_copies(self.work, branch, remote),
+                                 (None, branchdelete.OPTION_SHAPED))
+                run.assert_not_called()
+
+
+class LaunchBranchTests(RepoCase):
+    """`closerun.launch_branch`: whether the branch a probe workspace's worktree has checked out may be counted, the
+    last facts the archive guard's launch route reads before the count. Each refusal below is a planted violation."""
+
+    def setUp(self):
+        super().setUp()
+        self.tree = os.path.join(self.tmp, "probe-tree")
+        git(self.work, "worktree", "add", "-q", "-b", "probe", self.tree)
+        self.owned = closeguard.Owned(set(), set(), {}, None, "online")
+
+    def why(self, path=None, owned=None):
+        return closerun.launch_branch(path or self.tree, owned or self.owned)
+
+    def test_a_linked_worktree_on_its_own_branch_is_counted(self):
+        why, where = self.why()
+        self.assertEqual(why, "")
+        self.assertEqual(where, (os.path.join(self.work, ".git"), "probe", "origin"))
+
+    def test_the_main_checkout_is_not_a_probe(self):
+        git(self.work, "switch", "-q", "-c", "side")
+        why, where = self.why(self.work)
+        self.assertIn("main checkout", why)
+        self.assertIsNone(where)
+
+    def test_a_detached_head_is_not_counted(self):
+        git(self.tree, "switch", "-q", "--detach")
+        self.assertIn("no branch checked out", self.why()[0])
+
+    def test_a_folder_that_is_not_a_checkout_is_refused(self):
+        self.assertIn("not a readable git checkout", self.why(os.path.join(self.tmp, "nope"))[0])
+
+    def test_the_remotes_default_branch_is_refused(self):
+        git(self.work, "push", "-q", "origin", "probe")
+        git(self.work, "remote", "set-head", "origin", "probe")
+        self.assertIn("default branch", self.why()[0])
+
+    def test_a_seat_rows_branch_is_refused(self):
+        owned = closeguard.Owned(set(), set(), {}, None, "online", seat_branches=["probe"])
+        self.assertIn("named by a seat row", self.why(owned=owned)[0])
+
+    def test_a_branch_checked_out_elsewhere_too_is_refused(self):
+        other = os.path.join(self.tmp, "other-tree")
+        git(self.work, "worktree", "add", "-q", "-f", other, "probe")
+        self.assertIn("also checked out at %s" % other, self.why()[0])
+
+    def test_its_own_worktree_spelled_another_way_is_not_elsewhere(self):
+        # git's path and the host's can name one folder in two spellings (letter case on a case-insensitive volume,
+        # which realpath keeps); a link is the portable stand-in for that second spelling
+        alias = os.path.join(self.tmp, "alias-tree")
+        os.symlink(self.tree, alias)
+        with mock.patch.object(closerun.branchdelete, "checkouts", return_value=[(alias, False)]):
+            self.assertEqual(self.why()[0], "")
+
+
+class OthersNamingTests(unittest.TestCase):
+    """`closerun.others_naming`: the strict search for another records folder naming a probe workspace or its
+    terminals. Only a clean `none` (exit 1, `none` first, no `skipped` line) on every search lets the archive go; each
+    test below plants one answer that must refuse."""
+
+    def answers(self, **by_value):
+        """A fake `call` answering each `orch-roster find` by the id it asks for; ids not given answer a clean none."""
+        asked = []
+
+        def call(cmd, timeout=None):
+            asked.append(cmd)
+            value = cmd[cmd.index("find") + 2]
+            code, out = by_value.get(value, (1, "none\n"))
+            return subprocess.CompletedProcess(cmd, code, out, "")
+        return call, asked
+
+    def why(self, **by_value):
+        call, asked = self.answers(**by_value)
+        return closerun.others_naming(call, "/r/effort", "W1", ["T1"]), asked
+
+    def test_a_clean_none_everywhere_is_no_reason_and_asks_both_ids_under_both_roots(self):
+        why, asked = self.why()
+        self.assertEqual(why, "")
+        self.assertEqual([(c[2], c[3], "--root" in c) for c in asked],
+                         [("--workspace", "W1", False), ("--terminal", "T1", False),
+                          ("--workspace", "W1", True), ("--terminal", "T1", True)])
+
+    def test_a_match_on_the_workspace_refuses(self):
+        self.assertIn("may name W1: match /r/other", self.why(W1=(0, "match /r/other\n"))[0])
+
+    def test_a_match_on_a_launch_terminal_refuses(self):
+        self.assertIn("may name T1: match /r/other", self.why(T1=(0, "match /r/other\n"))[0])
+
+    def test_a_skipped_folder_beside_none_refuses(self):
+        why = self.why(W1=(1, "none\nskipped /r/broken: roster does not parse (x)\n"))[0]
+        self.assertIn("may name W1: skipped /r/broken", why)
+
+    def test_an_exit_1_without_none_first_is_a_crash_and_refuses(self):
+        # an uncaught exception also exits 1, with nothing on stdout: that is no answer, never a none
+        self.assertIn("could not be searched for W1", self.why(W1=(1, ""))[0])
+
+    def test_a_core_without_find_workspace_refuses(self):
+        self.assertIn("has no --workspace", self.why(W1=(2, ""))[0])
+
+    def test_any_other_exit_refuses(self):
+        self.assertIn("exited 3", self.why(T1=(3, ""))[0])
+
+    def test_a_search_that_cannot_run_refuses(self):
+        def call(cmd, timeout=None):
+            raise closerun.Stop(1, "orch-roster not found")
+        self.assertIn("could not be searched for W1", closerun.others_naming(call, "/r/effort", "W1", ["T1"]))
 
 
 class UrlUpstreamTests(RepoCase):

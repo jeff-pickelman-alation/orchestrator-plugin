@@ -422,6 +422,216 @@ class ArchiveTests(unittest.TestCase):
         self.assertFalse(v.allowed)
 
 
+CREATED = 1_799_990_000_000  # the launch workspace's host createdAt, epoch ms
+LAUNCH_ROW = "retired-terminal terminal=%s of=s1 workspace=%s launched=%s" % (T_LAUNCH, WS_LAUNCH, iso(NOW - 7200))
+
+
+class LaunchedArchiveTests(unittest.TestCase):
+    """The launch route of an online archive: a workspace on no roster row that only this folder's launch rows name.
+    Each fixture passes every condition but the one a test names, so a refusal is for that condition (the reason is
+    asserted too) and a planted judge blind to it fails the test (PlantedLaunchViolations)."""
+
+    judge = staticmethod(lambda *a: JUDGE(*a))
+
+    def facts(self, **over):
+        base = dict(listing={T_LAUNCH: {"exited": False, "created": CREATED + 110}}, created=CREATED, others="",
+                    branch="", only_copy="")
+        base.update(over)
+        return closeguard.LaunchFacts(**base)
+
+    def arch(self, facts=None, rows=(LAUNCH_ROW,), listing=None, dirty=None, live_chats=None, state="online",
+             owned_=None, launch=True):
+        listing = listing or workspaces(**{WS_LAUNCH: "dom", WS_SEAT: "dom"})
+        live = make_live(workspaces=listing, dirty={WS_LAUNCH: ""} if dirty is None else dirty, live_chats=live_chats)
+        live.launch = (facts or self.facts()) if launch else None
+        return self.judge(archive_target(WS_LAUNCH), owned_ or make_owned(*rows, state=state), live, make_own())
+
+    def refused(self, text, **kw):
+        v = self.arch(**kw)
+        self.assertFalse(v.allowed, v.reason)
+        self.assertIn(text, v.reason)
+        return v
+
+    def test_a_probe_workspace_with_its_launch_terminal_listed_is_allowed_and_closes_it(self):
+        v = self.arch()
+        self.assertTrue(v.allowed, v.reason)
+        self.assertEqual(v.closes, [T_LAUNCH])
+        self.assertIn("launch row", v.reason)
+
+    def test_an_exited_launch_terminal_is_allowed_and_closed_too(self):
+        v = self.arch(self.facts(listing={T_LAUNCH: {"exited": True, "created": CREATED + 110}}))
+        self.assertTrue(v.allowed, v.reason)
+        self.assertEqual(v.closes, [T_LAUNCH])
+
+    def test_no_launch_row_naming_it_keeps_todays_refusal(self):
+        self.refused("is on no roster row and the address is not closed", rows=(
+            "retired-terminal terminal=%s of=s1 workspace=ws-elsewhere launched=%s" % (T_LAUNCH, iso(NOW - 60)),))
+
+    def test_facts_not_gathered_refuse(self):
+        self.refused("not gathered", launch=False)
+
+    def test_the_orchestrator_rows_workspace_is_refused(self):
+        o = closeguard.owned(roster("orchestrator name=orch workspace=%s terminal=%s" % (WS_LAUNCH, T_OWN), LAUNCH_ROW),
+                             {"state": "online"})
+        self.refused("orchestrator row", owned_=o)
+
+    def test_a_workspace_named_like_an_orchestrators_is_refused(self):
+        listing = workspaces(**{WS_LAUNCH: "dom"})
+        listing[WS_LAUNCH]["name"] = "[orc] dom"
+        self.refused("named like an orchestrator", listing=listing)
+
+    def test_an_unread_terminal_listing_refuses(self):
+        self.refused("terminal listing", facts=self.facts(listing=None))
+
+    def test_no_listed_terminal_refuses_and_says_archive_alone(self):
+        v = self.refused("lists no terminal", facts=self.facts(listing={}))
+        self.assertIn("--terminal", v.reason)
+
+    def test_a_listed_terminal_no_launch_row_names_refuses(self):
+        listing = {T_LAUNCH: {"exited": False, "created": CREATED + 110},
+                   T_OTHER: {"exited": True, "created": CREATED + 900_000}}
+        self.refused("no launch row of this folder", facts=self.facts(listing=listing))
+
+    def test_a_launch_terminal_a_seat_row_names_refuses(self):
+        self.refused("seat-side", rows=(LAUNCH_ROW, "retired-terminal terminal=%s seat=s1" % T_LAUNCH))
+
+    def test_a_launch_terminal_that_is_the_orchestrators_refuses(self):
+        o = closeguard.owned(roster("orchestrator name=orch workspace=%s terminal=%s" % (WS_OWN, T_OWN), LAUNCH_ROW),
+                             {"state": "online", "prev_terminal": T_LAUNCH})
+        self.refused("orchestrator's", owned_=o)
+
+    def test_an_unreadable_or_future_launch_stamp_refuses(self):
+        for stamp in ("soon", iso(NOW + 600)):
+            self.refused("launched=", rows=(
+                "retired-terminal terminal=%s of=s1 workspace=%s launched=%s" % (T_LAUNCH, WS_LAUNCH, stamp),))
+
+    def test_an_unread_workspace_created_refuses(self):
+        self.refused("createdAt", facts=self.facts(created=None))
+
+    def test_a_terminal_started_long_after_the_workspace_refuses_and_names_create_with_agent(self):
+        late = closeguard.CREATE_GAP_MS + 1
+        v = self.refused("--agent", facts=self.facts(listing={T_LAUNCH: {"exited": False, "created": CREATED + late}}))
+        self.assertIn("reused", v.reason)
+
+    def test_a_terminal_started_long_before_the_workspace_refuses(self):
+        early = closeguard.CREATE_GAP_MS + 1
+        self.refused("--agent", facts=self.facts(listing={T_LAUNCH: {"exited": False, "created": CREATED - early}}))
+
+    def test_a_terminal_within_the_gap_is_allowed(self):
+        near = closeguard.CREATE_GAP_MS
+        v = self.arch(self.facts(listing={T_LAUNCH: {"exited": False, "created": CREATED + near}}))
+        self.assertTrue(v.allowed, v.reason)
+
+    def test_a_live_chat_on_no_launch_terminal_refuses_and_one_on_it_does_not(self):
+        v = self.refused("chat session", live_chats={"c-1": {"title": "x", "terminal": None}})
+        self.assertEqual(v.partner, [closeguard.chat_close_cmd(WS_LAUNCH, "c-1")])
+        v = self.arch(live_chats={"c-2": {"title": "x", "terminal": T_LAUNCH}})
+        self.assertTrue(v.allowed, v.reason)
+
+    def test_another_records_folder_or_an_unread_search_refuses(self):
+        self.refused("another folder names it", facts=self.facts(others="another folder names it"))
+        self.refused("not gathered", facts=self.facts(others=None))
+
+    def test_a_dirty_or_unread_worktree_refuses(self):
+        self.refused("holds work", dirty={WS_LAUNCH: "git status lists uncommitted changes or untracked files"})
+        self.refused("could not be read", dirty={})
+
+    def test_a_branch_that_cannot_be_counted_refuses(self):
+        self.refused("the default branch", facts=self.facts(branch="the default branch"))
+        self.refused("not gathered", facts=self.facts(branch=None))
+
+    def test_a_commit_only_on_the_branch_refuses(self):
+        self.refused("1 commit on no remote ref", facts=self.facts(only_copy="1 commit on no remote ref"))
+
+    def test_an_uncounted_branch_is_pending_never_allowed(self):
+        v = self.arch(self.facts(only_copy=closeguard.PENDING))
+        self.assertFalse(v.allowed)
+        self.assertEqual(v.pending, "only_copy")
+
+    def test_a_closed_address_still_sweeps_without_the_launch_route(self):
+        v = self.arch(state="closed", launch=False)
+        self.assertTrue(v.allowed, v.reason)
+        self.assertEqual(v.closes, [])
+
+    def test_a_roster_workspace_with_a_launch_row_keeps_the_roster_route(self):
+        row = "retired-terminal terminal=%s of=s1 workspace=%s launched=%s" % (T_LAUNCH, WS_SEAT, iso(NOW - 60))
+        live = make_live(workspaces=workspaces(**{WS_SEAT: "dom"}), dirty={WS_SEAT: ""})
+        v = JUDGE(archive_target(WS_SEAT), make_owned(row), live, make_own())
+        self.assertTrue(v.allowed, v.reason)
+        self.assertEqual(v.closes, [])
+
+
+def planted(blind):
+    """A judge that is blind to one launch-route condition: `blind(live, owned_)` rewrites the facts so that condition
+    reads as passing, then the real judge runs."""
+    def judge(target, owned_, live, own):
+        blind(live, owned_)
+        return closeguard.judge(target, owned_, live, own)
+    return judge
+
+
+def drop_unnamed(live, owned_):
+    """Condition 1 planted away: terminals no launch row names are left out of the listing."""
+    live.launch.listing = dict((t, v) for t, v in live.launch.listing.items() if t in owned_.launches)
+
+
+def created_from_terminal(live, owned_):
+    """The create-gap check planted away: the workspace reads as born with its first terminal."""
+    if live.launch.listing:
+        live.launch.created = min(v["created"] for v in live.launch.listing.values())
+
+
+def others_cleared(live, owned_):
+    """Condition 2 planted away: the other-folder search always reads as finding none."""
+    live.launch.others = ""
+
+
+def work_cleared(live, owned_):
+    """Condition 3 planted away: the worktree and the branch always read as holding nothing only here."""
+    live.dirty = dict((w, "") for w in live.workspaces)
+    live.launch.only_copy = ""
+
+
+class PlantedLaunchViolations(unittest.TestCase):
+    """Each planted judge, run on the refusal test of its condition, must fail that test."""
+
+    CASES = (
+        (drop_unnamed, "test_a_listed_terminal_no_launch_row_names_refuses"),
+        (created_from_terminal, "test_a_terminal_started_long_after_the_workspace_refuses_and_names_create_with_agent"),
+        (others_cleared, "test_another_records_folder_or_an_unread_search_refuses"),
+        (work_cleared, "test_a_dirty_or_unread_worktree_refuses"),
+        (work_cleared, "test_a_commit_only_on_the_branch_refuses"),
+    )
+
+    def test_every_planted_judge_fails_its_condition(self):
+        for blind, name in self.CASES:
+            case = LaunchedArchiveTests(name)
+            case.judge = planted(blind)
+            result = unittest.TestResult()
+            case.run(result)
+            self.assertEqual(len(result.failures), 1, (blind.__name__, name, result.errors))
+
+
+class LaunchReaders(unittest.TestCase):
+    def test_listed_terminals_of_reads_only_the_shape_it_knows(self):
+        good = {"sessions": [{"terminalId": "t1", "exited": False, "createdAt": 5}]}
+        self.assertEqual(closeguard.listed_terminals_of(good), {"t1": {"exited": False, "created": 5}})
+        self.assertEqual(closeguard.listed_terminals_of({"sessions": []}), {})
+        for bad in ([], {}, {"sessions": None}, {"sessions": [{"exited": False, "createdAt": 5}]},
+                    {"sessions": [{"terminalId": "t1", "createdAt": 5}]},
+                    {"sessions": [{"terminalId": "t1", "exited": "no", "createdAt": 5}]},
+                    {"sessions": [{"terminalId": "t1", "exited": False}]},
+                    {"sessions": [{"terminalId": "t1", "exited": False, "createdAt": True}]}):
+            self.assertIsNone(closeguard.listed_terminals_of(bad), bad)
+
+    def test_parse_created(self):
+        self.assertEqual(closeguard.parse_created("2026-12-18T23:15:44.500Z"), 1797635744500)
+        self.assertEqual(closeguard.parse_created("2026-12-18T23:15:44Z"), 1797635744000)
+        self.assertEqual(closeguard.parse_created("2026-12-18T23:15:44.5Z"), 1797635744500)
+        for bad in (None, 5, "", "2026-12-18T23:15:44.500", "2026-12-18T23:15:44.x5Z", "2026-12-18"):
+            self.assertIsNone(closeguard.parse_created(bad), bad)
+
+
 class RecordsTests(unittest.TestCase):
     def test_predecessors_take_the_newest_retired_terminal_with_neither_seat_nor_launched(self):
         rows = roster("orchestrator name=o terminal=t1",

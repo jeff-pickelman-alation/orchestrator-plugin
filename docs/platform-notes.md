@@ -422,6 +422,20 @@ What the close guard hook (`orchestrator-paradev/hooks/close_guard.py`) rests on
   - The word test sent 18.7 % of 87,424 Bash calls in one machine's transcripts (16,320) to the parser, 1,060 of them with a
     destructive pair and 62 read raw; the detector raised on none. A count only: no transcript text is kept.
 
+## Close guard facts (probed)
+
+What the archive guard's launch route (`closeguard._archive_launched`, `CREATE_GAP_MS`) rests on. Probed on Paradev CLI
+2.0.20, 2026-12-18, against throwaway workspaces made for it; the raw outputs are kept outside this repo.
+
+- **One `workspaces create --agent` call writes both `createdAt` stamps a fraction of a second apart.** The
+  workspace's (`workspaces list`, an ISO string) and its agent terminal's (`terminals list`, epoch milliseconds) were
+  110, 110, 111, 194 and 206 ms apart over five creates. Starting an agent in an existing workspace takes another call:
+  a scripted `agents create` straight after a create without `--agent` started its terminal 12.4 s after the
+  workspace. The bound is 5 s: over 20 times the largest gap seen, and under both a later agent and any reuse.
+- **A closed terminal leaves the listing.** `terminals list` showed no exited row over 25 workspaces, so once a terminal
+  is closed nothing on the host ties it, or the workspace, to the record that launched it. The archive therefore closes
+  the launch terminals itself, after its checks, and a `--terminal` close first leaves the archive refused.
+
 ## GitHub reads (probed)
 
 What `orch-pr-watch` rests on. Probed read-only against GitHub (`gh` 2.105) on 2026-11-20 to 2026-11-23, plus one

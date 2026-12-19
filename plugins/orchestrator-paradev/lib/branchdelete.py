@@ -258,12 +258,26 @@ def assess(repo, branch, pr_numbers=None, own_worktree=None):
         return Verdict(False, OPTION_SHAPED)
     if branch in (default_branch(repo, remote), "main", "master"):
         return Verdict(False, "the default branch is never deleted")
+    count, why = only_copies(repo, branch, remote, pr_numbers)
+    if why:
+        return Verdict(False, why)
+    if count:
+        return Verdict(False, commits_phrase(count))
+    return Verdict(True, "every commit is on a remote ref")
+
+
+def only_copies(repo, branch, remote, pr_numbers=None):
+    """(count, None): how many commits of `branch` no ref of `remote` holds, after a pruning fetch of it; or (None, why)
+    when that cannot be said. `pr_numbers`: as in `assess`. The one count both a branch delete and the archive guard's
+    launch route rest on."""
+    if branch.startswith("-") or remote.startswith("-"):
+        return None, OPTION_SHAPED
     drop_pr_heads(repo)  # a ref a killed run left would vouch for commits no remote holds
     if git(repo, "remote", "get-url", remote).returncode != 0:
-        return Verdict(False, "no remote named %s to fetch" % remote)  # its leftover tracking refs would vouch unfetched
+        return None, "no remote named %s to fetch" % remote  # its leftover tracking refs would vouch unfetched
     fetched = git(repo, "fetch", "--quiet", "--prune", remote, "+refs/heads/*:refs/remotes/%s/*" % remote)
     if fetched.returncode != 0:
-        return Verdict(False, "could not fetch %s: %s" % (remote, one_line(fetched.stderr, fetched.returncode)))
+        return None, "could not fetch %s: %s" % (remote, one_line(fetched.stderr, fetched.returncode))
     try:
         count = unique_commits(repo, branch, remote)
         if count and pr_numbers is not None:
@@ -274,10 +288,8 @@ def assess(repo, branch, pr_numbers=None, own_worktree=None):
     finally:
         drop_pr_heads(repo)
     if count is None:
-        return Verdict(False, "could not count the commits on no remote ref")
-    if count:
-        return Verdict(False, commits_phrase(count))
-    return Verdict(True, "every commit is on a remote ref")
+        return None, "could not count the commits on no remote ref"
+    return count, None
 
 
 def delete(repo, branch, detach_in=None):
