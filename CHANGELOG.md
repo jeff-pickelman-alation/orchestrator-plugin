@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.11.4 (2026-12-19)
+
+### Fixes
+
+- load the seat skill's implementation, subagent and PR-review rules at the step that needs them ([0deedce](https://github.com/ryan-mcginty/orchestrator-plugin/commit/0deedcea993e315ec11a1fd158c20bfae35dca8d))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.11.3...v3.11.4
+
 ## 3.11.3 (2026-12-18)
 
 ### Fixes
