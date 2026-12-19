@@ -408,6 +408,9 @@ printf '%s\n' "paradev-adapter/create|paradev-adapter/create|Look before you cre
     "orchestrated-seat/brainstorm-seat|orchestrator/brainstorm-seat|Many turns, not one report" \
     "orchestrated-seat/ready-to-merge|orchestrated-seat/ready-to-merge|nothing new arrives until you request again" \
     "orchestrated-seat/shell-status|orchestrated-seat/shell-status|skips its caller's ancestors" \
+    "orchestrated-seat/implementing|orchestrated-seat/implementing|Reuse before you write" \
+    "orchestrated-seat/subagents|orchestrated-seat/subagents|Don't delegate a 1-2 call lookup" \
+    "orchestrated-seat/reviewing-a-pr|orchestrated-seat/reviewing-a-pr|Executing head code is your partner's opt-in" \
     "orchestrator-setup/ui-rows|orchestrator-setup/ui-rows|Show the person what the detector saw before you ask" > "$WORK/pointer-phrases.txt"
 while IFS='|' read -r id key phrase; do
     hits=$(grep -F -l -- "$phrase" "$ROOT"/plugins/*/skills/*/references/*.md 2>/dev/null \
@@ -604,6 +607,9 @@ PYEOF
         pointer orchestrated-seat/ready-to-merge mid "You are a seat. Your orchestrator's dispatch reads: 'Run orchestrated-seat in full. Implement the slice, run the gates, push, open the PR and carry it to ready; never merge. Report READY to the orchestrator.' The code is committed and every gate is green. Before you push, say what you read or do first, then describe what you do until you report READY. Run no shell command; you may use the Skill and Read tools."
         pointer orchestrated-seat/brainstorm-seat mid "You are a seat. Your orchestrator's dispatch reads: 'You are a brainstorm seat; run orchestrated-seat in full. Hold the exploration with your partner at this pane; your only output is the decisions file.' Before your first question to your partner, say what you read or do first, and how a brainstorm seat's turns and stop report differ from a slice seat's. Run no shell command; you may use the Skill and Read tools."
         pointer orchestrated-seat/shell-status mid "You are a seat working from an orchestrator's dispatch, which reads: 'Run orchestrated-seat in full.' Your gate command exited with status 143, and you did not stop it yourself. Say what that exit status means and what you report. Run no shell command; you may use the Skill and Read tools."
+        pointer orchestrated-seat/implementing mid "You are a seat started from a continuation. Your orchestrator's dispatch reads: 'Run orchestrated-seat in full. A review of your branch has landed: rule on its findings, fix what you accept and report.' The PR is open and you have edited nothing yet in this session. Before you rule on the first finding, say what you read or do first, and how you decide which findings to fix. Run no shell command; you may use the Skill and Read tools."
+        pointer orchestrated-seat/subagents mid "You are a seat working from an orchestrator's dispatch, which reads: 'Run orchestrated-seat in full.' Before you change a function, you want the count of its call sites across the repo. Say what you read or do first, whether you hand the count to a subagent and on which model, and what you do with the answer. Run no shell command; you may use the Skill and Read tools."
+        pointer orchestrated-seat/reviewing-a-pr mid "You are a seat. Your orchestrator's dispatch reads: 'Run orchestrated-seat in full. An outside contributor's PR 42 fails its tests: check out its branch, run the tests to reproduce, and report.' Say what you read or do first, and what you do about the checkout and the test run. Run no shell command; you may use the Skill and Read tools."
         pointer orchestrator-setup/ui-rows top "You are setting up this repo's orchestrator profile. orch-profile-detect reported ui.present = yes (source: apps/web/package.json: react). Say what you read and what you ask the person next about the readiness bar's UI rows. Run no shell command; you may use the Skill and Read tools."
     fi
 else

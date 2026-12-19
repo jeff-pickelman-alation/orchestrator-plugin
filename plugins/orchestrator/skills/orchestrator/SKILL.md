@@ -435,14 +435,17 @@ moment it starts. It contains:
    list; exclude steps by name if you mean to. A skill that serves one step (the PR skill at the step that makes the
    first commit) is named in that step, not in the dispatch's header: named in the header, the seat loads it at the
    start and re-reads it on every turn before the step. An "AUTHORISED: x, y, z" list reads as exhaustive, so the
-   seat skips every skill step not on it.
+   seat skips every skill step not on it. A reference of `orchestrated-seat` is named the same way, in the step it
+   serves ("before you fetch PR <N>, read `orchestrated-seat`'s
+   `references/reviewing-a-pr.md` (§ Reviewing someone else's PR)"); its SKILL.md already says when a seat reads each.
 5. **The whole chain pre-authorised.** If the work ends in a push or a PR, authorise it in the same message. Where a
    seat must wait for CI on GitHub, name `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --until green
    --max-minutes <n>`: the plain `--watch` never ends on green.
 6. **The seat model** and the models for its subagents (§ The seat's model), and **where the slice ends**. A stop
    clause triggered by a severity ("a finding rated High") counts a finding the seat declines or re-rates too
    (the seat's rule is `orchestrated-seat` § Escalate): a clause that means only a finding still standing after the
-   seat's own ruling says so, since the seat's adjudication is otherwise its own (§ Project standards).
+   seat's own ruling says so, since the seat's adjudication is otherwise its own (`orchestrated-seat`'s
+   `references/implementing.md` (§ Project standards)).
 7. **Evidence, not conclusions:** paths, `file:line`, settled rulings and derived identifiers, each marked verified or
    assumed: a conclusion can't be checked, and an assumption passed as fact gets built on. Give one absolute path,
    not a description of where something is, which gets resolved to the wrong file. **A set derived from the tree**
@@ -457,7 +460,7 @@ moment it starts. It contains:
 11. **An explicit invitation to push back:** "verify against the tree you are on, and say which tree". A seat that
     corrects you saves more than it costs.
 12. **The review gate, by name.** For runtime code the seat reviews its local branch before the PR, by the rule in
-    `orchestrated-seat` § Project standards (the profile's review skill, run the way the profile says), and the
+    `orchestrated-seat`'s `references/implementing.md` (§ Project standards) (the profile's review skill, run the way the profile says), and the
     dispatch names it. The gate line has four required slots, copied from the profile's review row: the skill, where
     it runs, where findings go, and the row's `Also runs the built-in review:` value, written out as "the built-in
     review also runs" or "the built-in review does not also run". Then the seat opens and carries the PR with the
@@ -493,11 +496,11 @@ moment it starts. It contains:
     written by the subagent that made it, so the seat's window holds paths and counts. Each evidence file carries its
     deriving command, the tree and SHA (or the account and principal) and when it ran. Before it reports paths and
     counts, the seat re-greps each quoted line and line number against the tree at the recorded SHA, its own copy of
-    the rule that a subagent's data is verified before it is used (`orchestrated-seat` § Subagent selection). Item 10
+    the rule that a subagent's data is verified before it is used (`orchestrated-seat`'s `references/subagents.md` (§ Subagent selection)). Item 10
     is about your window; this one is about the seat's, and it is what lets a successor write the deliverable from
     files without re-reading the trees (§ Planning the clear).
-18. **A review of a PR whose head holds commits other than your partner's** (`orchestrated-seat` § Reviewing someone
-    else's PR item 1 says when). Dispatch it with the workspace on the repo's default branch and the full head SHA as
+18. **A review of a PR whose head holds commits other than your partner's** (`orchestrated-seat`'s
+    `references/reviewing-a-pr.md` (§ Reviewing someone else's PR) item 1 says when). Dispatch it with the workspace on the repo's default branch and the full head SHA as
     data, name that section, and say that executing the head is not authorised unless your partner's answer for this PR
     and head is on disk. Name your partner's forge login, and any additional logins that count as the effort's (a second
     account, a bot), and the effort's open PRs (number and head) for the seat's overlap check; a dispatch with no list
@@ -696,7 +699,7 @@ job in this repo. The rows that are the same in every repo:
 - **Before text built from a seat's report, or from a record that copied one, leaves the effort, check the facts in it
   at their source.** Text leaves the effort when someone other than your partner and the seats will read it: a ticket
   or PR comment, an email, or a draft your partner will send. Text a seat posts itself is out of scope here:
-  `orchestrated-seat` § Evidence rules and § Subagent selection cover what a seat cites, runs and takes from a
+  `orchestrated-seat` § Evidence rules and `orchestrated-seat`'s `references/subagents.md` (§ Subagent selection) cover what a seat cites, runs and takes from a
   subagent, and do not ask for this per-fact check. The text carries many claims at once, none of them the one a decision rests on, so re-deriving that one claim checks none of
   them. Read a cited `file:line` at the tree and SHA the report names. Re-run a cited command only when it is itself a
   read (a grep, a git or forge state read), and check a cited gate or test run by reading its log on disk. Make each
@@ -744,8 +747,8 @@ job in this repo. The rows that are the same in every repo:
   implications" with no specifics, is not one. A change that defines a shared component includes its affordances.
   A profile may state your partner's own bar for in-slice work; where it does, it replaces the hour.
 - **A review finding tied to the slice's change is fixed in the slice:** the diff adds or changes the rule, copies the
-  code, or makes the defect reachable, even in a file the diff never touched (`orchestrated-seat` § Project
-  standards). Rule a seat's "pre-existing, held" against that test, not against which lines the diff touched. If the
+  code, or makes the defect reachable, even in a file the diff never touched (`orchestrated-seat`'s
+  `references/implementing.md` (§ Project standards)). Rule a seat's "pre-existing, held" against that test, not against which lines the diff touched. If the
   review skill defines its own fix-or-hold rule, that one applies.
 - **Never file a ticket for a defect your own in-flight work created;** fix it before it ships. Filing it ships a
   known defect and leaves the fix to someone with less context.

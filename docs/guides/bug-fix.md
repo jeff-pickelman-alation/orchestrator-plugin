@@ -39,7 +39,7 @@ findings are ruled on like anything else.
 that would collide between seats on one machine.
 
 **The pipeline for each fix.** **[practice]** Local checks green, required CI green, the repo's review bots on the head
-commit, a full review of the local branch before the PR opens (`orchestrated-seat` § Project standards), and any pass of
+commit, a full review of the local branch before the PR opens (`orchestrated-seat`'s `references/implementing.md` (§ Project standards)), and any pass of
 your own on the final head; a later push voids it. Bots are **[your tools]**.
 
 **The review request.** **[your tools]** Once the fix is ready, the orchestrator can post the human-review request in

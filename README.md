@@ -83,7 +83,7 @@ never picks a model by what it costs: the reason for a model is always the work.
 
 - **The minimum model that can do the work.** The orchestrator tiers a seat by its next stretch of work, not by the
   slice's label, and defaults to the mid tier (`orchestrator` § Choosing a model, § The seat's model). Seats tier their
-  own subagents the same way (`orchestrated-seat` § Subagent selection). The model for each tier comes from your policy
+  own subagents the same way (`orchestrated-seat`'s `references/subagents.md` (§ Subagent selection)). The model for each tier comes from your policy
   file (`model-tiers`, see [Policy options](#policy-options)).
 - **Bot reviews requested deliberately, on an on-demand review channel** (a bot that reviews only when asked). A seat
   requests one review when the PR is otherwise ready, requests another once after a push that changes behaviour, skips

@@ -76,6 +76,6 @@ workspace as in [Habits](habits.md#close-out).
 - **After your own checkout moves, reinstall before any read that depends on installed packages.** **[practice]** The
   plugin's rule for a seat is the same (`orchestrated-seat` § Evidence rules: after a rebase or any ref move, re-install
   dependencies before trusting a red, a green or a complete), on a branch you or your partner wrote. A reviewed head is
-  never installed (`orchestrated-seat` § Reviewing someone else's PR).
+  never installed (`orchestrated-seat`'s `references/reviewing-a-pr.md` (§ Reviewing someone else's PR)).
 - **A review bot's review on the head is not a review until you have read its body.** The bot is **[your tools]**; the
   rule is **[plugin]** (`carrying-a-pr` § The review channel).
