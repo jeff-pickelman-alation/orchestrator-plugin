@@ -441,7 +441,8 @@ moment it starts. It contains:
 5. **The whole chain pre-authorised.** If the work ends in a push or a PR, authorise it in the same message. Where a
    seat must wait for CI on GitHub, name `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --until green
    --max-minutes <n>`: the plain `--watch` never ends on green.
-6. **The seat model** and the models for its subagents (§ The seat's model), and **where the slice ends**. A stop
+6. **The seat model**, its effort when the policy has an `effort-tiers` line, and the models for its subagents
+   (§ The seat's model), and **where the slice ends**. A stop
    clause triggered by a severity ("a finding rated High") counts a finding the seat declines or re-rates too
    (the seat's rule is `orchestrated-seat` § Escalate): a clause that means only a finding still standing after the
    seat's own ruling says so, since the seat's adjudication is otherwise its own (`orchestrated-seat`'s
@@ -542,6 +543,9 @@ The policy file names the model ID for each tier. Without it: top tier `opus`, m
 - **Name the model in every dispatch.** A seat left to choose defaults to its own model.
 - **Leave effort at the agent's default** unless your partner or a skill explicitly asks for a level (the delegation
   tool's own rule).
+- **A seat's effort is chosen at its launch, like its model.** With no `effort-tiers` line in the policy, pass no
+  effort: the seat runs at its own settings' level. With one, the line is your partner's standing ask, and the Effort
+  column in § The seat's model picks which of its three levels the next stretch takes.
 - **Use a fork when the material is your own context.** A fork always runs at your model and effort; a model override
   on it is silently ignored.
 - **If the policy says your usage is a subscription with a shared window:** headless batches draw on the same window
@@ -562,12 +566,13 @@ The policy file names the model ID for each tier. Without it: top tier `opus`, m
 - **Choose by the next stretch of work,** not by what the seat did before or what the slice is called: a label can
   hide that the next stretch is mechanical, or judgement.
 
-| The next stretch | Tier |
-| --- | --- |
-| The seat itself must decide: design, an unexplained failure, findings not yet settled | Top |
-| Changing or making claims about UI behaviour: focus management, drag and drop, keyboard interaction, anything verified in a real browser | Top |
-| Implementing where the rules may not cover every case, with "stop and report an uncovered case" in the dispatch | Mid |
-| Executing from a settled continuation: review, opening the PR, shepherding, gates, mechanical moves | Mid |
+| The next stretch | Tier | Effort |
+| --- | --- | --- |
+| The seat itself must decide: design, an unexplained failure, findings not yet settled | Top | deciding |
+| Changing or making claims about UI behaviour: focus management, drag and drop, keyboard interaction, anything verified in a real browser | Top | deciding |
+| Implementing where the rules may not cover every case, with "stop and report an uncovered case" in the dispatch | Mid | executing |
+| Executing from a settled continuation: review, opening the PR, shepherding, gates, mechanical moves | Mid | executing |
+| Only waiting and relaying: a watcher held to ready, a hand-off wait, nothing to decide or build | Mid | waiting |
 
 - **Default to the mid tier and justify the top tier by the work:** the cheapest tier that can do the next stretch.
 - **A seat that only needs to notice an uncovered case can run mid-tier under a stop-and-report clause;** move it to
@@ -583,6 +588,14 @@ The policy file names the model ID for each tier. Without it: top tier `opus`, m
   Record the **tier and the reason** about the work, not an ID: the ID is resolved from the policy at launch, and
   when a recorded ID and the policy disagree, the policy wins.
 - **Name the models of a seat's own subagents in the dispatch;** unnamed, they inherit the seat's tier.
+- **The Effort column applies only with an `effort-tiers` line** (§ Choosing a model): it names one of the line's
+  three levels (`deciding`, `executing`, `waiting`), chosen with the model at the same moment and by the same next
+  stretch. The level is passed at the seat's launch: a backend that launches sessions takes it on its launch command,
+  and under the default adapter your partner starts the seat with it. A subagent of the seat that runs on the seat's
+  own model with no level of its own runs at the seat's level; on another model the seat's level does not apply.
+- **A change of effort is a re-seat,** like a change of model. **Never send `/effort` to a seat:** a level typed
+  after it is saved as your partner's default, the same hazard as the in-session model switch. Record the level and
+  its reason in the continuation beside the model's.
 - **A seat's prompt-cache TTL is a cost question, so ask your partner:** § A seat's prompt-cache TTL has the question,
   and the one procedure for every write.
 

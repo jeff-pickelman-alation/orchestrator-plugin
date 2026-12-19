@@ -702,7 +702,8 @@ What `orch-cache-ttl` rests on, from runs on Claude Code 2.1.346 (a haiku sessio
 - `promptCacheTtl` covers the main conversation only and `subagentPromptCacheTtl` covers subagents; each key moves only
   its own bucket. With only one of them set, the other bucket kept writing 5m. Both settings need 2.1.242 or later.
 - A folder's `.claude/settings.local.json` is read at session start and again mid-session: a session started on `{}`
-  wrote 5m, and after the file was edited to 1h its next turns wrote 1h. The turn right after the edit rewrote the whole
+  wrote 5m (2.1.346; not reproduced on 2.1.353, § Prompt-cache and effort facts), and after the file was edited to 1h
+  its next turns wrote 1h. The turn right after the edit rewrote the whole
   prefix at 1h (a cache read of 0), a one-time cost. The same held for this plugin's own command run in a seat's
   worktree, with the seat's next three requests all 1h.
 - Documented, not tested: `FORCE_PROMPT_CACHING_5M` and managed settings outrank the file, so a seat under either shows
@@ -720,6 +721,62 @@ What `orch-cache-ttl` rests on, from runs on Claude Code 2.1.346 (a haiku sessio
 - The transcript layout `check` reads (`projects/<working folder, every non-alphanumeric character a dash>/<session>.jsonl`,
   with subagents under `<session>/subagents/`) was read from this version's files; a folder name past 200 characters is
   matched by its first 200, which was not observed.
+
+## Prompt-cache and effort facts (read and probed 2026-12-18)
+
+Numbers the skills' rules rest on, read on 2026-12-18 in the Claude API docs
+(<https://platform.claude.com/docs/en/build-with-claude/prompt-caching>,
+<https://platform.claude.com/docs/en/build-with-claude/effort>) and the Claude Code docs
+(<https://code.claude.com/docs/en/prompt-caching>, <https://code.claude.com/docs/en/model-config>,
+<https://code.claude.com/docs/en/cli-reference>, <https://code.claude.com/docs/en/env-vars>). The skills state rules
+only; re-read these pages before a number here is used for a new decision.
+
+- **Cache prices** (API caching page): a 5-minute write is 1.25x the base input price, a 1-hour write 2x, a read 0.1x;
+  hits and refreshes are 0.05x on Opus 5.5 and Sonnet 5.5 and 0.025x on the Fable and Mythos 5.1 and 5.2 models. The
+  extra 0.75x of a 1h write is paid on every token written at 1h, so 1h pays back per gap of 5 to 60 minutes while
+  each write stays near the context's size.
+- **The lifetime** is measured from the start of the request that writes or reads the entry, not the end of its
+  response. A read refreshes a 5-minute entry at no cost; the page does not say so for a 1-hour entry in words.
+- **The 1h case** (API caching page): prompts used less often than every 5 minutes but more often than every hour.
+- **Claude Code's default TTL** (Claude Code caching page): on a Claude subscription within plan usage, the main
+  conversation is requested at 1h and everything else (subagents, workflows, compaction) at 5m; on usage credits past
+  the plan, an API key or a cloud provider, every bucket is 5m. Probed on 2.1.353 (subscription, no TTL setting, no TTL
+  environment variable): an interactive opus session wrote main `write_5m=0` and only 1h, its subagents only 5m; a
+  `claude -p --model haiku` run in a scratch folder wrote main only 1h (`write_1h=21125`). The 2.1.346 result in
+  § Prompt-cache TTL (a haiku session on `{}` wrote 5m) was not reproduced; whether the version or a usage-credit state
+  then explains it is not known.
+- **A settings write before the launch governs the first turn** (probed 2026-12-18, Paradev CLI 2.0.20, Claude Code
+  2.1.353): `orch-cache-ttl apply --ttl 5m` in a fresh worktree before `agents create` made the first session write
+  main only 5m, against the subscription's 1h default.
+- **Effort levels** (`--effort`, Claude Code CLI reference): `low`, `medium`, `high`, `xhigh`, `max`, or `ultracode`,
+  which requests `xhigh` with ultracode (dynamic workflows) turned on. `--effort` overrides the `modelSettings` and
+  `effortLevel` settings for that session and does not persist. Precedence (Claude Code model config):
+  `CLAUDE_CODE_EFFORT_LEVEL`, then a level picked in the session (`/effort`, the `/model` picker), then `--effort`,
+  then the settings, then the model's default. A level typed after `/effort` is saved as the person's default. A
+  level the model does not support falls back to the highest supported level at or below it (`xhigh` runs as `high`
+  on Opus 4.6; read, not probed), so by the docs a carried level does not fail a launch on a model that lacks it.
+- **Default levels disagree between the two docs:** the API effort page gives `medium` for Opus 5.5 and Haiku 5.5 and
+  `high` for every other model; the Claude Code model config gives `medium` for Fable 5.2, Opus 5.5, Sonnet 5.5 and
+  Haiku 5.5. The plugin never relies on a default: an absent `effort-tiers` line passes no `--effort` to a seat, and the
+  orchestrator's self re-seat carries its own session's level (`CLAUDE_EFFORT`). Setting effort to
+  the model's default is equivalent to omitting it (API effort page) and does not invalidate the cache (API caching
+  page).
+- **A mid-session effort change and the cache:** through the API it can invalidate the message blocks, and on some
+  models the tool and system caches too. Through Claude Code with an API key or a subscription it keeps the cache on
+  Fable 5.1 and later, Opus 5.5, Sonnet 5.5 and Haiku 5.5; on Amazon Bedrock, Google Cloud's Agent Platform, a Claude
+  apps gateway, with `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` set, or under a HIPAA configuration it works as on most
+  models (Claude Code caching page).
+- **`CLAUDE_EFFORT`** is set in a Bash tool subprocess and a hook command to the session's level (`low` to `max`), only
+  when the model supports effort (Claude Code env vars). A subagent or teammate on the main conversation's model with
+  no level of its own runs at the session's level; on another model it does not apply (Claude Code model config).
+- **The Paradev `claude` preset passes `--effort` through** (probed 2026-12-18, CLI 2.0.20, Claude Code 2.1.353):
+  `agents create --agent claude --model haiku --effort low` showed `Haiku 5.5 with low effort · <plan>` under the
+  banner, and the session's `printenv CLAUDE_EFFORT` printed `low`. The tail showed on Haiku with a level set, where
+  § Sessions and the Superset CLI saw none on Haiku and Sonnet at their default level.
+- **`workspaces create` with no agent** (probed 2026-12-18, CLI 2.0.20): returned in about 2 s with `terminals: []`,
+  `agents: []` and no worktree path in its JSON (`workspaces get <id> --local --json` has `worktreePath`); a second
+  create on the same branch returned `alreadyExists: true` with the existing id and its original name, and still
+  started no session.
 
 ## Auto-compact setting location (read from the bundle, not observed)
 

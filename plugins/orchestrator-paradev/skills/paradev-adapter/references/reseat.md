@@ -32,9 +32,10 @@ nothing in flight). Re-check each of those right before acting, then:
      session and fails this gate. Send it only when a human will `/clear` that seat (the default adapter).
    - Never clear the prompt box to make the read pass: `ctrl+u` destroys a partner's draft.
 2. Launch the successor as a **fresh session**, even when the model stays the same: `superset agents create
-   --workspace <id> --local --agent <preset> --model <a model name the launcher accepts> --prompt "Read <continuation path> and follow
-   it." --json`, and note its `sessionId`. To change the model, pass a different `--model` here. **Never send
-   `/model` into a session:** the in-session switch rewrites your partner's global default. Pass the full model ID
+   --workspace <id> --local --agent <preset> --model <a model name the launcher accepts> [--effort <level>] --prompt "Read <continuation path> and follow
+   it." --json`, and note its `sessionId`. To change the model, pass a different `--model` here; to change the effort,
+   a different `--effort` (the level the core's seat-model rule chose; left out, none is passed). **Never send
+   `/model` or `/effort` into a session:** each in-session switch rewrites your partner's default. Pass the full model ID
    the policy names rather than an alias, since an alias can resolve to an older model; it is the launcher's own name (no
    provider or region prefix, so not the id a session on a hosted provider reports). Below Paradev CLI 2.0.20 the CLI
    rejects an ID it doesn't know and prints the ones it accepts; choose from that list. From 2.0.20 it takes any

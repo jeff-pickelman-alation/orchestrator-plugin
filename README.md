@@ -332,6 +332,7 @@ the skills fall back to conservative defaults: you merge, and nothing is pre-aut
 | `records-root` | The directory holding each effort's records folder (created at `<root>/<domain>`); default `$HOME/orch-records` |
 | `ask-mode` | How the orchestrator asks you: `auto` (default), `footer` or `form`; `/orch-ask-mode` switches it live per effort |
 | `model-tiers` | Your top, mid and cheapest models, each an alias or a full ID (default `opus`, `sonnet`, `haiku`) |
+| `effort-tiers` | The reasoning effort a seat is launched with for a deciding, an executing and a waiting stretch (no line: none is passed, and each seat runs at its own settings' level) |
 | `billing` | Subscription, per-token API or a cloud provider |
 | `attribution` | Which attribution lines go on commits and PR bodies (a repo's own rule overrides it) |
 

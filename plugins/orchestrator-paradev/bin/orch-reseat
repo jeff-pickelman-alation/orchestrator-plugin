@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """orch-reseat: replace this orchestrator with a fresh session of itself, in its own Superset workspace.
 
-  orch-reseat --dir <records> --workspace <id> --agent <preset> --model <a model name the launcher accepts> --prompt-file <continuation>
-              --token <t> --no-background-tasks [--bound-minutes m] [--terminal <own terminal id>]
+  orch-reseat --dir <records> --workspace <id> --agent <preset> --model <a model name the launcher accepts> [--effort <level>]
+              --prompt-file <continuation> --token <t> --no-background-tasks [--bound-minutes m] [--terminal <own terminal id>]
               [--launch-timeout s] [--banner-timeout s] [--online-timeout s] [--dry-run] [--no-model-check]
 
 In order, stopping at the first failure:
@@ -11,9 +11,9 @@ In order, stopping at the first failure:
      lints clean (`orch-continuation-lint --kind orchestrator`). Then the model check (below). Nothing is written
      before the gate and the check hold.
   2. Writes `reseating` (compare-and-swap on the epoch it read) with the bound and this session's terminal id.
-  3. Launches `superset agents create --local --prompt <prompt>` with --model. The prompt names the continuation,
-     says the session is the successor, and tells it to run every step of the orchestrator-reseat boot before the
-     continuation's Next step (selfreseat.successor_prompt).
+  3. Launches `superset agents create --local --prompt <prompt>` with --model, and --effort when a level is passed. The
+     prompt names the continuation, says the session is the successor, and tells it to run every step of the
+     orchestrator-reseat boot before the continuation's Next step (selfreseat.successor_prompt).
   4. Reads back: waits for the Claude Code banner on the new terminal, then for the address file to show a newer
      epoch at `state: online`. This is the old session's last act.
 
@@ -40,6 +40,13 @@ over, with the finding printed), else the successor is closed and the run exits 
 recognised name that shares no word with --model, or a row unread after 20 s, is printed and the hand-over goes on.
 --no-model-check skips this read-back too.
 
+The effort: --effort, which with --agent claude is one of low, medium, high, xhigh, max (`ultracode` is refused as bad
+input: it also turns on dynamic workflows). Omitted with --agent claude, this session's own $CLAUDE_EFFORT (Claude Code
+sets it in a Bash subprocess to the session's level) is passed when it is one of those levels, and an `effort:` line
+says it was carried (or why it was not). Where the model read-back reads the banner, an `effort read-back:` line
+reports its ` with <level> effort` tail (ok, a different level, or not shown); it never closes the successor. Where no
+banner is read (a validating launcher, or --no-model-check), the line says it was not run.
+
 The bound: --bound-minutes, else the `reseat_bound_minutes` option, else that option's default in this plugin's
 manifest. The launch gets --launch-timeout seconds (default 120); a launch that outlasts it is a failed launch (exit
 5). $ORCH_RESEAT_POLL, the read-back poll in seconds (default 5, above 0 and at most a day), is checked before anything
@@ -55,13 +62,12 @@ the successor (the close, and its re-list at 60 s), which a shell call may cut o
 A call that times out after `reseating` is one failed poll, never a stop; a `reseating` write that times out is read
 back (`reseating` held by this token means it landed and the run continues; `online` means it did not, exit 3).
 
-Exit codes: 0 handed over; 2 bad input (including a bad $ORCH_RESEAT_POLL, timeouts summing past the 570 s cap, a model
-the launcher does not accept or a check that could not be made, or a check that started a session it could not
-close) or a
-command missing from PATH (nothing written); 3 the gate refused
-(nothing written); 4 launched and the read-back failed (a model Claude Code does not recognise included: the successor
-closed), or the `reseating` write timed out and could not be read back (`reseating` may stand); 5 the launch failed
-(`reseating` stands).
+Exit codes: 0 handed over; 2 bad input (including an --effort the launch would not take, a bad $ORCH_RESEAT_POLL,
+timeouts summing past the 570 s cap, a model the launcher does not accept or a check that could not be made, or a check
+that started a session it could not close) or a command missing from PATH (nothing written); 3 the gate refused (nothing
+written); 4 launched and the read-back failed (a model Claude Code does not recognise included: the successor closed),
+or the `reseating` write timed out and could not be read back (`reseating` may stand); 5 the launch failed (`reseating`
+stands).
 """
 import os
 import sys
@@ -69,6 +75,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
+import launcher
 import paradev_cliargs
 import selfreseat
 from paradevws import Stop
@@ -80,6 +87,9 @@ def parser():
     p.add_argument("--workspace", required=True, help="this orchestrator's Superset workspace id")
     p.add_argument("--agent", required=True, help="the agent preset to launch (e.g. claude)")
     p.add_argument("--model", required=True, help="a model name the launcher accepts (not a provider-prefixed id)")
+    p.add_argument("--effort", help="the reasoning effort to launch at: with --agent claude one of %s (ultracode is "
+                                    "refused: it also turns on dynamic workflows); omitted, this session's own "
+                                    "$CLAUDE_EFFORT is carried when it is one of them" % ", ".join(launcher.EFFORT_LEVELS))
     p.add_argument("--prompt-file", required=True, help="the continuation the successor reads")
     p.add_argument("--token", required=True, help="your token (it must hold the address)")
     p.add_argument("--no-background-tasks", action="store_true",

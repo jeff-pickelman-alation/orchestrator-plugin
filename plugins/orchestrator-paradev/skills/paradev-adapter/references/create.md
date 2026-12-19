@@ -26,12 +26,16 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    triggers reuse isn't probed, so step 5's check stays the authority).
 4. **Add the seat's row first** (so its first turn's state file is not older than `dispatched`): `orch-roster add --dir <records> <name> from=<the exact --from the dispatch names> branch=<branch> dispatched=now`
    (the branch is how the new session is recognised at its start, before the row names its workspace). Then `superset workspaces create --local --project <project id> --name <domain>-<slice> --branch <branch>
-   --skip-branch-prefix --tag <domain> --agent <preset> --model <a model name the launcher accepts> --prompt "Read <dispatch path> and
+   --skip-branch-prefix --tag <domain> --agent <preset> --model <a model name the launcher accepts> [--effort <level>] --prompt "Read <dispatch path> and
    follow it." --json`. A new branch starts from `--base-branch` (default: the project's default branch). A review seat for a PR whose head is not your partner's alone: leave `--base-branch` at the default (the repo's default branch as the forge reads it), never the PR's head branch and never the PR's base when that base is another unmerged branch (a stacked PR): a checkout of either loads its `CLAUDE.md`, settings and hooks into the seat and runs its workspace setup. The model is
-   the one the core's seat-model rule chose for the next stretch. `--skip-branch-prefix` makes `--branch` be used
+   the one the core's seat-model rule chose for the next stretch, and so is the effort: pass `--effort` only when that
+   rule names a level (for the `claude` preset one of `low`, `medium`, `high`, `xhigh`, `max`, never `ultracode`, which
+   also turns on dynamic workflows), else leave it out. `--skip-branch-prefix` makes `--branch` be used
    exactly as given, not namespaced under the project's branch prefix. Without it the branch can come out with a prefix,
    and the dispatch, the roster and the PR all name the branch you gave. **Assert the new workspace's base:** a create
-   has cut from an old default branch before. Run
+   has cut from an old default branch before. `<new worktree>` is `worktreePath` in
+   `superset workspaces get <workspace.id> --local --json` (a create with no agent was seen returning no worktree
+   path, `docs/platform-notes.md` § Prompt-cache and effort facts, and the get has it either way). Run
    `git -C <new worktree> fetch origin +refs/heads/<base>:refs/remotes/origin/<base>` (by explicit refspec: in a clone
    whose fetch refspec leaves `<base>` out, a plain `git fetch origin` never updates `origin/<base>`, and the check
    below then passes against a stale ref), then check that
@@ -59,13 +63,19 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    anything else in it. To give a seat a branch already in progress, create a new branch based on it (`--branch
    <new> --base-branch <existing>`, still with `--skip-branch-prefix`). If it is this slice's workspace and `orch-roster show` lists a live `seat` row for it, the create started a second session beside that seat: close the new one
    (`agents[0].sessionId`) the same way (the launch row first, then `orch-close`) and record nothing else. Otherwise keep `workspace.id` and `agents[0].sessionId`
-   (the seat's terminal id) for step 6, which gates `orch-roster set <name> terminal=<id> workspace=<id>`.
+   (the seat's terminal id) for step 6, which gates `orch-roster set <name> terminal=<id> workspace=<id>
+   worktree=<new worktree>`. `worktree=` is what `orch-cache-ttl --dir <records> --seat <name>` reads for the seat's
+   folder (without it the command needs `--path`), and the check-in reads it too. It goes in the same write as
+   `terminal=`, never before: a row whose `worktree=` names a checkout claims any session started there, with no
+   launch window, and before `terminal=` nothing else on the row says which session is the seat's.
 6. Once step 5 leaves the new session standing, read it back as `references/reseat.md` § *Re-seat a seat* step 3 does (`terminals wait` for
    the banner, then read the screen, with `--workspace <workspace.id> --local --terminal
    <agents[0].sessionId>`): the banner names the model you passed. Its model row (the line under `Claude Code v`)
    shows a model Claude Code recognises by its display name (`opus` and `claude-opus-5-5` both read `Opus 5.5`) and one
    it does not as given, with an `isn't recognized` notice (`docs/platform-notes.md`): the name as given, or that
-   notice, is a mismatch. Set the row's `terminal=` only once it matches (a mismatch retires the row). If it doesn't, close the new session as in step 5 (`orch-roster launched` with the
+   notice, is a mismatch. With `--effort`, the same row ends in ` with <level> effort`: a missing or different tail
+   is told to your partner, never a mismatch (the tail was seen missing on Sonnet and Haiku at their default level,
+   `docs/platform-notes.md`, so its absence proves nothing). Set the row's `terminal=` only once it matches (a mismatch retires the row). If it doesn't, close the new session as in step 5 (`orch-roster launched` with the
    workspace id, then `orch-close`) and tell your partner. **Then check that the prompt
    landed:** read the screen (`terminals read`): a seat that is working shows a running turn and a token count. If it
    shows neither a few minutes after the banner, the prompt didn't land. Send it once, and only then, with

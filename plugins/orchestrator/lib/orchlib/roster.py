@@ -6,7 +6,8 @@ whitespace and `%` are percent-encoded on write (`%20`, `%09`, `%25`) and decode
 hex digits is a parse error.
 
     orchestrator name= terminal= workspace= pane=          (0 or 1, the first row)
-    seat name= from= session= workspace= terminal= worktree= branch= base= dispatch= dispatched= model= slice= cache-ttl=
+    seat name= from= session= workspace= terminal= worktree= branch= base= dispatch= dispatched= model= effort= slice=
+         cache-ttl=
          [pane=]                                (kept by hand; `orch-seat-reseat` sets it to `-` as it moves `terminal=`,
                                                  then to the successor's pane once shown)
     retired name= workspace= terminal= archived=

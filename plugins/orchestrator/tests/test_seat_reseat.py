@@ -794,7 +794,7 @@ class RunTests(SeatReseatCase):
             "roster successor reseat_started", "terminals wait succ", "terminals read succ", "panes list",
             "terminals read pred", "panes list", "terminals list", "panes close", "terminals list", "panes list",
             "terminals list",
-            "roster terminal model successor session", "panes new-tab succ", "panes focus"])
+            "roster terminal model effort successor session", "panes new-tab succ", "panes focus"])
         out = proc.stdout.splitlines()
         self.assertEqual(out[0], "gate: ok (prompt row empty; the last turn ended on the continuation path; two reads "
                                  "match)")
@@ -848,13 +848,13 @@ class RunTests(SeatReseatCase):
         self.cli("orch-roster", "--dir", self.records, "set", SEAT, "pane=%s" % PANE_PRED)
         proc = self.run_cmd(env={"STUB_FAIL": "panes new-tab"})
         self.assertEqual(proc.returncode, EXIT_FOLLOWUP, proc.stderr)
-        self.assertIn("roster terminal model successor session pane", self.ops())
+        self.assertIn("roster terminal model effort successor session pane", self.ops())
         self.assertEqual((self.row()["terminal"], self.row()["pane"]), (SUCC, "-"))
 
     def test_a_row_without_a_pane_gets_no_pane_in_the_terminal_write(self):
         proc = self.run_cmd()
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("roster terminal model successor session", self.ops())
+        self.assertIn("roster terminal model effort successor session", self.ops())
 
     def test_the_finishing_commands_clear_a_row_pane(self):
         """Every printed by-hand command that moves `terminal=` clears a row's `pane=` with it."""
@@ -1146,6 +1146,76 @@ HINT_NEXT = " " * 61 + "auto-compact next"        # REAL layout: 61 spaces
 IDLE_DASH = "∷ A process claiming the address uds:/x… asked to be told when this session is next idle —"
 IDLE_WRAP = "  it will get one automated status notice; it replies on its own"  # REPORTED (2.1.346), never captured
 AGENTS_FOOTER = "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent · ↓ to manage"
+
+
+class EffortTests(SeatReseatCase):
+    """--effort: one of Claude Code's levels for --agent claude, passed to the launch before --prompt, read back from
+    the banner's ` with <level> effort` tail (printed, never a close), and written to the row beside `model=`."""
+
+    def succ_effort(self, level):
+        tail = " with %s effort" % level if level else ""
+        return successor_screen(self.cont, "landed").replace("Opus 5.5 \u00b7 Claude Max", "Opus 5.5%s \u00b7 Claude Max"
+                                                             % tail)
+
+    def effort_of(self, launch):
+        return launch[launch.index("--effort") + 1] if "--effort" in launch else None
+
+    def test_a_level_claude_code_does_not_take_is_bad_input_before_the_path_check(self):
+        # No orch-inbox on PATH: the effort check must still be the refusal, so it runs before the PATH check.
+        env = {"PATH": os.pathsep.join([self.stub, os.path.dirname(sys.executable)])}
+        for level, says in (("bogus", "is not a level"), ("ultracode", "dynamic workflows")):
+            with self.subTest(level):
+                proc = self.run_cmd("--effort", level, env=env)
+                self.assert_refused(proc, EXIT_BAD, "--effort", says)
+                self.assertEqual(self.calls(), [])
+
+    def test_another_agents_level_passes_through(self):
+        proc = self.run_cmd("--agent", "codex", "--effort", "turbo", "--no-model-check", "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(any("agents create" in l and "--effort turbo" in l for l in proc.stdout.splitlines()),
+                        proc.stdout)
+
+    def test_the_dry_run_lists_the_level_in_the_launch_and_the_row_write(self):
+        proc = self.run_cmd("--effort", "low", "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        lines = proc.stdout.splitlines()
+        launch = [l for l in lines if "agents create" in l]
+        self.assertEqual(len(launch), 1, lines)
+        self.assertIn("--model %s --effort low --prompt" % MODEL, launch[0])
+        self.assertTrue(any("model=%s effort=low successor=-" % MODEL in l for l in lines), lines)
+
+    def test_a_run_passes_the_level_reads_it_back_and_writes_it(self):
+        self.world(succ=[self.succ_effort("high")])
+        proc = self.run_cmd("--effort", "high")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        launch = self.launches()[0]
+        self.assertEqual(self.effort_of(launch), "high")
+        self.assertLess(launch.index("--effort"), launch.index("--prompt"))
+        out = proc.stdout.splitlines()
+        self.assertIn("effort read-back: ok (the banner shows high)", out)
+        self.assertLess(out.index("effort read-back: ok (the banner shows high)"), out.index("landed: yes (path on screen)"))
+        self.assertEqual(self.row()["effort"], "high")
+        self.assertIn("(%s, effort high)" % MODEL, out[-1])
+
+    def test_a_level_the_banner_does_not_show_is_printed_not_closed(self):
+        for level, shown, says in (("low", None, "effort read-back: not shown"),
+                                   ("low", "high", "effort read-back: the banner shows high, not --effort low")):
+            with self.subTest(shown=shown):
+                self.setUp()
+                self.world(succ=[self.succ_effort(shown)])
+                proc = self.run_cmd("--effort", level)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertTrue(any(l.startswith(says) for l in proc.stdout.splitlines()), proc.stdout)
+                self.assertEqual(self.row()["effort"], level)
+
+    def test_no_level_passes_no_flag_reads_nothing_and_clears_the_row(self):
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "effort=high")
+        self.world(succ=[self.succ_effort("high")])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIsNone(self.effort_of(self.launches()[0]))
+        self.assertNotIn("effort read-back", proc.stdout)
+        self.assertEqual(self.row()["effort"], "-")
 
 
 class NonValidatingLauncherTests(SeatReseatCase):

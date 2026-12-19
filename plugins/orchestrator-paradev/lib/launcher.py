@@ -26,7 +26,12 @@ VALIDATES_BELOW = (2, 0, 20)
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 # The banner's logo glyphs before the model line's text. `_` is kept: an unrecognised name is shown as given.
 LOGO = re.compile(r"^[^A-Za-z0-9_~/\[]+")
-EFFORT = re.compile(r"\s+with\s+\S+\s+effort$")
+# The ` with <level> effort` tail Claude Code draws on the model row when a level is set (cc model-config, "Check the
+# effort level you set"): anchored at the end, so a name holding "with" mid-way is not read as a level.
+EFFORT = re.compile(r"\s+with\s+(\S+)\s+effort$")
+# The levels `claude --effort` takes for a seat (cc cli-reference, `--effort`). Its sixth, `ultracode`, is refused on
+# purpose: it also turns on dynamic workflows (multi-agent orchestration), which is not a reasoning level.
+EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 # Claude Code's notice for a --model it does not know (2.1.352), matched on any quoted name: between the banner and the
 # first prompt row it can only name the model this launch passed, however Claude Code rewrote its case or tail.
 NOTICE = re.compile(r'Model "[^"]*" isn\'t recognized')
@@ -55,6 +60,29 @@ def budget(parts, cap=BUDGET_SECONDS):
         raise Stop(EXIT_BAD, "the timeouts sum to %d s (%s), over the %d s cap: a shell call is limited to 600 s, and "
                              "the gate's and the poll's own calls ride on top. Lower them. Nothing was written"
                    % (total, shown, cap))
+
+
+def check_effort(agent, effort):
+    """Refuse (Stop 2) an --effort the launch would not take: empty, or for --agent claude a word outside
+    EFFORT_LEVELS. None (omitted) passes no flag; another agent's value passes through unchecked."""
+    if effort is None:
+        return
+    if not effort.strip():
+        raise Stop(EXIT_BAD, "--effort must be non-empty")
+    if agent != CHECKED_AGENT:
+        return
+    if effort == "ultracode":
+        raise Stop(EXIT_BAD, "--effort ultracode is refused: it also turns on dynamic workflows (multi-agent "
+                             "orchestration), not only a reasoning level. Choose one of %s. Nothing was written"
+                   % ", ".join(EFFORT_LEVELS))
+    if effort not in EFFORT_LEVELS:
+        raise Stop(EXIT_BAD, "--effort %r is not a level Claude Code takes: choose one of %s. Nothing was written"
+                   % (effort, ", ".join(EFFORT_LEVELS)))
+
+
+def effort_args(effort):
+    """The launch's `--effort <effort>` arguments, or none when effort is None (omitted: no flag passed)."""
+    return [] if effort is None else ["--effort", effort]
 
 
 def plain_candidate(part):
@@ -174,7 +202,13 @@ def model_check(agent, model, launch, workspace, call_timeout, close=None):
                               proc.stderr.strip() or "timed out", workspace))
     found = REJECTION.search(out)
     if not found or found.group("model") != SENTINEL_MODEL:
-        return "cannot", "the launcher's answer (exit %d) carried no accepted-model list I can read" % proc.returncode
+        reason = "the launcher's answer (exit %d) carried no accepted-model list I can read" % proc.returncode
+        if "--effort" in cmd:
+            # CANNOT's way on is --no-model-check, which would carry a flag this launcher refused into the real
+            # launch, past the point where nothing is written yet.
+            reason += ("; the check passed --effort %s, which this launcher may not take: run again without --effort "
+                       "before --no-model-check" % cmd[cmd.index("--effort") + 1])
+        return "cannot", reason
     text = found.group("names").strip()
     if text.endswith("."):
         text = text[:-1]
@@ -202,17 +236,47 @@ def unlogo(line):
     return LOGO.sub("", line).strip()
 
 
-def banner_model(lines):
-    """The model name on the row under the banner's version row (the logo glyphs, the ` · <plan>` tail and a ` with <x>
-    effort` tail taken off), or None until that row has the shape Claude Code draws (`<name> · <plan>`): a row of
-    another shape (a narrow pane's layout, a notice) is not read as a model."""
+def model_part(lines):
+    """The row under the banner's version row up to its ` · <plan>` tail, logo glyphs taken off, or None until that row
+    has the shape Claude Code draws (`<name> · <plan>`): a row of another shape (a narrow pane's layout, a notice) is
+    not read as a model."""
     i = banner_row(lines)
     if i is None or i + 1 >= len(lines):
         return None
     row = unlogo(lines[i + 1])
     if " · " not in row:
         return None
-    return EFFORT.sub("", row.split(" · ")[0].strip()) or None
+    return row.split(" · ")[0].strip()
+
+
+def banner_model(lines):
+    """The model name on the banner's model row (`model_part`) with a ` with <x> effort` tail taken off, or None."""
+    part = model_part(lines)
+    if part is None:
+        return None
+    return EFFORT.sub("", part) or None
+
+
+def banner_effort(lines):
+    """The level in the model row's ` with <x> effort` tail, or None (no tail, or the row not drawn yet)."""
+    part = model_part(lines)
+    found = EFFORT.search(part) if part is not None else None
+    return found.group(1) if found else None
+
+
+def effort_readback(effort, lines):
+    """The `effort read-back:` line for the level passed, or None while the banner's model row is unread. It is only
+    ever printed: the tail was seen missing on Sonnet and Haiku at their default level (docs/platform-notes.md), so a
+    row without it proves nothing about the session's level."""
+    if model_part(lines) is None:
+        return None
+    shown = banner_effort(lines)
+    if shown == effort:
+        return "effort read-back: ok (the banner shows %s)" % shown
+    if shown is None:
+        return ("effort read-back: not shown (the banner's model row has no `with <level> effort` tail): --effort %s "
+                "is unconfirmed" % effort)
+    return "effort read-back: the banner shows %s, not --effort %s: check the session's level" % (shown, effort)
 
 
 def readback_model(model, lines):

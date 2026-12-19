@@ -87,8 +87,14 @@ outlive the shell call: see the background row below.
 
 ```
 orch-reseat --dir <records> --workspace <your workspace id> --agent <preset> --model <a model name the launcher accepts> \
-  --prompt-file <continuation> --token <yours> --no-background-tasks
+  [--effort <level>] --prompt-file <continuation> --token <yours> --no-background-tasks
 ```
+
+Pass `--effort` with your policy's `deciding` level when it has an `effort-tiers` line (an orchestrator's next stretch
+is deciding). Without the line, leave it out: the command carries your own session's level (`$CLAUDE_EFFORT`, which
+Claude Code sets in your shell) and says so in an `effort:` line, so the successor runs at yours. With `--effort` or a
+carried level, an `effort read-back:` line reports the banner's ` with <level> effort` tail where the model read-back
+reads the banner; it is never a close.
 
 Pass the model by a name the launcher accepts (the one the policy names: no provider or region prefix, so not the id your
 own session reports if that carries one), so the successor runs on the model the next stretch needs, never on whatever

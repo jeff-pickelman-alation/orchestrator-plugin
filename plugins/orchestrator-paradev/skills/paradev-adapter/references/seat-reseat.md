@@ -10,7 +10,7 @@ Run the replacement protocol in `orchestrator` first (you draft, the seat valida
 nothing in flight). Then, from the orchestrator's session:
 
 ```
-orch-seat-reseat --dir <records> --seat <roster name> --model <a model name the launcher accepts>
+orch-seat-reseat --dir <records> --seat <roster name> --model <a model name the launcher accepts> [--effort <level>]
                  --continuation <the seat's continuation> --token <your token> --no-seat-work
                  [--accept-turn "<why>"] [--accept-stopped-agents "<why>"] [--accept-rules-missing "<why>"]
                  [--ignore-terminal <id> ...]
@@ -18,8 +18,10 @@ orch-seat-reseat --dir <records> --seat <roster name> --model <a model name the 
 
 Give the Bash call a timeout above the run's budget (600000 ms). The command holds the gate, the launch, the
 read-back, the close, the pane and the roster row in one process, and prints only verdict lines: `gate:`, `model
-check:`, `launched:`, `banner:`, `model read-back:` (on a launcher that takes any model), `landed:`, `closed:`, `shown:`, `re-seated:` (and `restored:` after `gate:` when a restored-session line was accepted, or before `closed:` when it first showed after the gate's reads). Its docstring (`orch-seat-reseat -h`
-prints the flags) holds every step.
+check:`, `launched:`, `banner:`, `model read-back:` (on a launcher that takes any model), `effort read-back:` (with `--effort`: the banner's ` with <level> effort` tail, printed and never a close, since a missing tail proves nothing), `landed:`, `closed:`, `shown:`, `re-seated:` (and `restored:` after `gate:` when a restored-session line was accepted, or before `closed:` when it first showed after the gate's reads). Its docstring (`orch-seat-reseat -h`
+prints the flags) holds every step. Pass `--effort` with the level the core's seat-model rule chose for the next
+stretch; left out, no level is passed and the row's `effort=` is set to `-`. A row's `effort=` holds the level passed,
+not the banner's.
 
 | Exit | Meaning | What you do |
 | --- | --- | --- |

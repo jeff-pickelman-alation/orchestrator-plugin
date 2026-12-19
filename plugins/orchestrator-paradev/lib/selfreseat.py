@@ -136,11 +136,28 @@ def plan(args, bound, terminal, prompt):
          "<epoch from address get>", "--state", "reseating", "--bound-minutes", str(bound), "--prev-terminal",
          terminal],
         ["superset", "agents", "create", "--workspace", args.workspace, "--local", "--agent", args.agent, "--model",
-         args.model, "--prompt", prompt, "--json"],
+         args.model] + launcher.effort_args(args.effort) + ["--prompt", prompt, "--json"],
         ["superset", "terminals", "wait", "--workspace", args.workspace, "--local", "--terminal",
          "<sessionId from agents create>", "--match", launcher.BANNER, "--timeout", str(args.banner_timeout), "--json"],
         ["orch-inbox", "address", "get", "--dir", records],
     ]
+
+
+def resolve_effort(args):
+    """The level the launch passes: --effort, else (for --agent claude) this session's own $CLAUDE_EFFORT, which Claude
+    Code sets in a Bash subprocess to the session's level, so an omitted --effort keeps the successor at the
+    predecessor's level rather than its settings'. Returns the line that says where a carried level came from, or
+    None. A value --effort would refuse is not carried."""
+    launcher.check_effort(args.agent, args.effort)
+    if args.effort is not None or args.agent != launcher.CHECKED_AGENT:
+        return None
+    own = os.environ.get("CLAUDE_EFFORT")
+    if not own:
+        return None
+    if own not in launcher.EFFORT_LEVELS:
+        return "effort: none passed ($CLAUDE_EFFORT is %r, not a level --effort takes here)" % own
+    args.effort = own
+    return "effort: %s (carried from $CLAUDE_EFFORT)" % own
 
 
 def model_check(args, launch, call_timeout):
@@ -153,6 +170,7 @@ def reseat(args):
     if not args.workspace or not args.agent or not args.model or not args.token:
         raise Stop(EXIT_BAD, "--workspace, --agent, --model and --token must be non-empty")
     launcher.refuse_prefixed(args.model)
+    carried = resolve_effort(args)
     args.dir = os.path.abspath(args.dir)
     args.prompt_file = os.path.abspath(args.prompt_file)
     terminal = args.terminal or os.environ.get("SUPERSET_TERMINAL_ID")
@@ -167,6 +185,8 @@ def reseat(args):
     steps = plan(args, bound, terminal, prompt)
 
     if args.dry_run:
+        if carried:
+            print(carried)
         if args.no_model_check:
             print("model check: not run (--no-model-check)")
         elif shutil.which("superset") is None:
@@ -181,6 +201,9 @@ def reseat(args):
         for cmd in steps:
             print("  " + " ".join(shlex.quote(part) for part in cmd))
         return 0
+
+    if carried:
+        say(carried)
 
     # 1. The gate. Nothing is written until all of it holds.
     preflight()
@@ -266,6 +289,9 @@ def reseat(args):
                    % (successor, args.banner_timeout, proc.stderr.strip()))
     deadline = time.time() + args.online_timeout
     model = ModelReadback(args, successor, call_timeout) if readback else None
+    if model is None and args.effort is not None:
+        say("effort read-back: not run (no banner read on this run: %s): --effort %s is unconfirmed" % (
+            "--no-model-check" if args.no_model_check else "the launcher checked the model", args.effort))
 
     def address():
         return paradevws.address_fields(run(steps[5], timeout=call_timeout, failed=EXIT_READBACK, stands=True).stdout)
@@ -325,6 +351,9 @@ class ModelReadback(object):
         state, detail = launcher.readback_model(self.args.model, lines)
         if state is None:
             return False
+        effort = getattr(self.args, "effort", None)
+        if effort is not None and not self.strikes:  # said once, at the first read of the model row
+            say(launcher.effort_readback(effort, lines))
         if state != "unrecognised":
             say(launcher.readback_line(state, detail, self.args.model))
             self.done = True

@@ -296,8 +296,12 @@ class PolicyTests(unittest.TestCase):
         section = text.split("### 4. The policy questions", 1)[1].split("\n### ", 1)[0]
         keys = set(re.findall(r"^\| `([a-z-]+)` \|", section, re.M))
         self.assertEqual(keys, set(pl.POLICY_KEYS))
-        self.assertEqual(len(keys), 9)
+        self.assertEqual(len(keys), 10)
         self.assertEqual(pl.PERSONAL_ONLY_KEYS, pl.POLICY_KEYS - {"attribution"})
+
+    def test_effort_tiers_is_a_personal_only_policy_key_after_model_tiers(self):
+        self.assertIn("effort-tiers", pl.PERSONAL_ONLY_KEYS)
+        self.assertEqual(pl.POLICY_KEY_ORDER.index("effort-tiers"), pl.POLICY_KEY_ORDER.index("model-tiers") + 1)
 
     def test_ask_mode_is_a_personal_only_policy_key(self):
         self.assertIn("ask-mode", pl.POLICY_KEYS)

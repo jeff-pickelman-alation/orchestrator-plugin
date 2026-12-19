@@ -48,6 +48,8 @@ QUEUED = re.compile(r"^\s*⎿\s+Queued\b|^❯ Press up to edit queued messages\s
 NO_SUCCESSOR = "-"
 # What a run writes to a row's hand-kept `pane=` when it moves `terminal=`: no pane is known for the new terminal yet.
 NO_PANE = "-"
+# What a run writes to `effort=` when it passed no --effort: the session runs at its settings' level.
+NO_EFFORT = "-"
 
 
 def say(message):
@@ -148,6 +150,7 @@ def preflight(ctx):
     if not os.path.isfile(ctx.continuation):
         raise Stop(EXIT_BAD, "--continuation is not a file: %s" % opts.continuation)
     launcher.refuse_prefixed(opts.model)
+    launcher.check_effort(opts.agent, opts.effort)
     for name, value in (("--launch-timeout", opts.launch_timeout), ("--banner-timeout", opts.banner_timeout),
                         ("--landed-timeout", opts.landed_timeout)):
         if not 0 < value <= launcher.BUDGET_SECONDS:
@@ -551,8 +554,15 @@ def say_gate(ctx, judged):
 # ---------------------------------------------------------------- launch and read back (exits 4, 5)
 
 def launch_cmd(ctx):
-    return ["superset", "agents", "create", "--workspace", ctx.workspace, "--local", "--agent", ctx.opts.agent,
-            "--model", ctx.opts.model, "--prompt", "Read %s and follow it." % ctx.continuation, "--json"]
+    return (["superset", "agents", "create", "--workspace", ctx.workspace, "--local", "--agent", ctx.opts.agent,
+             "--model", ctx.opts.model] + launcher.effort_args(ctx.opts.effort)
+            + ["--prompt", "Read %s and follow it." % ctx.continuation, "--json"])
+
+
+def launched_fields(ctx):
+    """The row's record of how the session was launched: the model, and the level passed (`-` for none, so a level an
+    earlier launch passed never stays on the row)."""
+    return ("model=%s" % ctx.opts.model, "effort=%s" % (ctx.opts.effort or NO_EFFORT))
 
 
 def restore_dispatched(ctx):
@@ -625,6 +635,7 @@ def read_back(ctx):
     deadline = time.monotonic() + opts.landed_timeout
     shown = None
     model = not ctx.model_readback  # judged already when the launcher checked it
+    effort = opts.effort is None  # read back once, only when a level was passed
     while True:
         try:
             lines = screens.lines_of(paradevws.read_text(ctx.workspace, ctx.successor, timeout=CALL_TIMEOUT))
@@ -637,11 +648,19 @@ def read_back(ctx):
                 verdict("banner: %s" % shown)
         if not model and lines:
             model = model_readback(ctx, lines)
+        if not effort and lines:
+            line = launcher.effort_readback(opts.effort, lines)
+            if line:
+                verdict(line)
+                effort = True
         how = landed(ctx, lines)
         if how and not model:
             close_failed_launch(ctx, "read-back failed: the banner's model line could not be read on %s, so --model "
                                      "was not checked" % ctx.successor)
         if how:
+            if not effort:
+                verdict("effort read-back: not read (the banner's model row was not read before the prompt landed): "
+                        "--effort %s is unconfirmed" % opts.effort)
             verdict("landed: yes (%s)" % how)
             return
         if time.monotonic() >= deadline:
@@ -800,7 +819,7 @@ def record(ctx):
     """Point the row at the successor; None, or what to run by hand. It runs before `show`: the row is the record
     every other command reads, and it does not depend on a pane. A row's `pane=` is set to `-` in the same write, so
     a `show` that fails leaves no closed pane on the row."""
-    return write_row(ctx, *ctx.moved("terminal=%s" % ctx.successor, "model=%s" % ctx.opts.model, "successor=-",
+    return write_row(ctx, *ctx.moved("terminal=%s" % ctx.successor, *launched_fields(ctx), "successor=-",
                                      "session=pending"))
 
 
@@ -830,7 +849,7 @@ def dry_run(ctx, gated, warns, check_line):
                  ctx.predecessor, "--json"],
                 ctx.close_pred_cmd(),
                 paradevws.focus_cmd(ctx.workspace, "<the successor's pane>"),
-                ctx.roster_cmd(*ctx.moved("terminal=<sessionId>", "model=%s" % ctx.opts.model, "successor=-",
+                ctx.roster_cmd(*ctx.moved("terminal=<sessionId>", *launched_fields(ctx), "successor=-",
                                           "session=pending"))) + ((ctx.roster_cmd("pane=<the successor's pane>"),)
                                                       if ctx.row.get("pane") else ()):
         verdict("  " + quoted(cmd))
@@ -875,7 +894,7 @@ def unexpected(ctx, what):
                               "references/create.md § Make a session visible says" % (
                                   ctx.opts.seat, ctx.successor, what,
                                   quoted(ctx.roster_cmd(*ctx.moved("terminal=%s" % ctx.successor,
-                                                                   "model=%s" % ctx.opts.model, "successor=-",
+                                                                   *launched_fields(ctx), "successor=-",
                                                                    "session=pending")))))
 
 
@@ -949,6 +968,6 @@ def reseat(ctx, gated, warns, check_line, read):
     left = [why for why in (recorded, shown, record_pane(ctx, pane)) if why]
     if left:
         raise Stop(EXIT_FOLLOWUP, "re-seated %s on %s, but %s" % (opts.seat, ctx.successor, "; and ".join(left)))
-    verdict("re-seated: %s on %s (%s), continuation %s; session name unknown until its first report" % (
-        opts.seat, ctx.successor, opts.model, ctx.continuation))
+    verdict("re-seated: %s on %s (%s%s), continuation %s; session name unknown until its first report" % (
+        opts.seat, ctx.successor, opts.model, ", effort %s" % opts.effort if opts.effort else "", ctx.continuation))
     return 0

@@ -180,7 +180,8 @@ class ReseatCase(unittest.TestCase):
     def env(self, **extra):
         env = dict(os.environ)
         for key in list(env):
-            if key.startswith(("CLAUDE_PLUGIN_OPTION_", "SUPERSET_", "STUB_")):
+            # CLAUDE_EFFORT too: a run carries it when --effort is omitted, and a Claude Code shell sets it.
+            if key.startswith(("CLAUDE_PLUGIN_OPTION_", "SUPERSET_", "STUB_")) or key == "CLAUDE_EFFORT":
                 del env[key]
         env.update({
             # Any real `superset` stays off PATH, so a test that removes or breaks the stub can never reach it.
@@ -1005,6 +1006,88 @@ class NonValidatingLauncherTests(ReseatCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(len(self.check_calls()), 1)
         self.assertNotIn(["terminals", "read"], [c[:2] for c in self.calls()])
+
+
+class EffortTests(ReseatCase):
+    """--effort on the self re-seat: one of Claude Code's levels for --agent claude, passed before --prompt; omitted, the
+    predecessor's own $CLAUDE_EFFORT is carried when it is such a level. The banner's tail is read back where the model
+    read-back reads the banner (CLI 2.0.20 and later), printed and never a close."""
+
+    def go(self, *extra, **env):
+        env.setdefault("STUB_VERSION", "2.0.20")
+        env.setdefault("STUB_SUCCESSOR", "1")
+        return self.reseat("--no-background-tasks", *extra, env=self.env(STUB_BANNER="1", **env))
+
+    def launch(self):
+        launches = [c for c in self.calls() if c[:2] == ["agents", "create"]]
+        self.assertEqual(len(launches), 1, launches)
+        return launches[0]
+
+    def effort_of(self, call):
+        return call[call.index("--effort") + 1] if "--effort" in call else None
+
+    def test_plan_puts_the_level_before_the_prompt_and_none_without_it(self):
+        class Args(object):
+            dir, token, prompt_file, workspace, agent, model, banner_timeout = (
+                "/r", "t", "/c.md", "ws-1", "claude", "opus", 5)
+            effort = "low"
+        launch = selfreseat.plan(Args(), 30, "term-old", "go")[3]
+        self.assertEqual(launch[launch.index("--model"):launch.index("--prompt")], ["--model", "opus", "--effort", "low"])
+        Args.effort = None
+        self.assertNotIn("--effort", selfreseat.plan(Args(), 30, "term-old", "go")[3])
+
+    def test_a_level_claude_code_does_not_take_is_bad_input_with_nothing_written(self):
+        for level, says in (("bogus", "is not a level"), ("ultracode", "dynamic workflows")):
+            with self.subTest(level):
+                before = self.snapshot()
+                proc = self.go("--effort", level)
+                self.assertEqual(proc.returncode, EXIT_BAD, proc.stderr)
+                self.assertIn("--effort", proc.stderr)
+                self.assertIn(says, proc.stderr)
+                self.assertUntouched(before)
+                self.assertEqual(self.raw_calls(), [])
+
+    def test_the_level_is_passed_and_read_back(self):
+        proc = self.go("--effort", "high", STUB_SCREEN="Test Model 1 with high effort \u00b7 Claude Max",
+                       STUB_SUCCESSOR_DELAY="1.5")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        launch = self.launch()
+        self.assertEqual(self.effort_of(launch), "high")
+        self.assertLess(launch.index("--effort"), launch.index("--prompt"))
+        self.assertIn("effort read-back: ok (the banner shows high)", proc.stderr)
+
+    def test_a_level_the_banner_does_not_show_is_printed_and_the_hand_over_goes_on(self):
+        proc = self.go("--effort", "low", STUB_SCREEN="Test Model 1 \u00b7 Claude Max", STUB_SUCCESSOR_DELAY="1.5")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("effort read-back: not shown", proc.stderr)
+        self.assertIn("handed over", proc.stdout)
+
+    def test_omitted_carries_the_sessions_own_level(self):
+        proc = self.go("--dry-run", CLAUDE_EFFORT="xhigh")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("effort: xhigh (carried from $CLAUDE_EFFORT)", proc.stdout)
+        self.assertTrue(any("agents create" in l and "--effort xhigh --prompt" in l for l in proc.stdout.splitlines()))
+        proc = self.go(CLAUDE_EFFORT="medium", STUB_SCREEN="Test Model 1 with medium effort \u00b7 Claude Max",
+                       STUB_SUCCESSOR_DELAY="1.5")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(self.effort_of(self.launch()), "medium")
+
+    def launch_line(self, proc):
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        lines = [l for l in proc.stdout.splitlines() if "superset agents create" in l]
+        self.assertEqual(len(lines), 1, proc.stdout)
+        return lines[0]
+
+    def test_omitted_with_no_level_or_one_it_cannot_pass_passes_none(self):
+        proc = self.go("--dry-run")
+        self.assertNotIn("--effort", self.launch_line(proc))
+        self.assertNotIn("effort:", proc.stdout)
+        proc = self.go("--dry-run", CLAUDE_EFFORT="ultracode")
+        self.assertNotIn("--effort", self.launch_line(proc))
+        self.assertIn("effort: none passed ($CLAUDE_EFFORT is 'ultracode', not a level --effort takes here)",
+                      proc.stdout)
+        proc = self.go("--dry-run", "--agent", "codex", "--no-model-check", CLAUDE_EFFORT="high")
+        self.assertNotIn("--effort", self.launch_line(proc))  # Claude Code's level is never carried to another agent
 
 
 class ModelReadbackTests(unittest.TestCase):

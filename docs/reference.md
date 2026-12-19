@@ -197,7 +197,8 @@ How a seat's workspace is created, re-seated and closed depends on the backend.
   You `/clear`; the `SessionStart` hook injects "Read <path> and continue from it", once. A pointer is keyed by the
   project directory and expires after 24 hours.
 - **Superset/Paradev (`orchestrator-paradev`).** Creates a workspace per seat, makes a new session visible
-  (`terminals list` then `panes new-tab`), re-seats a seat as a fresh session with `--model` (never `/model`), closes a
+  (`terminals list` then `panes new-tab`), re-seats a seat as a fresh session with `--model` and an optional
+  `--effort` (never `/model` or `/effort`), closes a
   replaced session through its pane, and archives a finished workspace. It also supplies `orch-session-alive`, which prints one line saying whether a seat's terminal still holds a live session, and `orch-own-workspace`, which reads the session's own workspace after a boot, classifies the predecessor's terminal and prints (never runs) the close command where the rules allow one (the direct predecessor by its screen or the hand-over, and an earlier orchestrator's terminal only from a `handed=` roster row on an idle screen and agent), `orch-close`, the one checked way to close a terminal or pane or archive a workspace (it judges the target against the roster, the address and live facts, prints `refused:` and exits 3 otherwise, and takes `--dry-run`; an archive is refused while a terminal or chat session in the workspace is live on an `online` address (a chat listing that cannot be read exits 1 there, and is a `note:` on a `closed` address, which prints a `chat: live` line per live chat instead of refusing), and while the worktree holds work git's own config hides from a plain `git status` (untracked files under `status.showUntrackedFiles=no`, a changed skip-worktree or assume-unchanged file, a submodule's ignored change) or commits on a detached HEAD that no ref holds (create a branch on them, then run again: switching back first loses them); for a session workspace (`type: session`, or a null `projectId`, in the listing), also while its folder's own repository holds anything beyond the host's empty first commit (another commit on any ref, files in that commit, another worktree of it), while a `.gitignore` inside the folder ignores a path there or the folder's own `.git/info/exclude` hides a file there (but the settings file `orch-cache-ttl` writes), and while another listed workspace names the same folder, under `--own` too; it then prints `branch: none` in place of the branch step; a terminal or pane close prints a `note:` for each chat session it ends; it prints a `worktree:` line saying whether the folder is gone or kept on disk, deletes the workspace's branch when the folder is gone and every commit on it is on a remote ref (a push URL the branch tracks is mapped to the remote that names it), prints a `branch:` line either way, and takes `--keep-branch` to opt out; a branch or remote name starting with `-` is refused, never passed to git; a probe workspace on no roster row that this folder's `launched` rows name is archived on an `online` address when its terminals are exactly those rows', the first started within 5 s of the workspace's own creation, no other records folder names it, its worktree holds no work and its branch no commit only there: the archive closes those terminals first and re-reads the workspace before it runs, and a `--terminal` close first leaves it refused), and `orch-workspace-mark` (a workspace name starting with `-` is refused, never passed to `superset`), which puts a `? ` on the orchestrator's own
   sidebar row while it has open questions: `$SUPERSET_WORKSPACE_ID`, else the roster `orchestrator` row's workspace from
   a records folder this session holds online, never the current directory; any other `--workspace`, or a check that
@@ -208,13 +209,18 @@ How a seat's workspace is created, re-seated and closed depends on the backend.
   starts, every other check still running; on a launcher that takes any model, Paradev CLI 2.0.20 and later, it runs
   no probe and reads the successor's banner instead: a model Claude Code does not recognise, or a model row still
   unread when the prompt lands, closes the launch with exit 4 and the seat untouched, failing closed where
-  `orch-reseat` goes on), and
+  `orch-reseat` goes on; `--effort <level>` (with the `claude` agent one of `low`, `medium`, `high`, `xhigh`, `max`;
+  `ultracode` is refused as bad input, since it also turns on dynamic workflows) is passed to the launch, read back from
+  the banner's ` with <level> effort` tail as an `effort read-back:` line that never closes, and written as `effort=`
+  beside `model=` on the row, `effort=-` when none was passed), and
   `orch-reseat`, the
   orchestrator's **self-re-seat**: at a boundary, when no subagent or background task is running and no question waits
   on you, the orchestrator writes `reseating`, launches its successor, reads back the banner and the address epoch, and
   closes. On a launcher that takes any model (Paradev CLI 2.0.20 and later) its model check reads the successor's
   banner instead of probing the launcher, and closes a successor whose banner says Claude Code does not recognise the
-  model. The successor's first prompt tells it to run every step of the `orchestrator-reseat` successor boot before
+  model. It takes `--effort` as `orch-seat-reseat` does; omitted, it carries the session's own `$CLAUDE_EFFORT` (set
+  by Claude Code in a Bash subprocess) when that is one of the levels, says so in an `effort:` line, and reports the
+  banner's tail as `effort read-back:` where it reads the banner. The successor's first prompt tells it to run every step of the `orchestrator-reseat` successor boot before
   the continuation's Next step; a hand-cleared orchestrator's prompt does not name it, so it runs `orch-boot` itself first (`context-continuation` § Clear and resume). The successor
   sets `online` with a new token and processes the inbox. This is a standing authorisation, so it is off unless your
   policy says `reseat-self: yes`. Without it, take the human path above.
