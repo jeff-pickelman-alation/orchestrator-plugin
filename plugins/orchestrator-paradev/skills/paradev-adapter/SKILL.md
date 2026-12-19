@@ -48,7 +48,7 @@ it. Read every file the row names.
 
 | Operation | Read before any command of it | When |
 | --- | --- | --- |
-| Create a seat's workspace, make its session visible | `references/create.md` and `references/reseat.md` (a create's read-back step runs on every create) | A new slice needs a workspace; a session launched from the CLI shows in no pane |
+| Create a seat's workspace, make its session visible | `references/create.md` and `references/reseat.md` (a create's read-back step runs on every create) | A new slice needs a workspace (one that needs no repository: a session workspace, `references/create.md` § A seat that needs no repository: a session workspace); a session launched from the CLI shows in no pane |
 | Re-seat a seat | `references/seat-reseat.md` (the `orch-seat-reseat` command); `references/reseat.md` only when the command is not on PATH or exited 4 to 7, plus `references/create.md` for a new workspace | The replacement protocol in `orchestrator` says a seat is replaced |
 | Reconcile after a restart | `references/reconcile.md`, plus `references/reseat.md` | The app or Paradev restarted or updated; a re-seat left a second tab |
 | Archive a workspace | `references/archive.md` | The close-out conditions in `orchestrator` § *One workspace per slice* hold |
@@ -84,7 +84,8 @@ Exit 0 is done and re-listed; 1 a `superset` call failed; 2 bad input; 3 refused
 disagrees (look before any retry). A refusal prints `refused: <the failed condition>` and `partner: ! <the raw
 command>`: that line is for your partner to type at your prompt, never yours to run. The other two forms: `orch-close
 --dir <records> [--token <yours>] --archive <workspace id>` (a clean worktree on a roster row, or any tagged workspace
-once the address is `closed`; no token needed then; while `online`, no live terminal or chat session in the workspace:
+once the address is `closed`; no token needed then; a session workspace's folder also holds nothing beyond the
+host's empty first commit, `references/archive.md` § A session workspace; while `online`, no live terminal or chat session in the workspace:
 close the seat's first, and its refusal's `partner:` lines close any other) and `--archive <your workspace id> --own` (closed address
 only; it clears your tags first, since an older CLI's archive ends your session). An archive prints a `worktree:` line
 and a `branch:` line saying what it left (`references/archive.md`).
@@ -108,6 +109,7 @@ command line the hook reads.
 | Mark your row while questions are open | `orch-workspace-mark --dir <records> --token <yours>` (by hand at boot, after a name or tag fix, or when a hook printed that it failed; the hooks run it otherwise) | `references/mark.md` |
 | Find an existing workspace | `superset workspaces list --local --tag <domain>` | `references/create.md` |
 | Create | `superset workspaces create --local --project <p> --name <domain>-<slice> --branch <b> --skip-branch-prefix --tag <domain> --agent <preset> --model <id> --prompt "Read <path> and follow it."` | `references/create.md`, `references/reseat.md` |
+| Create a session workspace (a seat that needs no repository) | `superset workspaces create --local --session --name <domain>-<slice>`, then `superset workspaces update <id> --local --tag <domain>`, the row, then `superset agents create --workspace <id> --local --agent <preset> --model <id> --prompt "Read <path> and follow it."` | `references/create.md` (§ A seat that needs no repository: a session workspace), `references/reseat.md` |
 | Re-seat a seat | `orch-seat-reseat --dir <records> --seat <name> --model <id> --continuation <path> --token <yours> --no-seat-work` | `references/seat-reseat.md` |
 | New session in a workspace | `superset agents create --workspace <id> --local --agent <preset> --model <id> --prompt "Read <path> and follow it."` | `references/reseat.md` |
 | Read a screen | `superset terminals read --workspace <id> --local --terminal <tid>` (the `text` field) | `references/reseat.md` (step 1 says what a screen is evidence for) |

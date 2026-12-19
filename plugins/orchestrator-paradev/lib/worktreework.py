@@ -26,6 +26,16 @@ submodule that its gitlink records.
 
 `held_work(path)` returns None when the worktree cannot be read, "" when it holds nothing, else one line saying what it
 holds. No argument parsing and no exits.
+
+A session workspace (`paradevws.is_session`) is read by `session_held` instead. Its folder is a repository of its own:
+the `.git` folder is inside it, the host makes one commit with an empty tree on `main`, and there is no remote. So the
+project reasoning above does not hold there: a commit on a branch, a stash, a tag, another worktree's branch and index,
+all live in the folder's own `.git` and go with the folder. Nothing in a session folder is kept by a reviewed tree
+either, so a file a `.gitignore` inside it ignores counts as work too, and so does one the folder's own `info/exclude`
+hides, since that file is inside the folder as well; only the file `orch-cache-ttl` writes and excludes there is left
+out (`CACHE_TTL_FILE`). What stays unread there: commits reachable only
+from a reflog (an amend or a reset leaves one; reading it would refuse after every amend) and a commit message (an
+amended empty first commit with another message reads as the host's).
 """
 import os
 import shutil
@@ -38,10 +48,27 @@ STATUS = ("--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untra
           "--porcelain", "--ignore-submodules=none")
 PER_WORKTREE_REFS = ("refs/worktree/*", "refs/bisect/*", "refs/rewritten/*")
 FLAGS = ("--no-skip-worktree", "--no-assume-unchanged")  # one call each: update-index applies only one mark per call
+# The settings file `orch-cache-ttl apply` writes into a seat's folder and adds to its `info/exclude`. The core plugin
+# names it too (`settingsmerge.LOCAL_SETTINGS_REL`); a preset cannot import the core. Its reset runs after the archive
+# (`references/archive.md`), so counting it as work would refuse every archive of a seat that took the 1h TTL.
+CACHE_TTL_FILE = ".claude/settings.local.json"
 
 
 def _plural(count, word):
     return "%d %s%s" % (count, word, "" if count == 1 else "s")
+
+
+def readable(path):
+    """True when `path` is a folder git reads as its own work tree (`reads_own_folder`)."""
+    return bool(path) and os.path.isdir(path) and reads_own_folder(path)
+
+
+def others(path, *flags):
+    """The untracked paths `git ls-files --others` lists in `path` with `flags`, None when git cannot list them."""
+    proc = branchdelete.git(path, "--no-optional-locks", "ls-files", "--others", "-z", *flags)
+    if proc.returncode != 0:
+        return None
+    return [name for name in proc.stdout.split("\0") if name]
 
 
 def reads_own_folder(path):
@@ -134,7 +161,7 @@ def detached_commits(path):
 
 def held_work(path):
     """None when `path` cannot be read as a worktree, "" when it holds no work, else one line naming what it holds."""
-    if not path or not os.path.isdir(path) or not reads_own_folder(path):
+    if not readable(path):
         return None
     listed = status_lists(path)
     if listed is None:
@@ -163,12 +190,100 @@ def excluded_untracked(path):
     (`info/exclude`, `core.excludesFile`), None when git cannot say. The tracked `.gitignore` files are reviewed with the
     tree; the other rules are settings nobody reviewed. Read on a worktree `held_work` found clean, so every path it
     counts is one such a rule hides."""
-    if not path or not os.path.isdir(path) or not reads_own_folder(path):
+    if not readable(path):
         return None
     # `--no-empty-directory`: with `--directory` alone git lists an empty folder, or one whose files a `.gitignore`
     # ignores, without looking inside, though status hides both and no rule outside the tree is involved.
-    proc = branchdelete.git(path, "--no-optional-locks", "ls-files", "--others", "--directory", "--no-empty-directory",
-                            "-z", "--exclude-per-directory=.gitignore")
+    found = others(path, "--directory", "--no-empty-directory", "--exclude-per-directory=.gitignore")
+    return None if found is None else len(found)
+
+
+def session_commits(path):
+    """"" when the folder's repository holds at most one commit, with an empty tree (the one the host makes), else one
+    line; None when git cannot say. `rev-list --all` counts what every ref and HEAD reach: each branch, tag, stash and
+    note, and a detached HEAD. An unborn repository holds none."""
+    proc = branchdelete.git(path, "rev-list", "--all")
     if proc.returncode != 0:
         return None
-    return len([name for name in proc.stdout.split("\0") if name])
+    commits = proc.stdout.split()
+    if len(commits) > 1:
+        return ("the session folder's own repository holds %d commits (every ref and HEAD counted, the host's first one "
+                "included), and that repository is deleted with the folder: copy out what they hold first (git log "
+                "--all --stat in the folder)" % len(commits))
+    if not commits:
+        return ""
+    tree = branchdelete.git(path, "ls-tree", commits[0])
+    if tree.returncode != 0:
+        return None
+    if tree.stdout.strip():
+        return ("the session folder's repository has one commit and its one commit holds files, and that repository is "
+                "deleted with the folder: copy them out first (if the host made that commit, this check is older than "
+                "the CLI)")
+    return ""
+
+
+def other_worktrees(path):
+    """"" when the folder's repository has no worktree but the folder, else one line; None when git cannot say. A
+    worktree added elsewhere keeps its files, but its branch and index live in the folder's `.git`."""
+    listed = branchdelete.worktrees(path)
+    if listed is None:
+        return None
+    extra = len(listed) - 1
+    if extra > 0:
+        return ("the session folder's repository has %s (git worktree list in the folder): its branch and index live in "
+                "the folder's repository, deleted with it" % _plural(extra, "other worktree"))
+    return ""
+
+
+def ignored_in_tree(path):
+    """"" when no `.gitignore` inside the folder ignores a path that is there, else one line; None when git cannot say.
+    Only the folder's own `.gitignore` files are applied (`--exclude-per-directory`, no `--exclude-standard`): the
+    folder's `info/exclude` is `excluded_in_folder`'s, and a rule outside the folder (`core.excludesFile`) stays
+    `excluded_untracked`'s note, or every archive on a machine with a global `.DS_Store` rule would be refused."""
+    found = others(path, "--ignored", "--directory", "--no-empty-directory", "--exclude-per-directory=.gitignore")
+    if found is None:
+        return None
+    count = len(found)
+    if count:
+        return ("%s a .gitignore inside the session folder ignores: no reviewed tree keeps a session folder's "
+                ".gitignore, so %s work" % (_plural(count, "path"), "it is" if count == 1 else "they are"))
+    return ""
+
+
+def excluded_in_folder(path):
+    """"" when the folder's own `info/exclude` hides no file there but `CACHE_TTL_FILE`, else one line; None when git
+    cannot say. That exclude file is inside a session folder's `.git`, so it and what it hides go with the folder. Files
+    are listed one by one (no `--directory`): a folder holding only `CACHE_TTL_FILE` would otherwise be listed whole."""
+    where = branchdelete.git(path, "rev-parse", "--git-path", "info/exclude")
+    if where.returncode != 0:
+        return None
+    exclude = os.path.join(path, where.stdout.strip())
+    if not os.path.isfile(exclude):
+        return ""
+    found = others(path, "--ignored", "--exclude-from=" + exclude)
+    if found is None:
+        return None
+    count = len([name for name in found if name != CACHE_TTL_FILE])
+    if count:
+        return ("%s the session folder's own .git/info/exclude hides: that file is inside the folder, so %s work" % (
+            _plural(count, "file"), "it is" if count == 1 else "they are"))
+    return ""
+
+
+def session_held(path):
+    """`held_work` for a session workspace's folder: None when it cannot be read, "" when it holds nothing beyond the
+    host's empty first commit, else one line. The commit read runs first: a detached commit there is the session line,
+    since the branch `held_work` would offer goes with the folder too."""
+    if not readable(path):
+        return None
+    for read in (session_commits, other_worktrees):
+        found = read(path)
+        if found is None or found:
+            return found
+    held = held_work(path)
+    if held is None or held:
+        return held
+    found = ignored_in_tree(path)
+    if found is None or found:
+        return found
+    return excluded_in_folder(path)

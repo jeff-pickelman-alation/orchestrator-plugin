@@ -59,6 +59,29 @@ worktree, no such branch, the remote could not be fetched); a kept branch is not
 A brainstorm seat's branch holds only its base commit, so the same check deletes it once the folder is gone; it needs
 no exception.
 
+## A session workspace
+
+A seat in a session workspace (`references/create.md` § A seat that needs no repository: a session workspace) opens
+no PR, and its folder is a repository of its own whose `.git` goes with the folder. So conditions 1 and 4 change, and
+2, 3 and 5 hold as written:
+
+- Condition 1 and the PR-head half of condition 4 do not apply.
+- The first half of condition 4 (the folder holds no work) and, in place of "every local commit is on a remote ref",
+  **the folder's repository holds nothing beyond the host's empty first commit:** no other commit on any branch, tag,
+  stash or detached HEAD, no files in that one commit, no other worktree of it, no path a `.gitignore` inside the
+  folder ignores (no reviewed tree keeps such a file), and no file the folder's own `.git/info/exclude` hides (that
+  file is inside the folder too), except the settings file `orch-cache-ttl` writes and excludes there. `orch-close --archive` reads all of it, for the workspaces
+  `superset workspaces list` shows as `type: session` or with a null `projectId`, under `--own` too, and refuses
+  the archive while any of it holds, naming what; a `--dry-run` shows the verdict. It also refuses when another
+  listed workspace names the same folder. A file an exclude rule outside the folder (`core.excludesFile`) hides is
+  the same `note:` as for a worktree. Not read: a commit only a reflog reaches, and a commit message.
+- What to copy out first: anything the refusal names, to the records or evidence folder. Never commit it to the
+  session folder.
+
+The archive leaves the folder on disk like any other (`worktree: kept ...`, CLI 2.0.20), and prints `branch: none: a
+session workspace has no project branch (its repository is its folder's own)` in place of the branch step: no branch
+of the folder's repository is deleted or kept by name. Retire the row as for any seat.
+
 ## Closing out the effort
 
 The backend steps of the `orchestrator` skill's `references/effort-lifecycle.md` (§ Closing out the effort). The end

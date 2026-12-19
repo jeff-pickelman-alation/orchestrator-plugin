@@ -176,7 +176,8 @@ def older_predecessors(rows, address, own=None):
 
 class Live(object):
     """`terminals`: ids listed in the target workspace (an exited one is listed); `panes`: pane id ->
-    {"terminalId", "kind"} for every pane of the listing; `workspaces`: id -> {"name", "tags", "path"};
+    {"terminalId", "kind"} for every pane of the listing; `workspaces`: id -> {"name", "tags", "path", "session"}
+    (`session`: `paradevws.is_session`);
     `dirty`: workspace id -> "" (clean), one line naming the work its worktree holds (`worktreework.held_work`), or
     None (not readable); `elsewhere`: terminal id -> True when another records folder names it; `now`: epoch seconds;
     `live_terminals`: for an archive, terminal id -> title of every terminal the workspace lists that has not exited;
@@ -360,7 +361,12 @@ def _archive(wid, target, owned_, live, own):
         if not closed:
             return _no("--own needs a closed address (it is %s): the effort is not closed" % (owned_.state or "unknown"))
         why = _bound_to_caller(owned_, own)
-        return _no(why) if why else _yes("your own workspace, on a closed address")
+        if why:
+            return _no(why)
+        if entry.get("session"):
+            return _held(wid, entry, live) or _yes("your own session workspace, on a closed address, and its folder "
+                                                   "holds nothing beyond the host's empty first commit")
+        return _yes("your own workspace, on a closed address")
     tag, why = domain_tag(live, own)
     if why:
         return _no(why)
@@ -374,15 +380,28 @@ def _archive(wid, target, owned_, live, own):
         why = _bound_to_caller(owned_, own)
         if why:
             return _no(why)
-    dirty = live.dirty.get(wid)
-    if dirty is None:
-        return _no("the worktree of %s could not be read as its own git checkout, so its work could not be checked" % wid)
-    if dirty:
-        return _no("the worktree of %s holds work the archive could lose: %s" % (wid, dirty))
+    held = _held(wid, entry, live)
+    if held:
+        return held
     if (live.live_terminals or live.live_chats) and not closed:
         return _live_sessions(wid, owned_, live.live_terminals, live.live_chats)
-    return _yes("workspace %s carries tag %s, is %s, and its worktree is clean" % (
-        wid, tag, "on a roster row" if wid in owned_.workspaces else "swept on a closed address"))
+    return _yes("workspace %s carries tag %s, is %s, and %s" % (
+        wid, tag, "on a roster row" if wid in owned_.workspaces else "swept on a closed address",
+        "its session folder holds nothing beyond the host's empty first commit" if entry.get("session") else
+        "its worktree is clean"))
+
+
+def _held(wid, entry, live):
+    """The refusal when the folder of `wid` holds work or could not be read (`Live.dirty`), else None. A session
+    workspace's folder is named as one: what it holds is read by `worktreework.session_held`."""
+    where = "session folder" if entry.get("session") else "worktree"
+    dirty = live.dirty.get(wid)
+    if dirty is None:
+        return _no("the %s of %s could not be read as its own git checkout, so its work could not be checked" % (
+            where, wid))
+    if dirty:
+        return _no("the %s of %s holds work the archive could lose: %s" % (where, wid, dirty))
+    return None
 
 
 TITLE_LIMIT = 60

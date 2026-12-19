@@ -508,5 +508,71 @@ class PlantedViolationTests(unittest.TestCase):
             self.fail("the allow-all judge is planted: the refusal cases must fail")
 
 
+class SessionArchiveJudgeTests(unittest.TestCase):
+    """The judge on a session workspace (`session: True` in the listing): what its folder holds (`Live.dirty`, read by
+    `worktreework.session_held`) decides, on a seat's archive and under `--own` alike."""
+
+    def listing(self, wid):
+        out = workspaces(**{WS_SEAT: "dom"})
+        out[wid]["session"] = True
+        if wid == WS_OWN:
+            out[WS_OWN]["tags"] = []  # cleared before an own archive
+        return out
+
+    def seat(self, dirty):
+        return JUDGE(archive_target(WS_SEAT), make_owned(), make_live(workspaces=self.listing(WS_SEAT),
+                                                                      dirty=dirty), make_own())
+
+    def own(self, dirty, session=True):
+        listing = self.listing(WS_OWN) if session else {WS_OWN: {"name": "dom-orchestrator", "tags": [],
+                                                                  "path": "/p/own"}}
+        return JUDGE(archive_target(WS_OWN, True), make_owned(state="closed"), make_live(workspaces=listing,
+                                                                                         dirty=dirty), make_own())
+
+    def test_a_seats_empty_session_folder_is_allowed_and_named_as_one(self):
+        v = self.seat({WS_SEAT: ""})
+        self.assertTrue(v.allowed, v.reason)
+        self.assertIn("its session folder holds nothing beyond the host's empty first commit", v.reason)
+
+    def test_a_seats_session_folder_that_holds_work_is_refused(self):
+        v = self.seat({WS_SEAT: "2 commits"})
+        self.assertFalse(v.allowed)
+        self.assertIn("the session folder of %s holds work the archive could lose: 2 commits" % WS_SEAT, v.reason)
+
+    def test_a_seats_unreadable_session_folder_is_refused(self):
+        v = self.seat({})
+        self.assertFalse(v.allowed)
+        self.assertIn("the session folder of %s could not be read" % WS_SEAT, v.reason)
+
+    def test_own_on_an_empty_session_folder_is_allowed(self):
+        v = self.own({WS_OWN: ""})
+        self.assertTrue(v.allowed, v.reason)
+        self.assertIn("your own session workspace", v.reason)
+
+    def test_own_on_a_session_folder_that_holds_work_or_was_not_read_is_refused(self):
+        for dirty in ({WS_OWN: "untracked files"}, {}):
+            with self.subTest(dirty=dirty):
+                v = self.own(dirty)
+                self.assertFalse(v.allowed)
+                self.assertIn("the session folder of %s" % WS_OWN, v.reason)
+
+    def test_own_on_a_project_workspace_still_reads_no_folder(self):
+        self.assertTrue(self.own({}, session=False).allowed)
+
+
+class IsSessionTests(unittest.TestCase):
+    """`paradevws.is_session`: either host field reads a session; a project-shaped entry does not."""
+
+    def test_the_listing_shapes(self):
+        import paradevws
+        cases = [({"type": "session", "projectId": None}, True), ({"type": "session"}, True),
+                 ({"projectId": None}, True), ({"type": "worktree", "projectId": None}, True),
+                 ({"type": "worktree", "projectId": "p1"}, False), ({"type": "local", "projectId": "p1"}, False),
+                 ({}, False), ({"projectId": ""}, False)]
+        for entry, want in cases:
+            with self.subTest(entry=entry):
+                self.assertIs(paradevws.is_session(entry), want)
+
+
 if __name__ == "__main__":
     unittest.main()

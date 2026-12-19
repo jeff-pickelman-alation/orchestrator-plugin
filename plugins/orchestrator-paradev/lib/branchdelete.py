@@ -171,9 +171,12 @@ def remote_of(repo, branch):
     return "origin"
 
 
-def checkouts(repo, branch):
-    """[(path, prunable)] for every worktree that has `branch` checked out."""
+def worktrees(repo):
+    """[(path, branch ref or None, prunable)] for every worktree of `repo`'s repository, as `git worktree list
+    --porcelain` names them; None when git cannot list them."""
     proc = git(repo, "worktree", "list", "--porcelain")
+    if proc.returncode != 0:
+        return None
     found = []
     for block in (proc.stdout or "").split("\n\n"):
         path, on, prunable = None, None, False
@@ -184,9 +187,15 @@ def checkouts(repo, branch):
                 on = line[len("branch "):]
             elif line.startswith("prunable"):
                 prunable = True
-        if path and on == "refs/heads/" + branch:
-            found.append((os.path.realpath(path), prunable))
+        if path:
+            found.append((path, on, prunable))
     return found
+
+
+def checkouts(repo, branch):
+    """[(path, prunable)] for every worktree that has `branch` checked out."""
+    return [(os.path.realpath(path), prunable) for path, on, prunable in worktrees(repo) or []
+            if on == "refs/heads/" + branch]
 
 
 def unique_commits(repo, branch, remote, with_prs=False):

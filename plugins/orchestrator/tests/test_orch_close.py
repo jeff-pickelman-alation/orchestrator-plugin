@@ -874,3 +874,139 @@ class BranchTests(CloseCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+WS_SESSION = "ws-session"
+BRANCH_NONE = "branch: none: a session workspace has no project branch (its repository is its folder's own)"
+
+
+class SessionArchiveTests(CloseCase):
+    """The archive of a session workspace (`type: session`, `projectId: null` in the listing): its folder is a repository
+    of its own, made like the host makes one (`main`, one empty-tree commit, no remote), so a commit there goes with the
+    folder. The same commit in a project-shaped entry archives as it always has: the project path is the control."""
+
+    def setUp(self):
+        super().setUp()
+        self.seat_terminals_exited()
+        self.folder = os.path.join(self.tmp, "sessions", "dom-watch")
+        os.makedirs(self.folder)
+        git(self.folder, "init", "-q", "-b", "main")
+        git(self.folder, "commit", "-q", "--allow-empty", "-m", "Initial commit")
+        self.entry = {"id": WS_SESSION, "name": "dom-watch", "tags": ["dom"], "worktreePath": self.folder,
+                      "type": "session", "projectId": None, "branch": "main"}
+        self.state["workspaces"].append(self.entry)
+        self.save_state()
+        self.core("orch-roster", "--dir", self.dir, "add", "watch", "from=watch", "workspace=" + WS_SESSION,
+                  "worktree=" + self.folder)
+
+    def plant_commit(self, folder=None):
+        folder = folder or self.folder
+        with open(os.path.join(folder, "notes.md"), "w") as fh:
+            fh.write("the only copy\n")
+        git(folder, "add", "notes.md")
+        git(folder, "commit", "-q", "-m", "notes")
+
+    def reshape(self, **fields):
+        """Replace the session entry's listing fields (a key given as None is removed)."""
+        for key, value in fields.items():
+            if value is None:
+                self.entry.pop(key, None)
+            else:
+                self.entry[key] = value
+        self.state["workspaces"] = [w for w in self.state["workspaces"] if w["id"] != WS_SESSION] + [self.entry]
+        self.save_state()
+
+    def branch_lines(self, proc):
+        return [l for l in proc.stdout.splitlines() if l.startswith("branch:")]
+
+    def test_a_folder_as_the_host_made_it_archives_with_no_branch_step(self):
+        proc = self.close("--archive", WS_SESSION)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        lines = proc.stdout.splitlines()
+        self.assertIn("allowed: workspace %s carries tag dom, is on a roster row, and its session folder holds nothing "
+                      "beyond the host's empty first commit" % WS_SESSION, lines)
+        self.assertIn("archived: %s" % WS_SESSION, lines)
+        self.assertIn("worktree: kept %s: the host archive leaves the folder on disk until the host deletes the "
+                      "workspace" % self.folder, lines)
+        self.assertEqual(self.branch_lines(proc), [BRANCH_NONE])
+        self.assertEqual(git(self.folder, "branch", "--list", "main"), "* main")
+
+    def test_a_commit_in_the_folder_refuses_the_archive_and_nothing_runs(self):
+        self.plant_commit()
+        proc = self.close("--archive", WS_SESSION, "--dry-run")
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("refused: the session folder of %s holds work the archive could lose: the session folder's own "
+                      "repository holds 2 commits" % WS_SESSION, proc.stdout)
+        proc = self.close("--archive", WS_SESSION)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertEqual(self.mutating(), [])
+
+    def test_the_same_commit_in_a_project_shaped_entry_archives_as_before(self):
+        self.plant_commit()
+        self.reshape(type="worktree", projectId="project-1")
+        proc = self.close("--archive", WS_SESSION)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("and its worktree is clean", proc.stdout)
+        self.assertNotIn(BRANCH_NONE, proc.stdout)
+
+    def test_an_entry_with_no_type_but_a_null_project_is_read_as_a_session(self):
+        self.plant_commit()
+        self.reshape(type=None)
+        proc = self.close("--archive", WS_SESSION)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("session folder", proc.stdout)
+
+    def test_a_session_type_with_no_project_key_is_read_as_a_session(self):
+        self.plant_commit()
+        self.reshape(projectId=None)
+        self.assertEqual(self.close("--archive", WS_SESSION).returncode, 3)
+
+    def test_an_entry_with_neither_key_takes_the_project_path(self):
+        self.plant_commit()
+        self.reshape(type=None, projectId=None)
+        self.assertEqual(self.close("--archive", WS_SESSION).returncode, 0)
+
+    def test_a_folder_another_listed_workspace_also_names_is_refused(self):
+        for w in self.state["workspaces"]:
+            if w["id"] == WS_SWEPT:
+                w["worktreePath"] = self.folder
+        self.save_state()
+        proc = self.close("--archive", WS_SESSION)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("is also the folder of workspace %s" % WS_SWEPT, proc.stdout)
+        self.assertEqual(self.mutating(), [])
+
+    def test_the_branch_step_is_skipped_even_where_it_would_delete(self):
+        """A pushed branch at the first commit that the row names and the folder does not have checked out: the
+        project branch step would delete it from the folder's repository; the session path never runs it."""
+        remote = os.path.join(self.tmp, "remote.git")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", remote], check=True)
+        git(self.folder, "remote", "add", "origin", remote)
+        git(self.folder, "branch", "side")
+        git(self.folder, "push", "-q", "origin", "main", "side")
+        self.core("orch-roster", "--dir", self.dir, "set", "watch", "branch=side")
+        path = os.path.join(self.stub, "gh")
+        with open(path, "w") as fh:
+            fh.write(GH)
+        os.chmod(path, 0o755)
+        proc = self.close("--archive", WS_SESSION)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.branch_lines(proc), [BRANCH_NONE])
+        self.assertEqual(git(self.folder, "branch", "--list", "side"), "side")
+
+    def test_own_on_a_session_workspace_reads_its_folder(self):
+        own = [w for w in self.state["workspaces"] if w["id"] == WS_OWN][0]
+        own.update(type="session", projectId=None)
+        self.save_state()
+        git(self.trees[WS_OWN], "commit", "-q", "--allow-empty", "-m", "Initial commit")
+        self.close_address()
+        self.plant_commit(self.trees[WS_OWN])
+        proc = self.close("--archive", WS_OWN, "--own", token=False)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("refused: the session folder of %s holds work" % WS_OWN, proc.stdout)
+        self.assertEqual(self.mutating(), [])
+        git(self.trees[WS_OWN], "reset", "-q", "--hard", "HEAD~1")
+        proc = self.close("--archive", WS_OWN, "--own", token=False)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.branch_lines(proc), [BRANCH_NONE])
+        self.assertEqual([c[:2] for c in self.mutating()], [["workspaces", "update"], ["workspaces", "archive"]])

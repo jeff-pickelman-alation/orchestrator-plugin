@@ -123,10 +123,11 @@ def elsewhere(call, records, tid):
     return found
 
 
-def worktree_work(wid, path):
-    """`worktreework.held_work` of `path` for the judge, with a note when an exclude rule outside the tree's `.gitignore`
-    files hides untracked files: a note, not a refusal, since a global rule (`.DS_Store`) would refuse every archive."""
-    held = worktreework.held_work(path)
+def worktree_work(wid, path, read=worktreework.held_work):
+    """`read` (`worktreework.held_work`, or `session_held` for a session folder) of `path` for the judge, with a note
+    when an exclude rule outside the tree's `.gitignore` files hides untracked files: a note, not a refusal, since a
+    global rule (`.DS_Store`) would refuse every archive."""
+    held = read(path)
     if held == "":
         hidden = worktreework.excluded_untracked(path)
         if hidden:
@@ -134,6 +135,19 @@ def worktree_work(wid, path):
                 "files (.git/info/exclude or core.excludesFile): nothing keeps them once the host deletes the folder" % (
                     hidden, "" if hidden == 1 else "s", wid, "is" if hidden == 1 else "are"))
     return held
+
+
+def session_work(wid, workspaces):
+    """What the session folder of `wid` holds (`worktreework.session_held`), or the refusal when another listed
+    workspace names the same folder: the host suffixes a cut folder name that is taken, so two names on one folder are
+    not expected, and an archive of one would delete what the other runs in."""
+    path = workspaces[wid].get("path")
+    shared = sorted(other for other, entry in workspaces.items()
+                    if other != wid and path and entry.get("path") and paradevws.same_dir(entry["path"], path))
+    if shared:
+        return "the folder is also the folder of workspace %s, so an archive of one deletes the other's" % ", ".join(
+            shared)
+    return worktree_work(wid, path, read=worktreework.session_held)
 
 
 def flat(stop):
@@ -195,7 +209,7 @@ def live_workspaces():
     for entry in paradevws.entries():
         if entry.get("id"):
             out[entry["id"]] = {"name": entry.get("name"), "tags": sorted(ownworkspace.tag_set(entry.get("tags"))),
-                                "path": entry.get("worktreePath")}
+                                "path": entry.get("worktreePath"), "session": paradevws.is_session(entry)}
     return out
 
 
@@ -252,8 +266,11 @@ def gather(call, records, target, args, env_terminal, env_workspace, session_id,
     if target["kind"] == "archive":
         workspaces = live_workspaces()
         dirty, terminals, chats, unread = {}, {}, {}, None
+        if wid in workspaces and workspaces[wid]["session"]:  # under --own too: nothing else reads a session's folder
+            dirty[wid] = session_work(wid, workspaces)
         if not target.get("own") and wid in workspaces:
-            dirty[wid] = worktree_work(wid, workspaces[wid].get("path"))
+            if not workspaces[wid]["session"]:
+                dirty[wid] = worktree_work(wid, workspaces[wid].get("path"))
             terminals = dict((tid, s.get("title")) for tid, s in paradevws.sessions(wid).items()
                              if tid and not s.get("exited"))
             try:
@@ -381,11 +398,18 @@ def branch_step_left(facts):
     say("branch: kept %s: its worktree at %s remains (%s)" % (branch, path, why))
 
 
+BRANCH_NONE = "branch: none: a session workspace has no project branch (its repository is its folder's own)"
+
+
 def act_archive(call, target, owned, live, rows):
     wid = target["id"]
     closed = owned.state == "closed"
     clear = closeguard.clear_tags_cmd(wid)
-    facts = branch_facts(target, live, rows)
+    entry = live.workspaces.get(wid) or {}
+    # A session folder's branches live in its own repository: the judge read them all, and no branch step runs there.
+    session = bool(entry.get("session"))
+    facts = None if session else branch_facts(target, live, rows)
+    path = entry.get("path") if session else facts[2]
     keep = bool(target.get("keep_branch"))
     own = bool(target.get("own"))
     if own:  # the archive may end this session (an older CLI's did): the tags and the branch step come first
@@ -394,7 +418,9 @@ def act_archive(call, target, owned, live, rows):
             raise Stop(EXIT_FAILED, "clearing the tags failed: %s: the archive was not run" % (
                 (proc.stderr or "").strip() or proc.returncode))
         say("tags cleared: %s" % wid)
-        if keep:
+        if session:
+            say(BRANCH_NONE)
+        elif keep:
             say("branch: kept %s: --keep-branch" % (facts[1] or "(unknown)"))
         else:
             branch_step(facts, own=True)
@@ -408,9 +434,11 @@ def act_archive(call, target, owned, live, rows):
             say("terminal: live %s (%s) when archived" % (tid, closeguard.terminal_title(live.live_terminals[tid])))
         for sid in sorted(live.live_chats):  # the same: an online address refuses them
             say("chat: live %s when archived" % closeguard.chat_label(sid, live.live_chats[sid], lead=""))
-    left = worktree_left(facts[2])
+    left = worktree_left(path)
     if not own:
-        if keep:
+        if session:
+            say(BRANCH_NONE)
+        elif keep:
             say("branch: kept %s: --keep-branch" % (facts[1] or "(unknown)"))
         elif left:
             branch_step_left(facts)

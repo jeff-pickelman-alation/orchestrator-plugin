@@ -216,6 +216,9 @@ def main(argv=None):
     except address.BadInput as exc:
         print("orch-roster: %s" % exc, file=sys.stderr)
         return 2
+    except roster.RetiredName as exc:
+        print("orch-roster: refused: %s" % exc.step(records), file=sys.stderr)
+        return 3
     except roster.EditRefused as exc:
         print("orch-roster: refused: %s" % exc, file=sys.stderr)
         return 3

@@ -322,3 +322,161 @@ class PlantedViolations(Repo):
                     self.assertEqual(self.held(), "", "%s still held with %s stubbed" % (name, attr))
                 checked += 1
         self.assertEqual(checked, len(self.HIDDEN))
+
+
+class SessionFolderTests(unittest.TestCase):
+    """`session_held`: a session workspace's folder is its own repository (`.git` inside it, one empty-tree commit the
+    host makes, branch `main`, no remote), so every commit, worktree and ignored file in it goes with the folder. Each
+    case is built on a repo shaped like the host's; `held_work` alone, the project read, misses each commit case (the
+    planted violation: a commit on a branch is kept by the project repo, never by a session folder)."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        patcher = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.folder = os.path.join(self.tmp, "session")
+        subprocess.run(["git", "init", "-q", "-b", "main", self.folder], check=True, capture_output=True, env=GIT_ENV)
+        git(self.folder, "commit", "-q", "--allow-empty", "-m", "Initial commit")
+
+    def write(self, rel, text="work\n"):
+        path = os.path.join(self.folder, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(text)
+
+    # --- the commit cases: each leaves the status clean
+    def file_commit_on_main(self):
+        self.write("notes.md")
+        git(self.folder, "add", "notes.md")
+        git(self.folder, "commit", "-q", "-m", "notes")
+
+    def amended_first_commit_with_a_file(self):
+        self.write("notes.md")
+        git(self.folder, "add", "notes.md")
+        git(self.folder, "commit", "-q", "--amend", "-m", "Initial commit")
+
+    def commit_on_a_second_branch(self):
+        git(self.folder, "checkout", "-q", "-b", "side")
+        git(self.folder, "commit", "-q", "--allow-empty", "-m", "side")
+        git(self.folder, "checkout", "-q", "main")
+
+    def stash_of_an_untracked_file(self):
+        self.write("draft.md")
+        git(self.folder, "stash", "-q", "-u")
+
+    def tag_on_a_commit_no_branch_holds(self):
+        empty = git(self.folder, "rev-parse", "HEAD^{tree}")
+        loose = git(self.folder, "commit-tree", empty, "-p", "HEAD", "-m", "tagged")
+        git(self.folder, "tag", "kept", loose)
+
+    def detached_commit(self):
+        git(self.folder, "checkout", "-q", "--detach")
+        git(self.folder, "commit", "-q", "--allow-empty", "-m", "detached")
+
+    def second_empty_commit(self):
+        git(self.folder, "commit", "-q", "--allow-empty", "-m", "a message is where this one keeps its work")
+
+    COMMITS = ("file_commit_on_main", "amended_first_commit_with_a_file", "commit_on_a_second_branch",
+               "stash_of_an_untracked_file", "tag_on_a_commit_no_branch_holds", "detached_commit",
+               "second_empty_commit")
+
+    def test_the_folder_as_the_host_makes_it_holds_nothing(self):
+        self.assertEqual(worktreework.session_held(self.folder), "")
+
+    def test_an_unborn_folder_holds_nothing(self):
+        bare = os.path.join(self.tmp, "unborn")
+        subprocess.run(["git", "init", "-q", "-b", "main", bare], check=True, capture_output=True, env=GIT_ENV)
+        self.assertEqual(worktreework.session_held(bare), "")
+
+    def test_each_commit_case_is_held_and_the_project_read_misses_it(self):
+        for name in self.COMMITS:
+            with self.subTest(name):
+                self.setUp()
+                getattr(self, name)()
+                if name != "detached_commit":  # the project read sees a detached commit, and offers a branch
+                    self.assertEqual(worktreework.held_work(self.folder), "", name)
+                held = worktreework.session_held(self.folder)
+                self.assertTrue(held, name)
+                self.assertIn("session folder", held)
+                self.assertNotIn("create a branch", held)  # a branch in the folder goes with it: no way out there
+
+    def test_the_project_read_misses_a_commit_on_the_branch(self):
+        self.file_commit_on_main()
+        self.assertEqual(worktreework.held_work(self.folder), "")
+
+    def test_more_than_one_commit_is_counted(self):
+        self.file_commit_on_main()
+        self.assertIn("holds 2 commits", worktreework.session_held(self.folder))
+
+    def test_one_commit_with_files_has_its_own_text(self):
+        self.amended_first_commit_with_a_file()
+        self.assertIn("its one commit holds files", worktreework.session_held(self.folder))
+
+    def test_an_untracked_file_is_held_by_the_status_read(self):
+        self.write("notes.md")
+        self.assertIn("git status lists", worktreework.session_held(self.folder))
+
+    def test_files_a_gitignore_inside_the_folder_ignores_are_held(self):
+        self.write("out/result.json")
+        self.write("out/.gitignore", "*\n")
+        self.assertEqual(worktreework.held_work(self.folder), "")  # the project read: a .gitignore of the tree
+        self.assertIn("1 path a .gitignore inside the session folder ignores",
+                      worktreework.session_held(self.folder))
+
+    def test_a_file_an_exclude_rule_outside_the_folder_hides_is_not_held(self):
+        excludes = os.path.join(self.tmp, "excludes")
+        with open(excludes, "w") as fh:
+            fh.write(".DS_Store\n")
+        git(self.folder, "config", "core.excludesFile", excludes)
+        self.write(".DS_Store")
+        self.assertEqual(worktreework.session_held(self.folder), "")
+        self.assertEqual(worktreework.excluded_untracked(self.folder), 1)  # the caller's note counts it
+
+    def exclude_in_folder(self, *lines):
+        with open(os.path.join(self.folder, ".git", "info", "exclude"), "a") as fh:
+            fh.write("".join(line + "\n" for line in lines))
+
+    def test_files_the_folders_own_info_exclude_hides_are_held(self):
+        self.exclude_in_folder("scratch/")
+        self.write("scratch/a.md")
+        self.write("scratch/b.md")
+        self.assertEqual(worktreework.held_work(self.folder), "")  # the project read: a rule outside the tree's files
+        self.assertIn("2 files the session folder's own .git/info/exclude hides",
+                      worktreework.session_held(self.folder))
+
+    def test_the_cache_ttl_settings_file_alone_is_not_held(self):
+        self.exclude_in_folder("/" + worktreework.CACHE_TTL_FILE)  # the line `orch-cache-ttl apply` adds
+        self.write(worktreework.CACHE_TTL_FILE, "{}\n")
+        self.assertEqual(worktreework.session_held(self.folder), "")
+        self.write(".claude/notes.md")  # the folder it is in is no exception: another file there is work
+        self.exclude_in_folder("/.claude/notes.md")
+        self.assertIn("1 file the session folder's own .git/info/exclude hides", worktreework.session_held(self.folder))
+
+    def test_a_linked_worktree_of_the_folders_repository_is_held(self):
+        git(self.folder, "worktree", "add", "-q", os.path.join(self.tmp, "linked"), "-b", "side")
+        self.assertIn("1 other worktree", worktreework.session_held(self.folder))
+
+    def test_a_folder_that_is_no_checkout_is_unreadable(self):
+        plain = os.path.join(self.tmp, "plain")
+        os.mkdir(plain)
+        self.assertIsNone(worktreework.session_held(plain))
+        self.assertIsNone(worktreework.session_held(None))
+
+    def test_each_session_read_stubbed_out_misses_its_cases(self):
+        """Every read the session check adds is load-bearing: with it answering "nothing", its cases read clean."""
+        commits = tuple(n for n in self.COMMITS if n != "detached_commit")  # the project read holds that one too
+        cases = {"session_commits": commits, "other_worktrees": ("linked",), "ignored_in_tree": ("ignored",),
+                 "excluded_in_folder": ("excluded",)}
+        builders = {"linked": lambda: git(self.folder, "worktree", "add", "-q", os.path.join(self.tmp, "linked"),
+                                          "-b", "side"),
+                    "ignored": lambda: (self.write("out/r.json"), self.write("out/.gitignore", "*\n")),
+                    "excluded": lambda: (self.exclude_in_folder("scratch/"), self.write("scratch/r.md"))}
+        for attr, names in cases.items():
+            for name in names:
+                with self.subTest(attr=attr, case=name):
+                    self.setUp()
+                    (builders.get(name) or getattr(self, name))()
+                    with mock.patch.object(worktreework, attr, lambda *_a, **_k: ""):
+                        self.assertEqual(worktreework.session_held(self.folder), "", "%s still held" % name)

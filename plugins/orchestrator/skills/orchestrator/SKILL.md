@@ -996,6 +996,11 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
 
 - **A slice is one repo's branch and one PR.** A change landing in two repos is one slice per repo, each in a
   workspace cut from its own repo; a seat reads other repos freely and commits or pushes only to its own.
+- **A slice that reads and writes nothing in any repository** (a watcher, a relay, a read-only pass over external
+  APIs) needs no repository's worktree: with a backend that offers a workspace outside every project, it runs there,
+  so no project setup runs and no project instructions load (the backend's create section says how). One that edits,
+  tests or opens a PR keeps a project worktree. Such a seat opens no PR and keeps nothing in its folder; it closes
+  out on the backend's conditions for that folder, which replace the remote-ref half of the no-PR rule below.
 - **Without a workspace backend, create a worktree only when your partner asks, or a standing authorisation in the
   policy covers it.** Unasked worktrees pile up in a layout your partner manages. With a backend, the backend owns
   worktrees.

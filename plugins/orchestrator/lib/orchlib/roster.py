@@ -31,6 +31,7 @@ from __future__ import annotations
 import datetime
 import os
 import re
+import shlex
 import urllib.parse
 
 from orchlib import address, config, private, repoid
@@ -64,6 +65,35 @@ class RosterError(Exception):
 
 class EditRefused(Exception):
     """An edit that is well-formed but not allowed: an unknown name, a duplicate, a row something still names."""
+
+
+def _retired_exists(name):
+    return "a retired row named %r exists" % name
+
+
+class RetiredName(EditRefused):
+    """`add` over a name whose retired row still stands. `row` is that row: the command names the step out of it
+    (copy the row to the history file, then `purge`), since only the command knows its records folder."""
+
+    def __init__(self, name, row):
+        super().__init__(_retired_exists(name))
+        self.name = name
+        self.row = row
+
+    def step(self, records):
+        """The refusal with the step out of it, for the records folder `records`, on one line: the row's values are
+        decoded, so each is printed with `%r` and a `%0A` in one cannot start a line of its own. A row with no
+        `archived=` may name a workspace that still exists: purging it then takes that workspace and terminal off the
+        records the close guard reads, so the step waits for the archive. The history-file copy keeps the archived
+        workspace's id, which the effort's close-out finds archived workspaces by. `--` keeps a name that starts with
+        `-` from reading as a flag."""
+        workspace = self.row.get("workspace")
+        named = "workspace %r" % workspace if workspace else "no workspace named"
+        where = ("%s, archived %r" % (named, self.row["archived"]) if self.row.get("archived") else
+                 "%s, no archived=: it may still exist" % named)
+        purge = "orch-roster purge --dir %s -- %s" % (shlex.quote(os.path.abspath(records)), shlex.quote(self.name))
+        return ("%s (%s): once its workspace is archived, copy the row to the history file, run %s and add again; or "
+                "add under another name" % (self, where, purge))
 
 
 def path(records):
@@ -391,8 +421,9 @@ def add(r, name, fields):
     if "from" not in fields:
         raise RosterError("add needs from=<the --from name>")
     _clash(r, name, fields["from"])
-    if r.retired_row(name) is not None:
-        raise EditRefused("a retired row named %r exists" % name)
+    retired = r.retired_row(name)
+    if retired is not None:
+        raise RetiredName(name, retired)
     row = {"name": name}
     row.update((k, v) for k, v in fields.items() if k != "name")
     r.rows.append(("seat", row))
@@ -512,7 +543,7 @@ def retire(r, name, archived=None):
     if row is None:
         raise EditRefused("no seat named %r" % name)
     if r.retired_row(name) is not None:
-        raise EditRefused("a retired row named %r exists" % name)
+        raise EditRefused(_retired_exists(name))
     new = {"name": name}
     for key in ("workspace", "terminal"):
         if key in row:

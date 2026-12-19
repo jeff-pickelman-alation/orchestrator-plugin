@@ -58,6 +58,13 @@ def tag_set(value):
     return set(t.strip() for t in str(value or "").split(",") if t.strip())
 
 
+def is_session(entry):
+    """True when a `workspaces list` entry is a session workspace (a project-less folder that is its own repository):
+    `type` reads `session`, or `projectId` is there and null. Either host field is enough, so a CLI that renames or
+    drops one still reads a session as one: read as a project, a session folder's commits would pass for kept."""
+    return entry.get("type") == "session" or ("projectId" in entry and entry["projectId"] is None)
+
+
 def same_dir(path, here):
     try:
         return os.path.samefile(path, here)

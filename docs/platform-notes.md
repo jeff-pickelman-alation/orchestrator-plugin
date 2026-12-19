@@ -860,6 +860,35 @@ Superset CLI 2.0.9 and Superset.app 2.0.9, Claude Code 2.1.333.
   read: a mode change under `core.fileMode=false`, commits reachable only from the HEAD reflog, and work inside a
   submodule. The list and its reasons: `lib/worktreework.py`.
 
+## Session workspaces (probed on CLI 2.0.20, 2026-12-18)
+
+`superset workspaces create --local --session` makes "a project-less session (a managed scratch folder) on a host,
+outside every project" (its `--help`). Probed with throwaway workspaces on CLI 2.0.20 and Claude Code 2.1.353; how the
+adapter uses one: `paradev-adapter`'s `references/create.md` (§ A seat that needs no repository: a session workspace).
+
+- **`--tag` is refused on a session create:** `Error: --tag requires --project`, with the hint "Sessions are
+  project-less scratch folders with no git branch semantics" (exit 1). Created without `--tag`, a later `superset
+  workspaces update <id> --local --tag <domain>` exits 0 and the tag shows in `workspaces list` and `list --tag`.
+- **The listing entry:** `type: "session"`, `projectId: null`, `branch: "main"`, `projectName: "session"`, a
+  `worktreePath` under the host's sessions folder and `worktreeExists`. The create's own JSON has no path. Other
+  entries on the same host read `type: "worktree"` or `"local"`, each with a `projectId`.
+- **The folder name is cut, and suffixed when taken:** `--name` values of 30 to 33 characters gave folders named by
+  their first 25 characters, and two later creates whose names shared those 25 got `-2` and `-3` appended. The
+  workspace's own name is kept whole. Read the folder from `worktreePath`; never build it from the name.
+- **The folder is a repository of its own:** `.git` is a folder inside it (not a linked worktree's `.git` file), with
+  one commit, `Initial commit`, whose tree is the empty tree, on `main`, with no remote, and a clean status. A commit
+  made there lives only in that folder, which is why `orch-close --archive` reads a session folder's whole
+  repository (`lib/worktreework.py`, `session_held`).
+- **The archive leaves the folder on disk** (`workspaces archive` exit 0, the id in `deleted`, the folder and its
+  `.git` still there afterwards), as for a project workspace. When the host deletes a session folder was not probed.
+- **A session started by the create** (`--agent claude --model haiku --prompt ...`) ran its prompt with no
+  folder-trust question first; its banner showed the folder as the working directory, and its footer `⎇ main`.
+- **A session started later on the tagged workspace** (`superset agents create --workspace <id> --local --agent claude
+  --model haiku --prompt ...`, the order `create.md` gives) behaved the same: it returned a `sessionId`, ran its prompt
+  with no folder-trust question, and the user-level plugins' commands ran there. Its `orch-mark --dir <records> --from
+  <seat>` printed `registered:` against a roster row with `workspace=` and `worktree=` and no `branch=`, and
+  `orch-check-in` read that seat with `local=` the folder's first commit.
+
 ## The question tool's multi-select answer (documented and probed)
 
 What the pick-list rule in `orch-questions` and the question-form hook's mapping rest on. Read from Claude Code's Agent
