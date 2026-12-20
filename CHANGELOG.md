@@ -2,6 +2,21 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.12.0 (2026-12-20)
+
+### Features
+
+- run a seat that needs no repository in a session workspace ([5664061](https://github.com/ryan-mcginty/orchestrator-plugin/commit/5664061e518b0da150abb721f171ae0f72b317e8))
+- choose a seat's reasoning effort at launch ([575ce13](https://github.com/ryan-mcginty/orchestrator-plugin/commit/575ce13f494d8cafac6f653580af55ba9f8368b4))
+- let the orchestrator decide a seat's prompt-cache TTL ([63d280b](https://github.com/ryan-mcginty/orchestrator-plugin/commit/63d280b816e7f288b1b622e2d7c952485c63a984))
+
+### Fixes
+
+- archive a probe workspace through orch-close --archive ([8554ea7](https://github.com/ryan-mcginty/orchestrator-plugin/commit/8554ea77dd12191c9cb9ba7d14d646cbe8a07803))
+- finish or undo a stranded orchestrator hand-over by tooling, and close a predecessor found by its session id ([23a3c0f](https://github.com/ryan-mcginty/orchestrator-plugin/commit/23a3c0fd2eab983ecd5b39d3cf01100908e7d565))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.11.4...v3.12.0
+
 ## 3.11.4 (2026-12-19)
 
 ### Fixes
