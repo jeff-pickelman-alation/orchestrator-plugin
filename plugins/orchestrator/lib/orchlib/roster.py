@@ -12,7 +12,8 @@ hex digits is a parse error.
                                                  then to the successor's pane once shown)
     retired name= workspace= terminal= archived=
     retired-terminal terminal= of= [handed=]  (the orchestrator's own replaced terminal; `handed=<time>` only when it
-                                              was the address's prev_terminal as `me` replaced it: a hand-over)
+                                              was the address's prev_terminal as `me` replaced it: a hand-over, not
+                                              a `handover_by: hand` one)
     retired-terminal terminal= seat=          (a seat's replaced terminal: `set <seat> terminal=` leaves it)
     retired-terminal terminal= of= workspace= launched=
                                               (a terminal a session started: `orch-roster launched` stamps it)
@@ -313,13 +314,15 @@ def refuse_workspace_on_closed(records, r, workspace):
                       "records folder; tell your partner")
 
 
-def address_prev_terminal(records):
-    """The address's `prev_terminal`, or None when there is no address or it cannot be read: `me` then writes the trail
-    row unstamped (no hand-over proof) and never fails on the address file."""
+def address_handover(records):
+    """The address's `(prev_terminal, handover_by)`, each None when absent, and both when there is no address or it
+    cannot be read: `me` then writes the trail row unstamped (no hand-over proof) and never fails on the address
+    file."""
     try:
-        return (address.read(records) or {}).get("prev_terminal")
+        addr = address.read(records) or {}
     except (address.BadInput, OSError, ValueError):  # ValueError: an address that is not UTF-8
-        return None
+        return None, None
+    return addr.get("prev_terminal"), addr.get("handover_by")
 
 
 def now_iso():
@@ -353,13 +356,15 @@ def _index(r, row):
     raise KeyError(row)
 
 
-def me(r, name, terminal=None, workspace=None, pane=None, prev_terminal=None):
+def me(r, name, terminal=None, workspace=None, pane=None, prev_terminal=None, handover_by=None):
     """Write the orchestrator row, merged over the previous one (unknown keys and fields not passed again stay, except
     that a changed terminal without a `--pane` drops the old pane, and an omitted `--terminal` equal to `prev_terminal`
     drops the terminal and the pane). The
     replaced terminal's trail row carries `handed=<now>` only when it equals `prev_terminal` (the address's, which the
-    outgoing holder wrote at its own `reseating`): `me` takes any `--terminal`, so `handed=` is the one mark that the
-    row is a hand-over and not a guess later corrected."""
+    outgoing holder wrote at its own `reseating`) and the hand-over was not a `hand` one: `me` takes any `--terminal`,
+    so `handed=` is the one mark that the row is a hand-over and not a guess later corrected, and after a successor
+    started by hand (`handover_by: hand`) the address's `prev_terminal` was never shown to be replaced (a `/clear`
+    leaves the successor in that same pane)."""
     old = r.orchestrator
     if old is None:
         new = {"name": name}
@@ -376,10 +381,11 @@ def me(r, name, terminal=None, workspace=None, pane=None, prev_terminal=None):
     for key, value in (("terminal", terminal), ("workspace", workspace), ("pane", pane)):
         if value is not None:
             old[key] = value
-    if old_terminal and terminal is None and prev_terminal == old_terminal:
+    if old_terminal and terminal is None and prev_terminal == old_terminal and handover_by != "hand":
         # no --terminal, and the stored one is the address's prev_terminal: taken as the predecessor's, which a
         # re-seat closes before `me` runs. A same-terminal restart over a `reseating` address looks the same, so it
-        # passes --terminal (the reseat skill's step 3). A pane given in this call is kept.
+        # passes --terminal (the reseat skill's step 3). A pane given in this call is kept. After a hand-over started
+        # by hand the human path recorded its own pane, which a /clear leaves the successor in: the row is kept.
         del old["terminal"]
         if pane is None:
             old.pop("pane", None)
@@ -392,7 +398,7 @@ def me(r, name, terminal=None, workspace=None, pane=None, prev_terminal=None):
             if k == "retired-terminal":
                 after = max(after, i)
         row = {"terminal": old_terminal, "of": old_name}
-        if prev_terminal and prev_terminal == old_terminal:
+        if prev_terminal and prev_terminal == old_terminal and handover_by != "hand":
             row["handed"] = now_iso()
         r.rows.insert(after + 1, ("retired-terminal", row))
 

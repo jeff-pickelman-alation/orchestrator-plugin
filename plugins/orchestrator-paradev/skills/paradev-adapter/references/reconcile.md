@@ -61,11 +61,16 @@ Where its class and step 3's list differ, its class decides: it reads a session 
    `prev_terminal` is the stronger record: it is written by the predecessor's own re-seat and cleared on a later boot
    over a non-reseating address, so it names a hand-over to the session that read it, not an old one. An EARLIER
    orchestrator's terminal is identified by a roster `retired-terminal` row with `handed=` (written by `orch-roster me`
-   only for a terminal that was the address's `prev_terminal`); a row without it identifies nothing.
+   only for a terminal that was the address's `prev_terminal`); a row without it identifies nothing. The address's
+   `prev_session` identifies a terminal too, by `orch-roster locate --session <prev_session>` (`located <terminal>`:
+   the session state and Claude Code's session registry agree that this session runs there now), which finds a
+   predecessor started by hand or resumed after a restart. After a hand-over started by hand (`handover_by: hand`),
+   the `prev_terminal` alone is not the stronger record: only the located terminal is.
 3. **Close it with `orch-close`, with no question,** only when it is positively identified AND its screen (`terminals
    read`) shows one of: an exited session, a bare shell, that predecessor's finished turn ending with the
    continuation path you were started from (a feedback survey, or an idle-compaction block, after the turn's `✻` line is accepted), **or, when
-   the address's `prev_terminal` names it, the address is `online` for your own session id with a `handover_since` under an hour old and the
+   the address's `prev_terminal` (not after a hand-over started by hand, unless located there) or the located
+   `prev_session` names it, and no other such terminal is live, the address is `online` for your own session id with a `handover_since` under an hour old and the
    screen is idle at the input box** (not running, a short footer, no dialog or selection, unchanged across two
    reads: the hand-over path, whatever else the screen shows above the box). Say each close in one line. Anything
    else (a running turn, a dialog, an unidentifiable terminal, a Me-line-only terminal whose screen is not the strict

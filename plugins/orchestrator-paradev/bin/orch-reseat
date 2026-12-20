@@ -4,13 +4,20 @@
   orch-reseat --dir <records> --workspace <id> --agent <preset> --model <a model name the launcher accepts> [--effort <level>]
               --prompt-file <continuation> --token <t> --no-background-tasks [--bound-minutes m] [--terminal <own terminal id>]
               [--launch-timeout s] [--banner-timeout s] [--online-timeout s] [--dry-run] [--no-model-check]
+              [--finish-human-path]
 
 In order, stopping at the first failure:
-  1. The gate: --no-background-tasks is declared, the address holds --token (`address get --token` says
-     `holder: yes`) at `state: online`, and the continuation
-     lints clean (`orch-continuation-lint --kind orchestrator`). Then the model check (below). Nothing is written
-     before the gate and the check hold.
-  2. Writes `reseating` (compare-and-swap on the epoch it read) with the bound and this session's terminal id.
+  1. The gate: every command is on PATH, --no-background-tasks is declared, the address holds --token
+     (`address get --token` says `holder: yes`), and the continuation lints clean (`orch-continuation-lint --kind
+     orchestrator`). The address must be `state: online`, or `reseating` taken by the human path (no `launch: yes`)
+     with --finish-human-path: the declaration that no session was started by hand for this hand-over and the partner
+     was told not to /clear this pane. A `reseating` with `launch: yes` (a command launched a successor that may still
+     be booting) is always refused. Then the model check (below). Nothing is written before the gate and the check
+     hold.
+  2. Writes `reseating` (compare-and-swap on the epoch it read) with the bound, this session's terminal id and
+     --launching: the launch fence, whose per-run nonce goes to `orch-inbox` in $ORCH_LAUNCH_NONCE and is never
+     printed. A core whose `address set` lacks --launching (probed with `--help`) gets today's write, without the
+     fence; finishing a human-path reseating needs it and is refused there (exit 3).
   3. Launches `superset agents create --local --prompt <prompt>` with --model, and --effort when a level is passed. The
      prompt names the continuation, says the session is the successor, and tells it to run every step of the
      orchestrator-reseat boot before the continuation's Next step (selfreseat.successor_prompt).
@@ -18,8 +25,11 @@ In order, stopping at the first failure:
      epoch at `state: online`. This is the old session's last act.
 
 On any failure after step 2 it leaves `reseating` standing and never sets `online` itself: a successor it can't see
-may still be booting. --dry-run prints every command; it runs no command that writes or launches, and it does run
-the model check (read-only) and says `model check: accepted`, `rejected` or `not run (<reason>)`.
+may still be booting. The one exception is exit 6 (below). Finishing a human-path reseating, its exit 0, 4 and 5
+messages end with the line not to /clear this pane.
+--dry-run runs the whole gate (its refusals exit 3 with the real run's message) and prints `gate: ok (online)` or
+`gate: ok (finishing a human-path reseating)`, then the model check (read-only: `model check: accepted`,
+`rejected` or `not run (<reason>)`) and every command; it runs no command that writes or launches.
 
 The model check: --model must be a name the launcher accepts, so a bad one fails as bad input (exit 2, nothing written)
 and not after `reseating` stands. Two layers. (1) A provider-prefixed id (`<prefix>.<vendor>.<name>`: two or more dotted
@@ -36,7 +46,10 @@ runs (`model check: not run (launcher does not validate models: CLI <v>); the ba
 (2) moves after the launch: inside the online poll, one `superset terminals read` of the successor per pass, for up
 to 20 s, judges the row under the banner (lib/launcher.py `readback_model`). Claude Code's `isn't recognized` notice,
 or the name shown as given, on two reads in a row: the address is read once more (online at a newer epoch: handed
-over, with the finding printed), else the successor is closed and the run exits 4 with `reseating` standing. A
+over, with the finding printed), else the successor is closed and the run exits 4 with `reseating` standing. When
+the close succeeded (the re-list shows the successor gone), the address still reads `reseating` at this run's epoch
+with its launch, and the run began from `online`, it goes back online with `--reclaim` (the same nonce, the next
+epoch, this token) and exits 6: the one way back to online from `reseating`. A
 recognised name that shares no word with --model, or a row unread after 20 s, is printed and the hand-over goes on.
 --no-model-check skips this read-back too.
 
@@ -67,7 +80,8 @@ timeouts summing past the 570 s cap, a model the launcher does not accept or a c
 that started a session it could not close) or a command missing from PATH (nothing written); 3 the gate refused (nothing
 written); 4 launched and the read-back failed (a model Claude Code does not recognise included: the successor closed),
 or the `reseating` write timed out and could not be read back (`reseating` may stand); 5 the launch failed (`reseating`
-stands).
+stands); 6 the model read-back closed the successor and the address is back online with your token at the next epoch:
+you are the orchestrator again.
 """
 import os
 import sys
@@ -105,7 +119,11 @@ def parser():
                    help="skip the model check and the banner read-back, for a list or version that cannot be read; "
                         "a prefixed id is still refused")
     p.add_argument("--dry-run", action="store_true",
-                   help="print every command; run the read-only model check, nothing that writes or launches")
+                   help="run the gate and the read-only model check and print every command; nothing that writes or "
+                        "launches")
+    p.add_argument("--finish-human-path", action="store_true",
+                   help="finish a reseating the human path wrote: no session was started by hand for it, and your "
+                        "partner was told not to /clear this pane")
     return p
 
 

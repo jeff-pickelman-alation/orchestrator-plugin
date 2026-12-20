@@ -4,6 +4,7 @@ raises `paradevws.Stop` with the exit code. The command's docstring is the contr
 """
 import json
 import os
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -29,9 +30,20 @@ EXIT_BAD = 2
 EXIT_REFUSED = 3
 EXIT_READBACK = 4
 EXIT_LAUNCH = 5
+EXIT_RECLAIMED = 6
 
 STANDS = "`reseating` stands; do not set online yourself. Tell your partner."
 COMMANDS = ("orch-inbox", "orch-continuation-lint", "superset")
+# The core's `address set` reads the launch nonce from this variable (orchlib.address.LAUNCH_NONCE_VAR): a preset never
+# imports the core, so the name is mirrored here.
+NONCE_VAR = "ORCH_LAUNCH_NONCE"
+
+# The gate's two modes: the address `online` (the usual run), or `reseating` taken by the human path (a /clear the
+# partner was asked for) that this run finishes instead, launching the successor itself.
+ONLINE = "online"
+FINISH = "finishing a human-path reseating"
+NO_CLEAR = ("Do not /clear this pane: this run took over a human-path reseating, and a /clear here would boot a second "
+            "orchestrator.")
 
 
 def say(message):
@@ -101,10 +113,48 @@ def preflight():
         raise Stop(EXIT_BAD, "command not found on PATH: %s. Nothing was written" % ", ".join(missing))
 
 
-def run(cmd, timeout=None, failed=EXIT_BAD, stands=False):
+def run(cmd, timeout=None, failed=EXIT_BAD, stands=False, env=None):
     """`launcher.run`: after `reseating` is written (`stands`), a command that can't start stops with the launch or
     read-back code and the `reseating` line, never bad input, so the caller knows the address no longer says online."""
-    return launcher.run(cmd, timeout=timeout, failed=failed, stands=STANDS if stands else None)
+    return launcher.run(cmd, timeout=timeout, failed=failed, stands=STANDS if stands else None, env=env)
+
+
+def core_launches(call_timeout):
+    """Whether the core's `address set` takes `--launching` (and so `--reclaim`): an older core does not, and refuses the
+    flag. A probe that times out is a stop, not an older core: which write to make must not hang on a slow call."""
+    proc = run(["orch-inbox", "address", "set", "--help"], timeout=call_timeout)
+    if proc.returncode == 124:
+        raise Stop(EXIT_BAD, "the probe of the orchestrator plugin's `address set` timed out. Nothing was written")
+    return proc.returncode == 0 and "--launching" in proc.stdout
+
+
+def gate_mode(addr, finish_declared, launch_supported):
+    """The mode the gate lets this run go on in (ONLINE or FINISH), from one `address get --token` read; else Stop 3.
+
+    A `reseating` with `launch: yes` is never taken over: a command launched a successor for it, which may still be
+    booting. A `reseating` without one was taken by the human path, which launches nothing itself: this run may finish
+    it only on `finish_declared` (no session was started by hand for it, and the partner was told not to /clear this
+    pane) and with a core that writes the launch fence. The token proves no newer epoch exists (a newer one means a new
+    token), and the write's compare-and-swap on the epoch read here refuses one that appears after the read."""
+    if addr.get("legacy") == "true" or addr.get("holder") != "yes":
+        raise Stop(EXIT_REFUSED, "the gate: --token does not hold the address (epoch %s)" % addr.get("epoch", "?"))
+    state = addr.get("state")
+    if state == "online":
+        return ONLINE
+    if state != "reseating":
+        raise Stop(EXIT_REFUSED, "the gate: the address is %s, not online" % state)
+    if addr.get("launch") == "yes":
+        raise Stop(EXIT_REFUSED, "the gate: the address is reseating with a launch on file: a successor a command "
+                                 "launched may still be booting, so never launch a second. Act on nothing; tell your "
+                                 "partner")
+    if not finish_declared:
+        raise Stop(EXIT_REFUSED, "the gate: the address is reseating, taken by the human path (a /clear). orch-reseat "
+                                 "can finish it: pass --finish-human-path to declare that no session was started by hand "
+                                 "for this hand-over and that your partner was told not to /clear this pane")
+    if not launch_supported:
+        raise Stop(EXIT_REFUSED, "the gate: finishing a human-path reseating needs `address set --launching`, which the "
+                                 "installed orchestrator plugin lacks: update it. Nothing was written")
+    return FINISH
 
 
 def address_get(records, token=None, timeout=None):
@@ -126,15 +176,16 @@ def successor_prompt(continuation):
             "orch-boot. Then follow the file." % continuation)
 
 
-def plan(args, bound, terminal, prompt):
-    """The commands, in order, with the values only a real run learns shown as placeholders."""
+def plan(args, bound, terminal, prompt, launching=False):
+    """The commands, in order, with the values only a real run learns shown as placeholders. `launching`: the core
+    takes `--launching`, so the reseating write carries the launch fence (its nonce goes in the environment)."""
     records = args.dir
     return [
         ["orch-inbox", "address", "get", "--dir", records, "--token", args.token],
         ["orch-continuation-lint", "--kind", "orchestrator", args.prompt_file],
         ["orch-inbox", "address", "set", "--dir", records, "--token", args.token, "--epoch",
          "<epoch from address get>", "--state", "reseating", "--bound-minutes", str(bound), "--prev-terminal",
-         terminal],
+         terminal] + (["--launching"] if launching else []),
         ["superset", "agents", "create", "--workspace", args.workspace, "--local", "--agent", args.agent, "--model",
          args.model] + launcher.effort_args(args.effort) + ["--prompt", prompt, "--json"],
         ["superset", "terminals", "wait", "--workspace", args.workspace, "--local", "--terminal",
@@ -182,39 +233,17 @@ def reseat(args):
     call_timeout = resolve_call_timeout()
     check_budget(args)
     prompt = successor_prompt(args.prompt_file)
-    steps = plan(args, bound, terminal, prompt)
 
-    if args.dry_run:
-        if carried:
-            print(carried)
-        if args.no_model_check:
-            print("model check: not run (--no-model-check)")
-        elif shutil.which("superset") is None:
-            print("model check: not run (superset is not on PATH)")
-        else:
-            state, detail = model_check(args, steps[3], call_timeout)
-            if state == "rejected":
-                raise Stop(EXIT_BAD, "model check: rejected: %s" % detail)
-            print("model check: not run (%s)" % detail if state == "cannot" else launcher.check_line(state, detail))
-        print("dry run: no command that writes or launches is executed. The commands, in order (the last one repeats "
-              "until the epoch moves):")
-        for cmd in steps:
-            print("  " + " ".join(shlex.quote(part) for part in cmd))
-        return 0
-
-    if carried:
-        say(carried)
-
-    # 1. The gate. Nothing is written until all of it holds.
+    # 1. The gate, the same for a dry run: a dry run never passes what the real run refuses. Nothing is written until
+    # all of it holds.
     preflight()
+    launching = core_launches(call_timeout)
+    steps = plan(args, bound, terminal, prompt, launching)
     if not args.no_background_tasks:
         raise Stop(EXIT_REFUSED, "the gate needs --no-background-tasks: declare that no background task, monitor or "
                                  "subagent of yours is running. If one is, hold and tell your partner")
     addr = address_get(args.dir, args.token, call_timeout)
-    if addr.get("legacy") == "true" or addr.get("holder") != "yes":
-        raise Stop(EXIT_REFUSED, "the gate: --token does not hold the address (epoch %s)" % addr.get("epoch", "?"))
-    if addr.get("state") != "online":
-        raise Stop(EXIT_REFUSED, "the gate: the address is %s, not online" % addr.get("state"))
+    mode = gate_mode(addr, args.finish_human_path, launching)
     epoch = addr.get("epoch")
     lint = run(steps[1], timeout=call_timeout)
     if lint.returncode != 0:
@@ -223,6 +252,30 @@ def reseat(args):
     for line in lint.stdout.splitlines():
         if line.startswith("WARN"):
             say(line)  # a size warning on a passing gate: the successor prunes at its first boundary
+    if not launching:
+        say("the installed orchestrator plugin has no `address set --launching`: the reseating is written without "
+            "the launch fence, so a successor this run closes cannot be followed by going back online")
+
+    if args.dry_run:
+        print("gate: ok (%s)" % mode)
+        if carried:
+            print(carried)
+        if args.no_model_check:
+            print("model check: not run (--no-model-check)")
+        else:
+            state, detail = model_check(args, steps[3], call_timeout)
+            if state == "rejected":
+                raise Stop(EXIT_BAD, "model check: rejected: %s" % detail)
+            print("model check: not run (%s)" % detail if state == "cannot" else launcher.check_line(state, detail))
+        print("dry run: no command that writes or launches is executed. The commands, in order (the last one repeats "
+              "until the epoch moves%s):" % ("; the reseating write's nonce goes in $%s" % NONCE_VAR
+                                             if launching else ""))
+        for cmd in steps:
+            print("  " + " ".join(shlex.quote(part) for part in cmd))
+        return 0
+
+    if carried:
+        say(carried)
 
     # The model check: after the gate, before anything is written.
     readback = False
@@ -238,20 +291,28 @@ def reseat(args):
         if readback:
             say(launcher.check_line(state, detail))
 
-    # 2. Reseating. From here on this session only reads back.
+    # 2. Reseating, with this run's launch nonce: never printed, never in argv. From here on this session only reads
+    # back.
+    nonce_env = dict(os.environ, **{NONCE_VAR: secrets.token_hex(32)}) if launching else None
     steps[2][steps[2].index("<epoch from address get>")] = epoch
-    proc = run(steps[2], timeout=call_timeout)
+    proc = run(steps[2], timeout=call_timeout, env=nonce_env)
     if proc.returncode == 124:  # timed out: the write may still have landed (the child holds a lock), so read it back
         try:
-            now = paradevws.address_fields(run(["orch-inbox", "address", "get", "--dir", args.dir, "--token",
-                                                args.token], timeout=call_timeout).stdout)
+            now = address_get(args.dir, args.token, call_timeout)
         except Stop:
             now = {}
-        if now.get("state") == "reseating" and now.get("holder") == "yes":
+        if (now.get("state") == "reseating" and now.get("holder") == "yes" and now.get("epoch") == epoch
+                and now.get("prev_terminal") == terminal and (not launching or now.get("launch") == "yes")):
+            # this run's write: in finish mode the address said `reseating` with this token before it, so only the
+            # launch fence it adds (and its terminal) tell the two apart
             proc = subprocess.CompletedProcess(steps[2], 0, "", "")
         elif now.get("state") == "online" and now.get("holder") == "yes":
             raise Stop(EXIT_REFUSED, "reseating was not written: the write timed out and the address still says "
                                      "online with your token. Nothing was written")
+        elif (launching and mode == FINISH and now.get("state") == "reseating" and now.get("holder") == "yes"
+              and now.get("epoch") == epoch and now.get("launch") != "yes"):
+            raise Stop(EXIT_REFUSED, "the write timed out and the address is still the human path's reseating, with no "
+                                     "launch: nothing was written and nothing launched")
         elif now.get("state") == "online" and now.get("holder") == "no":
             raise Stop(EXIT_READBACK, "the `reseating` write timed out and another session now holds the address "
                                       "(online, epoch %s, not your token): you no longer own it. Do not act as the "
@@ -264,8 +325,43 @@ def reseat(args):
                                       "partner." % seen)
     if proc.returncode != 0:
         raise Stop(EXIT_REFUSED, "reseating was not written: %s" % proc.stderr.strip())
-    say("reseating written at epoch %s (bound %d minutes, prev_terminal %s)" % (epoch, bound, terminal))
+    say("reseating written at epoch %s (bound %d minutes, prev_terminal %s%s)" % (
+        epoch, bound, terminal, ", finishing a human-path reseating" if mode == FINISH else ""))
+    # The one way back online is the command's own, after it closed the successor it launched, and never in a run
+    # that took over a human-path reseating: that reseating was not this run's to undo.
+    reclaim = (lambda e: reclaim_online(args, e, call_timeout, nonce_env)) if launching and mode == ONLINE else None
+    try:
+        code = launch_and_read_back(args, steps, epoch, interval, call_timeout, readback, reclaim)
+    except Stop as stop:
+        if mode == FINISH and stop.code in (EXIT_READBACK, EXIT_LAUNCH):
+            raise Stop(stop.code, "%s %s" % (stop, NO_CLEAR))
+        raise
+    if mode == FINISH:
+        print(NO_CLEAR)
+    return code
 
+
+def reclaim_online(args, epoch, call_timeout, nonce_env):
+    """`(True, new epoch)` when the address went back online with this token by `--reclaim`, else `(False, why)`. A
+    reclaim that timed out is read back: online with this token means it landed."""
+    proc = run(["orch-inbox", "address", "set", "--dir", args.dir, "--token", args.token, "--epoch", str(epoch),
+                "--state", "online", "--reclaim"], timeout=call_timeout, failed=EXIT_READBACK, stands=True,
+               env=nonce_env)
+    if proc.returncode == 0:
+        return True, paradevws.address_fields(proc.stdout).get("epoch", "?")
+    if proc.returncode == 124:
+        try:
+            now = address_get(args.dir, args.token, call_timeout)
+        except Stop:
+            now = {}
+        if now.get("state") == "online" and now.get("holder") == "yes":
+            return True, now.get("epoch", "?")
+    return False, (proc.stderr or "").strip() or "exit %d" % proc.returncode
+
+
+def launch_and_read_back(args, steps, epoch, interval, call_timeout, readback, reclaim):
+    """Steps 3 and 4, after `reseating` is written: the launch, then the read-back. Returns 0 handed over; raises Stop
+    4, 5 or 6."""
     # 3. Launch.
     proc = run(steps[3], timeout=args.launch_timeout, failed=EXIT_LAUNCH, stands=True)
     try:
@@ -288,7 +384,7 @@ def reseat(args):
                                   "`reseating` stands; do not set online yourself. Tell your partner."
                    % (successor, args.banner_timeout, proc.stderr.strip()))
     deadline = time.time() + args.online_timeout
-    model = ModelReadback(args, successor, call_timeout) if readback else None
+    model = ModelReadback(args, successor, call_timeout, reclaim) if readback else None
     if model is None and args.effort is not None:
         say("effort read-back: not run (no banner read on this run: %s): --effort %s is unconfirmed" % (
             "--no-model-check" if args.no_model_check else "the launcher checked the model", args.effort))
@@ -324,10 +420,15 @@ class ModelReadback(object):
     it does not recognise --model (`launcher.readback_model`) on two reads in a row (a first strike gets its second
     read even past the window), with the address read once more before the close and again after it. A banner row
     still unread after MODEL_READ_SECONDS, or a failed read, closes nothing: the hand-over goes on unchecked and says so,
-    since a successor that boots and goes online must never be closed under it."""
+    since a successor that boots and goes online must never be closed under it.
 
-    def __init__(self, args, successor, call_timeout):
-        self.args, self.successor, self.call_timeout = args, successor, call_timeout
+    `reclaim(epoch)` (None: this run may not) takes the address back online after the close, only when the close ran
+    and the re-list shows the successor gone, and the address still reads `reseating` at this run's epoch with its
+    launch on file: the one successor that could have gone online is closed, and one that went online meanwhile moved
+    the epoch, which the reclaim's compare-and-swap refuses."""
+
+    def __init__(self, args, successor, call_timeout, reclaim=None):
+        self.args, self.successor, self.call_timeout, self.reclaim = args, successor, call_timeout, reclaim
         self.until = time.time() + MODEL_READ_SECONDS
         self.strikes = 0
         self.done = False
@@ -375,8 +476,20 @@ class ModelReadback(object):
             raise Stop(EXIT_READBACK, "read-back failed: %s. %s, but the address went online at epoch %s on it "
                                       "meanwhile: the address now names a session that may be closed. Do not set the "
                                       "address yourself. Tell your partner." % (detail, outcome, after["epoch"]))
-        raise Stop(EXIT_READBACK, "read-back failed: %s. %s. `reseating` stands; do not set online yourself. Tell "
-                                  "your partner." % (detail, outcome))
+        refused = ""
+        if (closed is None and self.reclaim is not None and after.get("state") == "reseating"
+                and after.get("epoch") == str(epoch) and after.get("launch") == "yes"):
+            ok, result = self.reclaim(epoch)
+            if ok:
+                raise Stop(EXIT_RECLAIMED, "read-back failed: %s. %s. You hold the address again: online at epoch %s "
+                                           "with your token, and no boot read the inbox: run `orch-inbox list --dir %s` "
+                                           "and act on every pending and reconcile row (claim a reconcile item again "
+                                           "before its done), and re-arm any recorded watch you stopped for the gate. "
+                                           "Then carry on as the orchestrator, and tell your partner the model was not "
+                                           "recognised." % (detail, outcome, result, self.args.dir))
+            refused = " Going back online was refused (%s)." % result
+        raise Stop(EXIT_READBACK, "read-back failed: %s. %s.%s `reseating` stands; do not set online yourself. Tell "
+                                  "your partner." % (detail, outcome, refused))
 
 
 def validate(args):

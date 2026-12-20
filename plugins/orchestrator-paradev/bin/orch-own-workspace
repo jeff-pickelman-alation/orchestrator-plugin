@@ -8,7 +8,10 @@ updates nothing.
                      [--domain <domain>] [--wait <seconds>] [--wait-interval <seconds>] [--session <id>]
                      [--read-gap <seconds>]
 
-Candidates: the address file's `prev_terminal`, the roster file's `orchestrator` row and its newest
+Candidates: the terminal the address's `prev_session` runs in now, when the address is `online` for this session
+(`orch-roster locate`: the core's session state and Claude Code's own session registry must agree that this session
+id runs in that terminal's live process; anything less names no terminal, and a `note:` line says why, an older core
+with no `locate` verb included), the address file's `prev_terminal`, the roster file's `orchestrator` row and its newest
 `retired-terminal` row (each on its own), and, with `--continuation` and no `orchestrator` row terminal, the terminal
 named on the continuation's `- Me:` line under `## Roster`; and each earlier orchestrator's terminal on a roster
 `retired-terminal` row with `handed=` (the older path below). Each prints `predecessor <id> (<sources>): <class>`; class is `yours`, `gone`, `exited`, `finished`,
@@ -20,8 +23,13 @@ independent paths, and a `by:` line under the class line says which:
                  When a resumed session's `Background shell command didn't finish ...` line followed the turn, a
                  `restored:` line under `by:` says so (the line is accepted; the seat was resumed by a restart).
   by: hand-over  the predecessor declared itself and the screen ends idle at the input box. ALL of these hold, each
-                 read fresh in this run: the candidate is the address's `prev_terminal` (the continuation's Me line
-                 alone is not enough: it is copied by hand and goes stale); the address is `online` and names THIS
+                 read fresh in this run: the candidate is a hand-over target (the continuation's Me line
+                 alone is not enough: it is copied by hand and goes stale). The targets are the terminal the
+                 address's `prev_session` is located to and the address's `prev_terminal`, except that after a
+                 hand-over started by hand (`handover_by: hand`: nothing showed that terminal ran the predecessor's
+                 session) `prev_terminal` is one only when it is the located terminal, and an address with no
+                 `handover_by` (written before the field) has `prev_terminal` alone. Two targets that differ and are
+                 both live take neither (both read `other`, reported). The address is `online` and names THIS
                  session's id (`--session`, default `$CLAUDE_CODE_SESSION_ID`) and its `handover_since` is under
                  an hour old (screens.HANDOVER_MAX_AGE; written once, when a new token went online over a
                  reseating, so the holder's later writes do not extend it; an address with a `prev_terminal` and no

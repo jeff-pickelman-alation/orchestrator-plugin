@@ -108,6 +108,29 @@ STUB = textwrap.dedent(r'''
 
 FORBIDDEN = ("close", "send", "update", "create")
 
+# `orch-roster` on PATH ahead of the real one: `locate` answers from locate.json ({session: [exit, stdout]}) and logs
+# to locate.log; every other verb, and `locate` with no locate.json, runs the real core command.
+ROSTER_STUB = textwrap.dedent(r'''
+    #!/usr/bin/env python3
+    import json, os, sys
+    d = os.environ["STUB_DIR"]
+    args = sys.argv[1:]
+    answers = os.path.join(d, "locate.json")
+    if args[:1] == ["locate"] and os.path.exists(answers):
+        with open(os.path.join(d, "locate.log"), "a") as fh:
+            fh.write(json.dumps(args) + "\n")
+        sid = args[args.index("--session") + 1]
+        with open(answers) as fh:
+            code, out = json.load(fh).get(sid, [1, "unlocated no state file for that session"])
+        if code == 2:
+            sys.stderr.write(out + "\n")
+        else:
+            print(out)
+        sys.exit(code)
+    real = os.environ["STUB_REAL_ROSTER"]
+    os.execv(sys.executable, [sys.executable, real] + args)
+''').lstrip()
+
 
 def screen_text(name, path):
     with open(os.path.join(SCREENS, name), encoding="utf-8") as fh:
@@ -164,12 +187,17 @@ class OwnCase(unittest.TestCase):
         with open(path, "w") as fh:
             fh.write(STUB)
         os.chmod(path, 0o755)
+        roster = os.path.join(self.stub, "orch-roster")
+        with open(roster, "w") as fh:
+            fh.write(ROSTER_STUB)
+        os.chmod(roster, 0o755)
         self.dir = os.path.join(self.tmp, "records")
         os.mkdir(self.dir)
         self.cont = os.path.join(self.tmp, "CONTINUATION.md")
         self.env = dict(os.environ, HOME=self.tmp, CLAUDE_CONFIG_DIR=os.path.join(self.tmp, "cfg"), STUB_DIR=self.stub,
                         PATH=os.pathsep.join([self.stub, CORE_BIN, os.environ.get("PATH", "")]),
-                        SUPERSET_WORKSPACE_ID=WS, SUPERSET_TERMINAL_ID=OWN, TZ=TZ_DEFAULT)
+                        SUPERSET_WORKSPACE_ID=WS, SUPERSET_TERMINAL_ID=OWN, TZ=TZ_DEFAULT,
+                        STUB_REAL_ROSTER=os.path.join(CORE_BIN, "orch-roster"))
         self.env.pop("CLAUDE_CODE_SESSION_ID", None)  # the hand-over path opts in with an explicit session
         self.write_continuation()
         self.now = None
@@ -188,26 +216,37 @@ class OwnCase(unittest.TestCase):
         with open(self.cont, "w", encoding="utf-8") as fh:
             fh.write(text)
 
-    address_dirs = {}  # prev -> a records dir holding the address the CLI wrote for it (removed at exit)
+    address_dirs = {}  # (prev, by) -> a records dir holding the address the CLI wrote for it (removed at exit)
 
-    def build_address(self, prev):
+    def build_address(self, prev, by="command"):
         if prev:
             # a real hand-over: a predecessor goes reseating naming its terminal, then this token goes online over it
-            # (the one write that stamps handover_since)
+            # (the one write that stamps handover_since). `by` "command" is orch-reseat's reseating (it carries a
+            # launch, so the hand-over records `handover_by: command`), "hand" the human path's, None an address
+            # written before `handover_by` existed (the line is removed).
             cli = [sys.executable, os.path.join(CORE_BIN, "orch-inbox"), "address", "set", "--dir", self.dir]
+            reseat = cli + ["--token", "x" * 32, "--epoch", "1", "--state", "reseating", "--bound-minutes", "20",
+                            "--prev-terminal", prev] + (["--launching"] if by == "command" else [])
             for argv in (cli + ["--token", "x" * 32, "--epoch", "0", "--state", "online", "--name", "example-0"],
-                         cli + ["--token", "x" * 32, "--epoch", "1", "--state", "reseating", "--bound-minutes", "20",
-                                "--prev-terminal", prev],
+                         reseat,
                          cli + ["--token", "t" * 32, "--epoch", "1", "--state", "online", "--name", "example-1"]):
-                proc = subprocess.run(argv, capture_output=True, text=True, env=self.env)
+                proc = subprocess.run(argv, capture_output=True, text=True,
+                                      env=dict(self.env, ORCH_LAUNCH_NONCE="n" * 32))
                 self.assertEqual(proc.returncode, 0, proc.stderr)
+            path = os.path.join(self.dir, "ORCHESTRATOR")
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertIn("handover_by: %s" % (by or "hand"), text)
+            if by is None:
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write("\n".join(l for l in text.split("\n") if not l.startswith("handover_by:")))
         else:
             argv = [sys.executable, os.path.join(CORE_BIN, "orch-inbox"), "address", "set", "--dir", self.dir,
                     "--token", "t" * 32, "--epoch", "0", "--state", "online", "--name", "example-1"]
             self.assertEqual(subprocess.run(argv, capture_output=True, text=True, env=self.env).returncode, 0)
 
     def world(self, prev=PREV, panes=None, sessions=None, reads=None, me=None, name="example-orchestrator",
-              tags="example", since=SINCE, state="online", handover_since="follow"):
+              tags="example", since=SINCE, state="online", handover_since="follow", by="command"):
         self.put("workspaces.json", [{"id": WS, "name": name, "tags": tags, "worktreePath": self.tmp}])
         self.put("panes.json", panes if panes is not None else
                  layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)]]))
@@ -217,12 +256,12 @@ class OwnCase(unittest.TestCase):
         shutil.rmtree(self.dir)
         # The address the CLI writes is the same for a given `prev` (the callers below overwrite `since:`, `state:` and
         # `handover_since:` themselves), so the three `orch-inbox` runs happen once per `prev` and later worlds copy it.
-        cached = OwnCase.address_dirs.get(prev)
+        cached = OwnCase.address_dirs.get((prev, by))
         if cached is None:
             os.mkdir(self.dir)
-            self.build_address(prev)
+            self.build_address(prev, by)
             holder = tempfile.mkdtemp(prefix="own-address-")
-            cached = OwnCase.address_dirs[prev] = os.path.join(holder, "records")
+            cached = OwnCase.address_dirs[(prev, by)] = os.path.join(holder, "records")
             shutil.copytree(self.dir, cached)
         else:
             shutil.copytree(cached, self.dir)
@@ -1487,14 +1526,22 @@ class OwnCase(unittest.TestCase):
 
     # --- the feedback survey in the strict path, and the hand-over path ---
 
-    def hand_world(self, session=SESS, screens_by_tid=None, **kw):
-        """A world whose address names `session` (the successor's session id). `reads` default: PREV on the UNKNOWN
+    def hand_world(self, session=SESS, screens_by_tid=None, prev_session=None, locate=None, **kw):
+        """A world whose address names `session` (the successor's session id) and `prev_session`, with `locate`
+        ({session: [exit, stdout]}) the stub `orch-roster locate`'s answers. `reads` default: PREV on the UNKNOWN
         screen, which the strict path reads `other`, so only the hand-over path can close it."""
         reads = kw.pop("reads", None)
         self.world(reads=reads if reads is not None else {PREV: [self.unknown_screen()]}, **kw)
-        if session is not None:
-            with open(os.path.join(self.dir, "ORCHESTRATOR"), "a", encoding="utf-8") as fh:
+        with open(os.path.join(self.dir, "ORCHESTRATOR"), "a", encoding="utf-8") as fh:
+            if session is not None:
                 fh.write("\nsession: %s" % session)
+            if prev_session is not None:
+                fh.write("\nprev_session: %s" % prev_session)
+        for name in ("locate.json", "locate.log"):
+            if os.path.exists(os.path.join(self.stub, name)):
+                os.remove(os.path.join(self.stub, name))
+        if locate is not None:
+            self.put("locate.json", locate)
 
     def unknown_screen(self, base="finished.txt", extra="⏺ A harness line this classifier has never seen"):
         """`base` with one unknown line directly above the first rule: the strict path reads it `other`."""
@@ -2586,6 +2633,148 @@ class OwnCase(unittest.TestCase):
         cls, prompt, reason = screens.classify(idle, None, SINCE_EPOCH)
         self.assertEqual((cls, prompt), ("other", None))
         self.assertIn("--continuation", reason)
+
+    # the predecessor located by the address's prev_session (`orch-roster locate`)
+
+    PREV_SESS = "aaaaaaaa-5555-4555-8555-000000000009"
+    LOCATED = "address prev_session (located)"
+    BOTH = "  by: hand-over (prev_terminal, located by prev_session, address online for this session)"
+    BY_LOCATED = "  by: hand-over (located by prev_session, address online for this session)"
+
+    def located_at(self, tid):
+        return {self.PREV_SESS: [0, "located %s" % tid]}
+
+    def locate_calls(self):
+        path = os.path.join(self.stub, "locate.log")
+        if not os.path.exists(path):
+            return []
+        with open(path) as fh:
+            return [json.loads(l) for l in fh if l.strip()]
+
+    def test_hand_handover_closes_the_prev_terminal_only_when_located_there(self):
+        """A human-path hand-over (`handover_by: hand`): its prev_terminal was never shown to run the predecessor's
+        session, so it is closed by hand-over only when `locate` names it."""
+        self.hand_world(by="hand", prev_session=self.PREV_SESS, locate=self.located_at(PREV))
+        lines = self.out(self.hand())
+        block = self.pred_lines(lines)
+        self.assertIn(self.LOCATED, block[0])
+        self.assertIn("address prev_terminal", block[0])
+        self.assertTrue(block[0].endswith(": finished"), block)
+        self.assertIn(self.BOTH, block)
+        self.assert_has_close(block)
+        self.assertEqual(self.locate_calls(), [["locate", "--session", self.PREV_SESS]])
+
+    def test_hand_handover_unlocated_keeps_the_prev_terminal_to_the_strict_path(self):
+        """Planted (a)-(c): `locate` says unlocated (a /clear moved the registry's session, the process is gone, a
+        second entry names it): the prev_terminal stays `other`, no close, and the note names why."""
+        self.hand_world(by="hand", prev_session=self.PREV_SESS,
+                        locate={self.PREV_SESS: [1, "unlocated its process 4242 is gone"]})
+        lines = self.out(self.hand())
+        self.assert_hand_refuses(lines, "started by hand")
+        self.assertIn("note: the address's prev_session %s was not located to a terminal (its process 4242 is gone)"
+                      % self.PREV_SESS, lines)
+        self.assertNotIn(self.LOCATED, self.pred_lines(lines)[0])
+        # control: a command hand-over with the same unlocated answer still closes by prev_terminal
+        self.hand_world(by="command", prev_session=self.PREV_SESS,
+                        locate={self.PREV_SESS: [1, "unlocated its process 4242 is gone"]})
+        self.setUp_reset()
+        self.assert_hand_closes(self.out(self.hand()))
+
+    def test_hand_handover_closes_the_located_terminal_not_the_recorded_one(self):
+        """The successor was started by hand in another terminal than the one recorded: the located one is the
+        predecessor and closes; the recorded prev_terminal is no hand-over target."""
+        sess = [session(OWN), session(PREV), session(ME)]
+        self.hand_world(by="hand", prev_session=self.PREV_SESS, locate=self.located_at(ME), sessions=sess,
+                        panes=layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)], [("pane-me", ME)]]),
+                        reads={PREV: [self.unknown_screen()], ME: [self.unknown_screen()]})
+        lines = self.out(self.hand())
+        block = self.pred_lines(lines, ME)
+        self.assertEqual(block[0], "predecessor %s (%s): finished" % (ME, self.LOCATED))
+        self.assertIn(self.BY_LOCATED, block)
+        self.assert_has_close(block, "pane-me")
+        self.assert_hand_refuses(lines, "not a hand-over target")
+
+    def test_two_live_targets_take_neither(self):
+        """A command hand-over whose prev_terminal and located terminal differ and are both live: which one ran the
+        predecessor is not known, so neither is closed by hand-over and both are reported."""
+        sess = [session(OWN), session(PREV), session(ME)]
+        world = dict(prev_session=self.PREV_SESS, locate=self.located_at(ME), sessions=sess,
+                     panes=layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)], [("pane-me", ME)]]),
+                     reads={PREV: [self.unknown_screen()], ME: [self.unknown_screen()]})
+        self.hand_world(**world)
+        lines = self.out(self.hand())
+        for tid in (PREV, ME):
+            block = self.assert_hand_refuses(lines, "two live terminals", tid=tid)
+            self.assertIn("  -> report it to your partner; never close it, never message it", block)
+        # control: the located terminal exited, so the prev_terminal is the one live target and closes
+        world["sessions"] = [session(OWN), session(PREV), session(ME, exited=True)]
+        self.hand_world(**world)
+        self.setUp_reset()
+        lines = self.out(self.hand())
+        self.assert_hand_closes(lines)
+        self.assertTrue(self.pred_lines(lines, ME)[0].endswith(": exited"))
+
+    def test_no_locate_when_the_address_names_another_session(self):
+        """Planted (d): the address is not this session's, so its prev_session is not this session's predecessor:
+        `locate` is not asked and nothing is added."""
+        self.hand_world(session=OTHER_SESS, by="hand", prev_session=self.PREV_SESS, locate=self.located_at(PREV))
+        lines = self.out(self.hand())
+        self.assertEqual(self.locate_calls(), [])
+        self.assertNotIn(self.LOCATED, self.pred_lines(lines)[0])
+        self.assert_hand_refuses(lines, "another session")
+
+    def test_no_locate_for_a_prev_session_that_is_this_session(self):
+        self.hand_world(by="hand", prev_session=SESS, locate={SESS: [0, "located %s" % PREV]})
+        self.out(self.hand())
+        self.assertEqual(self.locate_calls(), [])
+
+    def test_located_terminal_outside_the_own_workspace_is_gone(self):
+        """Planted (e): `locate` names a terminal the own workspace does not list: `gone`, nothing to close."""
+        self.hand_world(by="hand", prev_session=self.PREV_SESS, locate=self.located_at(ME))
+        lines = self.out(self.hand())
+        block = self.pred_lines(lines, ME)
+        self.assertEqual(block[0], "predecessor %s (%s): gone" % (ME, self.LOCATED))
+        self.assertIn("  -> already gone: nothing to close", block)
+        self.assertFalse([l for l in block if "close:" in l], block)
+        self.assert_hand_refuses(lines, "not a hand-over target")
+
+    def test_locate_from_an_older_core_adds_nothing(self):
+        """An older core has no `locate` verb (exit 2): one note naming why, no candidate; a command hand-over still
+        closes by prev_terminal."""
+        self.hand_world(prev_session=self.PREV_SESS,
+                        locate={self.PREV_SESS: [2, "orch-roster: error: invalid choice: 'locate'"]})
+        lines = self.out(self.hand())
+        notes = [l for l in lines if l.startswith("note: the address's prev_session")]
+        self.assertEqual(len(notes), 1, lines)
+        self.assertIn("exit 2", notes[0])
+        self.assertIn("older than the locate verb", notes[0])
+        self.assert_hand_closes(lines)
+
+    def test_locate_output_that_is_no_terminal_id_adds_nothing(self):
+        self.hand_world(by="hand", prev_session=self.PREV_SESS, locate={self.PREV_SESS: [0, "located $(rm -rf x)"]})
+        lines = self.out(self.hand())
+        self.assertTrue([l for l in lines if l.startswith("note: the address's prev_session") and "not a terminal id" in l], lines)
+        self.assert_hand_refuses(lines, "started by hand")
+
+    def test_running_located_candidate_gets_the_rerun_line(self):
+        sess = [session(OWN), session(PREV), session(ME)]
+        self.hand_world(by="hand", prev_session=self.PREV_SESS, locate=self.located_at(ME), sessions=sess,
+                        panes=layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)], [("pane-me", ME)]]),
+                        reads={PREV: [self.unknown_screen()], ME: [self.screen("running.txt")]})
+        block = self.pred_lines(self.out(self.hand()), ME)
+        self.assertTrue(block[0].endswith(": running"), block)
+        self.assertIn(self.RERUN_LINE, block)
+
+    def test_address_from_before_handover_by_keeps_the_prev_terminal_alone(self):
+        """No `handover_by` (an older core wrote the hand-over): today's rule, the prev_terminal is the one target;
+        a located terminal elsewhere is a candidate for the strict path only."""
+        sess = [session(OWN), session(PREV), session(ME)]
+        self.hand_world(by=None, prev_session=self.PREV_SESS, locate=self.located_at(ME), sessions=sess,
+                        panes=layout([[(PANE_OWN, OWN)], [(PANE_PREV, PREV)], [("pane-me", ME)]]),
+                        reads={PREV: [self.unknown_screen()], ME: [self.unknown_screen()]})
+        lines = self.out(self.hand())
+        self.assert_hand_closes(lines)
+        self.assert_hand_refuses(lines, "not a hand-over target", tid=ME)
 
 
 def _drop_cached_addresses():

@@ -161,6 +161,18 @@ effort's address names decide its `check:` line. That read is best effort: a `Se
 `Notification`: unvalidated, not hooked. `StopFailure` for a real usage limit: unvalidated (it never fired in the probe
 sessions).
 
+### Claude Code's session registry (probed on Claude Code 2.1.353)
+
+Claude Code itself keeps `$CLAUDE_CONFIG_DIR/sessions/<pid>.json` per live process: `pid`, `procStart` (the `ps`
+lstart form, in UTC) and `sessionId`, with a `<pid>.key` file beside it. Probed in a throwaway workspace: a `/clear`
+rewrites `sessionId` in the same file (same pid, same `procStart`); `/exit` removes the file while the backend still
+lists the terminal (a shell now). So the registry names the session a live process runs now, which the hook-written
+state cannot: after a successor's boot unmarks the predecessor, the hook no longer records a later `/clear` there.
+Same leaf folder name as the plugin's `<plugin data dir>/sessions/`, a different folder. `orch-roster locate` joins
+the two: the state file gives the terminal, pid and start; the registry must name that pid, start (within 2 s) and
+session id, and no other entry the id. The registry's format is Claude Code's own and undocumented: a change to it
+makes `locate` answer `unlocated`, never a wrong terminal.
+
 Unvalidated: a session launched by a backend's agent command (`agents create`) was not probed, because it cannot carry
 the probe plugin; it is checked after install by reading a real seat's state file `marker`. `Notification`:
 unvalidated, not hooked. `StopFailure` for a real usage limit: unvalidated (it never fired in the probe sessions).

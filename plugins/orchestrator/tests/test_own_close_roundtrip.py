@@ -76,6 +76,22 @@ class RoundTrip(OwnCase):
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         self.assertTrue(proc.stdout.startswith("refused:"), proc.stdout)
 
+    def test_a_located_hand_handover_is_allowed_by_orch_close_and_refused_once_unlocated(self):
+        """A human-path hand-over's prev_terminal, located by the address's prev_session: the close line passes the
+        guard (it reads the same candidates through `predecessor_classes`). With `locate` answering unlocated the same
+        line is refused: the guard does not close on the recorded terminal alone."""
+        self.hand_world(by="hand", prev_session=self.PREV_SESS, locate=self.located_at(PREV))
+        line = self.close_lines(self.out(self.hand()))[0]
+        self.assertIn("--pane %s" % PANE_PREV, line)
+        self.dry_run(line + " --read-gap 0")
+        self.put("locate.json", {self.PREV_SESS: [1, "unlocated its process 4242 is gone"]})
+        self.setUp_reset()
+        argv = shlex.split(line.replace("<yours>", TOKEN))[1:]
+        proc = subprocess.run([sys.executable, ORCH_CLOSE] + argv + ["--dry-run", "--read-gap", "0"],
+                              capture_output=True, text=True, env=self.env)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertTrue(proc.stdout.startswith("refused:"), proc.stdout)
+
     def test_a_line_naming_another_workspace_is_refused(self):
         """The control: the dry run is not a rubber stamp. The same line with the workspace changed is refused."""
         self.world(reads={PREV: [self.screen("finished.txt")]})

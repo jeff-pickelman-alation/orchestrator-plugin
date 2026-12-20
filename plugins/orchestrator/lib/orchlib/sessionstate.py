@@ -245,7 +245,7 @@ def _build(prior, payload, env, at, event, found):
     if isinstance(payload.get("cwd"), str):
         state["cwd"] = sanitise(payload["cwd"], 512)
 
-    terminal = sanitise(env.get("SUPERSET_TERMINAL_ID") or env.get("PARADEV_TERMINAL_ID") or "", 128) or None
+    terminal = sanitise(config.backend_terminal(env) or "", 128) or None
     before = list(prior.get("terminals_before", []))
     old = prior.get("terminal")
     if terminal and old and old != terminal:
@@ -396,7 +396,12 @@ def process_started(state):
     """When the session's Claude process started, in seconds since the epoch: its `pid_start` (`ps -o lstart=` under
     PS's `LC_ALL=C TZ=UTC`, as `record` wrote it at the last SessionStart), or None when the state has none or it does
     not parse. Whole seconds: `lstart` drops the fraction."""
-    value = state.get("pid_start") if isinstance(state, dict) else None
+    return lstart_seconds(state.get("pid_start") if isinstance(state, dict) else None)
+
+
+def lstart_seconds(value):
+    """A `ps -o lstart=` string read as UTC (`Fri Dec 18 22:38:41 2026`), in seconds since the epoch, or None when it
+    is not text or does not parse. The form `record` writes and Claude Code's session registry keeps (`procStart`)."""
     if not isinstance(value, str):
         return None
     try:

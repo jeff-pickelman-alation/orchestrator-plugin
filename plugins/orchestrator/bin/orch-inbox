@@ -16,10 +16,25 @@
                                             --token it adds `holder: yes|no`: whether <t> is the token on the address
   address set --token <t> --epoch <expected> --state online|reseating|closed
               [--name n] [--ref r] [--session s] [--bound-minutes m] [--prev-terminal id] [--reopen]
+              [--human-clear] [--launching] [--reclaim]
                                             compare-and-swap on the epoch; a new token going online increments it,
                                             must pass --name, and drops the old ref unless it passes its own; the
-                                            holder can't go back online from reseating (exit 3). --session is the
-                                            Claude Code session id (one token); a new holder passing none drops it.
+                                            holder can't go back online from reseating (exit 3), except by
+                                            --reclaim. --session is the Claude Code session id (one token); a new
+                                            holder passing none drops it. `reseating` with no --prev-terminal
+                                            records the session's own backend terminal ($SUPERSET_TERMINAL_ID, else
+                                            $PARADEV_TERMINAL_ID), so a successor started by hand can close it. When
+                                            the policy grants reseat-self and orchestrator-reseat is installed, a
+                                            `reseating` with none of --launching, --prev-terminal, --human-clear is
+                                            refused (exit 3): use orch-reseat; --human-clear is for a /clear your
+                                            partner said they will do. A `get` prints `launch: yes` and
+                                            `handover_by: command|hand` when on file.
+                                            --launching and --reclaim are orch-reseat's own flags, never a by-hand
+                                            step: each reads a nonce from $ORCH_LAUNCH_NONCE. --launching marks the
+                                            reseating as one a command launched a successor for (refused over one
+                                            already marked); --reclaim (with --state online, --token and --epoch only)
+                                            takes the holder back online at the next epoch, once that command closed
+                                            the successor it launched.
                                             `closed` (the holder, from online) is refused while an item is pending
                                             or claimed and not done, or an answered question is not acted on.
                                             Nothing leaves `closed` except a new token going online with --reopen
@@ -73,7 +88,7 @@ if sys.argv[1:3] == ["waiting", "hook-sync"]:
     sys.stderr.write(_err)
     sys.exit(_code)
 
-from orchlib import address, bootrows, cliargs, config, inbox, notify, pluginupdate, seatreg, seatwait
+from orchlib import address, bootrows, cliargs, config, inbox, notify, pluginupdate, seamhint, seatreg, seatwait
 
 EXIT_MISSING = 1
 EXIT_BAD = 2
@@ -123,9 +138,11 @@ def cmd_get(args):
     print("state: %s" % (addr["state"] or "unknown"))
     # The fencing token is never printed: every seat runs `get` before a send, and only a holder needs the token.
     for key in ("ref", "epoch", "since", "bound_minutes", "prev_terminal", "session",
-                "handover_since", "closed_session", "prev_session"):
+                "handover_since", "handover_by", "closed_session", "prev_session"):
         if addr.get(key) is not None and not (key == "epoch" and addr["legacy"]):
             print("%s: %s" % (key, addr[key]))
+    if addr.get("launch"):
+        print("launch: yes")  # never the hash: like the token's, it is compared only by the command that holds the nonce
     for key, value in addr["extra"]:
         print("%s: %s" % (key, value))
     if addr["legacy"]:
@@ -152,20 +169,41 @@ def cmd_find(args):
     return 0 if matches else EXIT_MISSING
 
 
+def launch_nonce(flag, wanted):
+    """The nonce `--launching`/`--reclaim` read from the environment (never argv), or None when the flag is absent."""
+    if not wanted:
+        return None
+    nonce = os.environ.get(address.LAUNCH_NONCE_VAR)
+    if not nonce:
+        raise address.BadInput("%s reads its nonce from $%s, which is unset: it is orch-reseat's own flag, never a "
+                               "by-hand step" % (flag, address.LAUNCH_NONCE_VAR))
+    return nonce
+
+
 def cmd_set(args):
+    records = cliargs.records_dir(args.dir)
+    launching = launch_nonce("--launching", args.launching)
+    reclaim = launch_nonce("--reclaim", args.reclaim)
+    if args.human_clear and args.state != "reseating":
+        raise address.BadInput("--human-clear goes with --state reseating only")
     if args.state == "closed":
         given = [flag for flag, value in (("--name", args.name), ("--ref", args.ref), ("--session", args.session),
                                           ("--prev-terminal", args.prev_terminal), ("--reopen", args.reopen or None),
-                                          ("--bound-minutes", args.bound_minutes))
+                                          ("--bound-minutes", args.bound_minutes), ("--launching", launching),
+                                          ("--reclaim", reclaim))
                  if value is not None]
         if given:
             raise address.BadInput("--state closed takes only --token and --epoch (not %s)" % ", ".join(given))
-        new = inbox.close_address(cliargs.records_dir(args.dir), args.token, args.epoch)
+        new = inbox.close_address(records, args.token, args.epoch)
     else:
+        prev_terminal = args.prev_terminal
+        if args.state == "reseating":
+            prev_terminal = seamhint.reseating_prev_terminal(os.environ, address.read(records), prev_terminal,
+                                                             launching, args.human_clear)
         new = address.set_state(
-            cliargs.records_dir(args.dir), token=args.token, expected_epoch=args.epoch, state=args.state, name=args.name,
-            bound_minutes=args.bound_minutes, prev_terminal=args.prev_terminal, ref=args.ref,
-            session=args.session, reopen=args.reopen,
+            records, token=args.token, expected_epoch=args.epoch, state=args.state, name=args.name,
+            bound_minutes=args.bound_minutes, prev_terminal=prev_terminal, ref=args.ref,
+            session=args.session, reopen=args.reopen, launching=launching, reclaim=reclaim,
         )
     print("epoch: %d" % new["epoch"])
     print("state: %s" % new["state"])
@@ -256,6 +294,12 @@ def parser():
     p.add_argument("--prev-terminal")
     p.add_argument("--reopen", action="store_true",
                    help="go online over a closed address (a new token, the epoch +1): the partner's call only")
+    p.add_argument("--human-clear", action="store_true",
+                   help="reseating for a /clear by your partner although the policy grants reseat-self: their word only")
+    p.add_argument("--launching", action="store_true",
+                   help="orch-reseat's own: mark this reseating as launched by the command (nonce from the environment)")
+    p.add_argument("--reclaim", action="store_true",
+                   help="orch-reseat's own: online again after it closed its successor (nonce from the environment)")
     p = add("find", cmd_find, parent=addr, needs_dir=False)
     p.add_argument("--session", required=True, help="the Claude Code session id to look for")
     p.add_argument("--root", help="the records root to scan (default: the policy's records-root)")

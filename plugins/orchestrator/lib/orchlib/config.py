@@ -26,6 +26,12 @@ def config_dir(env):
     return env.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
 
 
+def backend_terminal(env):
+    """The workspace backend's terminal id this process runs in ($SUPERSET_TERMINAL_ID, else $PARADEV_TERMINAL_ID), or
+    None outside one. The one order every reader of the variable uses."""
+    return env.get("SUPERSET_TERMINAL_ID") or env.get("PARADEV_TERMINAL_ID") or None
+
+
 def own_session(flag, env):
     """The session a command acts for: `$CLAUDE_CODE_SESSION_ID` when it is set, else `flag` (None when neither is).
     Raises ValueError when both are set and differ. A command pre-allowed by an allow rule runs with no prompt, so a

@@ -249,11 +249,17 @@ TOK=$(env PATH="$CORE/bin:$PATH" orch-inbox token)
 env PATH="$CORE/bin:$PATH" orch-inbox address set --dir "$REC" --token "$TOK" --epoch 0 --state online --name acceptance >/dev/null 2>&1
 env PATH="$CORE/bin:$PATH" orch-continuation-lint --kind orchestrator --print-template | sed 's/<[^>]*>/none/g' > "$WORK/continuation.md"
 check "the continuation template lints clean once filled in" 0 env PATH="$CORE/bin:$PATH" orch-continuation-lint --kind orchestrator "$WORK/continuation.md"
-env PATH="$CORE/bin:$PDX/bin:$PATH" orch-reseat --dir "$REC" --workspace ws-none --agent claude --model claude-sonnet-5-5 \
-    --prompt-file "$WORK/continuation.md" --token "$TOK" --no-background-tasks --terminal term-none --dry-run \
-    --no-model-check > "$WORK/dry.out" 2>&1
+# The dry run runs the real run's whole gate, which needs `superset` on PATH (exit 2 without it, as the real run). A
+# stand-in that records any call goes first on PATH: the dry run must find it and never run it.
+mkdir -p "$WORK/stub-bin"
+printf '#!/bin/sh\necho "$@" >> "%s/superset-called"\nexit 99\n' "$WORK" > "$WORK/stub-bin/superset"
+chmod +x "$WORK/stub-bin/superset"
+env PATH="$WORK/stub-bin:$CORE/bin:$PDX/bin:$PATH" orch-reseat --dir "$REC" --workspace ws-none --agent claude \
+    --model claude-sonnet-5-5 --prompt-file "$WORK/continuation.md" --token "$TOK" --no-background-tasks \
+    --terminal term-none --dry-run --no-model-check > "$WORK/dry.out" 2>&1
 rc=$?
 [ "$rc" -eq 0 ] && pass "orch-reseat --dry-run runs from the cache" || fail "orch-reseat --dry-run runs from the cache" "exit $rc: $(head -c 300 "$WORK/dry.out")"
+[ ! -e "$WORK/superset-called" ] && pass "the dry run never runs superset" || fail "the dry run never runs superset" "called with: $(head -c 200 "$WORK/superset-called")"
 contains "the dry run prints the launch command and launches none" "$WORK/dry.out" "superset agents create"
 contains "the dry run says the model check was skipped, so the gate never reaches a real launcher" "$WORK/dry.out" "model check: not run (--no-model-check)"
 contains "the dry run reads the default bound from the installed manifest" "$WORK/dry.out" "--bound-minutes 20"

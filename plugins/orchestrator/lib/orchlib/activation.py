@@ -562,7 +562,7 @@ def identity(env, payload, prior_state):
     """What a session says about itself: terminal ids (its own, and a prior state's, for a seat resumed across an
     update or restarted in a new terminal), its backend workspace id, working directories, whether it runs in a
     backend terminal and whether it is headless (`sdk-*` entrypoint)."""
-    own = env.get("SUPERSET_TERMINAL_ID") or env.get("PARADEV_TERMINAL_ID") or ""
+    own = config.backend_terminal(env) or ""
     terminals = {own} if own else set()
     cwds = [payload.get("cwd")] if isinstance(payload.get("cwd"), str) else []
     if isinstance(prior_state, dict):

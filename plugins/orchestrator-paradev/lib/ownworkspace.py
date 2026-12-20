@@ -57,36 +57,83 @@ def since_epoch(fields):
         return None, "no hand-over time on the address (since: %r is absent or unreadable)" % fields.get("since")
 
 
-def handover_state(fields, session_id, now=None):
-    """(prev_terminal, None) when the hand-over path's ADDRESS conditions hold on this read, else (None, why not): the
-    address is `online`, names this session, carries a `prev_terminal`, and has a readable `handover_since` (the time a
-    new token went online over a reseating) under screens.HANDOVER_MAX_AGE old. The age is the hand-over's, never
+def handover_state(fields, session_id, now=None, located=None):
+    """([target terminals], None) when the hand-over path's ADDRESS conditions hold on this read, else ([], why not):
+    the address is `online`, names this session, names a target, and has a readable `handover_since` (the time a new
+    token went online over a reseating) under screens.HANDOVER_MAX_AGE old. The age is the hand-over's, never
     `since`'s: the holder's own writes move `since`. A `prev_terminal` with no `handover_since` is an address written
-    before that field, so the path does not apply. The screen conditions are `Reader.hand_over`'s."""
+    before that field, so the path does not apply. The screen conditions are `Reader.hand_over`'s.
+
+    The targets: `located` (the terminal `orch-roster locate` names for the address's `prev_session`: positively the
+    predecessor's session) and the address's `prev_terminal`. A `handover_by: hand` hand-over was started by hand, so
+    its `prev_terminal` was never shown to run the predecessor's session: it is a target only when it is the located
+    terminal. An address with no `handover_by` (written before the field) keeps the `prev_terminal` alone."""
     if not session_id:
-        return None, "off: this session's id is unknown ($CLAUDE_CODE_SESSION_ID is unset and no --session)"
+        return [], "off: this session's id is unknown ($CLAUDE_CODE_SESSION_ID is unset and no --session)"
     state = fields.get("state")
     if state != "online":
-        return None, "off: the address state is %s, not online (the successor has not come online)" % (state or "unknown")
+        return [], "off: the address state is %s, not online (the successor has not come online)" % (state or "unknown")
     held = fields.get("session")
     if not held:
-        return None, "off: the address names no session id, so it cannot be shown to be this session's"
+        return [], "off: the address names no session id, so it cannot be shown to be this session's"
     if held != session_id:
-        return None, "off: the address names another session (%s), not this one (%s)" % (held, session_id)
-    if not fields.get("prev_terminal"):
-        return None, "off: the address names no prev_terminal"
+        return [], "off: the address names another session (%s), not this one (%s)" % (held, session_id)
+    prev, by = fields.get("prev_terminal"), fields.get("handover_by")
+    if by is None:
+        targets = [prev] if prev else []
+    else:
+        targets = [located] if located else []
+        if prev and prev != located and by != "hand":
+            targets.append(prev)
+    if not targets:
+        if by == "hand" and prev:
+            return [], ("off: the successor was started by hand (handover_by: hand), so the address's prev_terminal is "
+                        "taken only when its prev_session is located to it, and it was not")
+        return [], "off: the address names no prev_terminal and its prev_session was not located to a terminal"
     if not fields.get("handover_since"):
-        return None, ("off: the address records no hand-over time (no handover_since: an address written before that "
-                      "field, or not a hand-over); only the strict screen path applies")
+        return [], ("off: the address records no hand-over time (no handover_since: an address written before that "
+                    "field, or not a hand-over); only the strict screen path applies")
     try:
         since = calendar.timegm(time.strptime(fields["handover_since"], "%Y-%m-%dT%H:%M:%SZ"))
     except ValueError:
-        return None, "off: no hand-over time on the address (handover_since: %r is unreadable)" % fields["handover_since"]
+        return [], "off: no hand-over time on the address (handover_since: %r is unreadable)" % fields["handover_since"]
     age = (time.time() if now is None else now) - since
     if age >= screens.HANDOVER_MAX_AGE:
-        return None, "off: the hand-over was %d minutes ago; the hand-over path holds under %d minutes" % (
+        return [], "off: the hand-over was %d minutes ago; the hand-over path holds under %d minutes" % (
             age // 60, screens.HANDOVER_MAX_AGE // 60)
-    return fields["prev_terminal"], None
+    return targets, None
+
+
+LOCATED_LABEL = "address prev_session (located)"
+
+
+def locate_prev(address, session_id):
+    """(terminal or None, note or None): the terminal the address's `prev_session` runs in now, by
+    `orch-roster locate` (the core's read of its own session state and Claude Code's session registry), asked only
+    when the address is `online` for this session and names a different `prev_session`. Anything short of a
+    `located <terminal>` line on exit 0 (unlocated, an older core with no `locate` verb, a failed run) names no
+    terminal, and the note says why."""
+    prev = address.get("prev_session")
+    if (address.get("state") != "online" or not session_id or address.get("session") != session_id or not prev
+            or prev == session_id):
+        return None, None
+    head = "note: the address's prev_session %s was not located to a terminal" % prev
+    try:
+        proc = paradevws.run(["orch-roster", "locate", "--session", prev])
+    except (OSError, Stop) as exc:
+        return None, "%s (orch-roster could not be run: %s)" % (head, exc)
+    out = (proc.stdout or "").strip().splitlines()
+    first = out[0].strip() if out else ""
+    if proc.returncode == 0 and first.startswith("located "):
+        tid = first[len("located "):].strip()
+        if re.fullmatch(UUID, tid):
+            return tid, None
+        return None, "%s (orch-roster locate printed %r, not a terminal id)" % (head, first[:80])
+    if proc.returncode == 1 and first.startswith("unlocated "):
+        return None, "%s (%s)" % (head, first[len("unlocated "):][:200])
+    why = ((proc.stderr or "").strip().splitlines() or [first or "no output"])[-1][:200]
+    return None, "%s (orch-roster locate exit %s: %s; a core older than the locate verb cannot locate it)" % (
+        head, proc.returncode, why)
 
 
 def me_terminal(path):
@@ -156,19 +203,33 @@ def named_elsewhere(records, tid):
     return proc.returncode not in (0, 1) or any(l.startswith("match ") for l in (proc.stdout or "").splitlines())
 
 
-def candidate_list(records, address, continuation, own=None, older=None):
+def candidate_list(records, address, continuation, own=None, older=None, session_id=None, located=None):
     """The predecessor candidates, [[terminal, [sources]]], and the notes to print: `closeguard.predecessors` over the
     roster, with the continuation's Me line read only when it can matter (a continuation given, no `orchestrator`
     row terminal), then the older orchestrators' terminals (`closeguard.older_predecessors`: a `handed=` trail row). The
-    `older` dict, when given, is filled with {terminal: of=} for the ones the older path may judge."""
+    `older` dict, when given, is filled with {terminal: of=} for the ones the older path may judge. With `session_id`,
+    the terminal the address's `prev_session` is located to (`locate_prev`) is a candidate too, and the `located`
+    list, when given, receives it (or None)."""
     rows, note = roster_rows(records)
     notes = [note] if note else []
+    tid, located_note = locate_prev(address, session_id)
+    if located_note:
+        notes.append(located_note)
+    if located is not None:
+        located.append(tid)
     me = None
     if continuation is not None and not any(kind == "orchestrator" and row.get("terminal") for kind, row in rows):
         me, me_note = me_terminal(continuation)
         if me_note:
             notes.append(me_note)
     candidates = closeguard.predecessors(rows, address, me)
+    if tid:
+        for cand in candidates:
+            if cand[0] == tid:
+                cand[1].insert(0, LOCATED_LABEL)
+                break
+        else:
+            candidates.insert(0, [tid, [LOCATED_LABEL]])
     found, left_out = closeguard.older_predecessors(rows, address, own)
     for tid in sorted(found):
         if named_elsewhere(records, tid):
@@ -196,12 +257,13 @@ def predecessor_classes(records, wid, own, continuation, session_id, read_gap=3.
     address = address_fields(records)
     listing = paradevws.panes_listing(wid)
     reader = Reader(wid, own, continuation, None, None, clock_override(), session_id, read_gap)
+    older, located = {}, []
+    candidates, _ = candidate_list(records, address, continuation, own, older, session_id, located)
+    reader.older = older
+    reader.located = located[0]
     reader.use_address(address)
     reader.pane_agents = agent_states(listing)
     sessions = reader.sessions()
-    older = {}
-    candidates, _ = candidate_list(records, address, continuation, own, older)
-    reader.older = older
     return dict((tid, reader.classify(tid, sessions)[0]) for tid, _ in candidates if only is None or tid in only)
 
 
@@ -242,7 +304,8 @@ class Reader:
         self.pane_agents = {}   # terminal id -> the agent state of each pane showing it (`agent_states`)
         self.older = {}         # terminal -> of=: the older orchestrators' terminals the older path may judge
         self.state_fields = {}  # the address as last read, for the older path's two address conditions
-        self.hand_prev = None   # the address's prev_terminal while the hand-over path holds, else None
+        self.located = None     # the terminal the address's prev_session is located to (`locate_prev`), else None
+        self.hand_targets = []  # the hand-over path's target terminals while it holds (`handover_state`), else []
         self.hand_off = "the address has not been read"
 
     def use_address(self, fields):
@@ -250,19 +313,35 @@ class Reader:
         fresh read after a wait."""
         self.since, self.no_since = since_epoch(fields)
         self.state_fields = fields
-        self.hand_prev, self.hand_off = handover_state(fields, self.session_id, self.now)
+        self.hand_targets, self.hand_off = handover_state(fields, self.session_id, self.now, self.located)
 
     def read_text(self, tid):
         return paradevws.read_text(self.workspace, tid)
 
-    def hand_over(self, tid, text):
+    def hand_by(self, tid):
+        """The `by:` text of a hand-over close of `tid`: what made it a target."""
+        named = []
+        if tid == self.state_fields.get("prev_terminal"):
+            named.append("prev_terminal")
+        if tid == self.located:
+            named.append("located by prev_session")
+        return "hand-over (%s, address online for this session)" % ", ".join(named)
+
+    def hand_over(self, tid, text, sessions=None):
         """(class, note) for a screen the strict path read `other`: `finished` when the hand-over path closes it,
         `running` when the screen is live or changed between two reads, else `other` with the `hand-over:` note
-        saying why not."""
-        if self.hand_prev is None:
+        saying why not. Two targets that differ and are both live (`sessions`: listed, not exited) take neither: which
+        one ran the predecessor is then not known."""
+        if not self.hand_targets:
             return "other", self.hand_off
-        if tid != self.hand_prev:
-            return "other", "this terminal is not the address's prev_terminal (it came from the roster or the continuation's Me line)"
+        if tid not in self.hand_targets:
+            return "other", ("this terminal is not a hand-over target (the address's prev_terminal or the terminal its "
+                             "prev_session is located to): it came from the roster or the continuation's Me line")
+        rival = [t for t in self.hand_targets if t != tid and t in (sessions or {}) and not sessions[t].get("exited")]
+        if rival:
+            return "other", ("two live terminals are hand-over targets, %s and %s (the address's prev_terminal and the "
+                             "terminal its prev_session is located to): neither is closed by hand-over; report both" % (
+                                 tid, rival[0]))
         lines = screens.lines_of(text)
         if screens.is_running_wide(lines):
             return "running", None
@@ -422,7 +501,7 @@ class Reader:
         cls, prompt, reason = screens.classify(text, self.continuation, self.since, self.no_since, self.now)
         by, note = ("screen" if cls == "finished" else None), None
         if cls == "other":
-            cls, note = self.hand_over(tid, text)
+            cls, note = self.hand_over(tid, text, sessions)
             older = tid in self.older and cls == "other"
             if older:
                 cls, note = self.older_hand_over(tid, text)
@@ -431,7 +510,7 @@ class Reader:
                     by = "older orchestrator (roster handed= row, of=%s; screen idle, agent idle)" % of_label(
                         self.older[tid])
                 else:
-                    by = "hand-over (prev_terminal, address online for this session)"
+                    by = self.hand_by(tid)
                 if note == "degraded":
                     by += "; %s, accepted on corroboration" % screens.RULES_GONE
                 prompt = "empty" if screens.is_blank(screens.prompt_text(screens.lines_of(text))) else "has text"
@@ -477,11 +556,12 @@ def run(args):
     session_id = args.session or os.environ.get("CLAUDE_CODE_SESSION_ID") or None
     address = address_fields(records)
     reader = Reader(wid, own, args.continuation, None, None, clock_override(), session_id, args.read_gap)
+    located = []
+    candidates, notes = candidate_list(records, address, args.continuation, own, reader.older, session_id, located)
+    reader.located = located[0]
     reader.use_address(address)
     reader.pane_agents = agent_states(listing)
     sessions = reader.sessions()
-
-    candidates, notes = candidate_list(records, address, args.continuation, own, reader.older)
 
     if args.continuation is None and (candidates or address.get("handover_since")):
         notes.append("note: no --continuation: the screen path is off; pass it if this session was started from one")
@@ -598,7 +678,7 @@ def run(args):
                     print("  hand-over: %s" % session["_note"])
                 for line in above_rule(text):
                     print("    |%s" % line)
-            if cls == "running" and "address prev_terminal" in srcs:
+            if cls == "running" and ("address prev_terminal" in srcs or LOCATED_LABEL in srcs):
                 print(RERUN)
             else:
                 print(REPORT_NEXT)

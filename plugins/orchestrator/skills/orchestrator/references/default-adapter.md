@@ -18,12 +18,16 @@ can clear a session.
   clearing, because the in-session model switch rewrites the global default.
 - **Replacing yourself:** **first decide how.** With a backend preset that launches sessions and a `reseat-self`
   grant in the policy, this section doesn't apply: use `orchestrator-reseat`, and don't set `reseating` yourself
-  (`orch-reseat` writes it after its gate, and the token that wrote `reseating` never returns to `online`). Otherwise
-  your partner clears you. In order:
+  (`orch-reseat` writes it after its gate, and the token that wrote `reseating` returns to `online` only through
+  `orch-reseat`'s own exit 6). With that grant, the plain `reseating` write below is refused (exit 3, naming
+  `orch-reseat`) unless you pass `--human-clear`, which says your partner will `/clear` this pane; one already written
+  by mistake is finished with `orch-reseat --finish-human-path` (`orchestrator-reseat` § Is self-re-seat authorised?).
+  Otherwise your partner clears you. In order:
   1. If you keep an address file (`orchestrator` § The inbox and the address file), set `reseating` first, so a seat
      doesn't misread silence as a dead orchestrator: `orch-inbox address set --dir <records> --token <yours> --epoch
-     <current> --state reseating --bound-minutes <how long the clear may take>`. From here on, act on nothing: your
-     claims are refused anyway.
+     <current> --state reseating --bound-minutes <how long the clear may take>`. It records your session's own
+     backend terminal as `prev_terminal` when the environment names one, so a successor started by hand in another
+     terminal finds it. From here on, act on nothing: your claims are refused anyway.
   2. Write your continuation after your last `done`, lint it with `--kind orchestrator`, and re-read it cold.
   3. Record your pointer: `orch-resume-pointer set --cwd <your project root> --data-dir "${CLAUDE_PLUGIN_DATA}" <path>`.
      It refuses a root of `/`, `$HOME` or a folder above `$HOME`; there, record none and your partner pastes the path.

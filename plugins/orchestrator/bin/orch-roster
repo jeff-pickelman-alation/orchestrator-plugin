@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """orch-roster <command> --dir <records>
 orch-roster find --terminal <id> | --workspace <id> [--root <dir>] [--except <records>]
+orch-roster locate --session <id> [--data-dir <dir>]
 
 The roster file (`<records>/roster`): which seat is where. Every write runs under the records lock.
 
@@ -8,7 +9,8 @@ The roster file (`<records>/roster`): which seat is where. Every write runs unde
   show                           the file as parsed and re-rendered
   me --name <n> [--terminal <id>] [--workspace <id>] [--pane <id>]   (a changed terminal without --pane drops pane=)
                                  write the orchestrator row (a changed terminal leaves a retired-terminal row, with
-                                 `handed=<now>` only when it was the address's prev_terminal: a hand-over).
+                                 `handed=<now>` only when it was the address's prev_terminal: a hand-over, and
+                                 not one the address records as `handover_by: hand`).
                                  Refused (exit 3) while the address is closed and --workspace would add or change
                                  the row's workspace=; an empty --workspace is bad input
   add <name> from=<f> [key=value ...]
@@ -24,6 +26,14 @@ The roster file (`<records>/roster`): which seat is where. Every write runs unde
                                  `match <folder>` and `skipped <folder>: <why>` lines (a skip never ends the scan),
                                  else `none` first. --except leaves the caller's own folder out (by realpath).
                                  Exit 0 a match; 1 none (and no root); 2 bad input
+  locate --session <id> [--data-dir <dir>]
+                                 the backend terminal that runs the Claude Code session now, positively identified
+                                 (read-only; needs no --dir): the plugin's session state names the terminal and its
+                                 Claude process, the process is alive with the same start, Claude Code's registry
+                                 (`$CLAUDE_CONFIG_DIR/sessions/<pid>.json`) says that process runs this session now,
+                                 and no other registry entry names it. Prints `located <terminal>` (exit 0) or
+                                 `unlocated <why>` (exit 1); 2 bad input or no data dir found. --data-dir is the core
+                                 plugin's data dir (default $CLAUDE_PLUGIN_DATA, else the installed layout's)
   retire <name> [archived=<iso|now>]
                                  the seat row becomes a retired row; the seat's waiting entry (`waiting/<from>`,
                                  `orch-mark --dir --from`) goes in the same locked edit
@@ -42,7 +52,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, cliargs, notify, roster, seatwait
+from orchlib import address, cliargs, notify, pointer, procs, roster, seatwait, sessionlocate, sessionstate
 
 
 class Usage(Exception):
@@ -88,6 +98,9 @@ def build_parser():
     which.add_argument("--workspace")
     p.add_argument("--root")
     p.add_argument("--except", dest="except_records")
+    p = verb(sub, "locate", allow_abbrev=False)
+    p.add_argument("--session", required=True)
+    p.add_argument("--data-dir")
     for name in ("add", "set"):
         p = verb(sub, name)
         p.add_argument("name")
@@ -121,7 +134,7 @@ def edit(records, args):
                 if getattr(args, flag) == "":
                     raise Usage("--%s must not be empty" % flag)
             roster.refuse_workspace_on_closed(records, r, args.workspace)
-            roster.me(r, args.name, args.terminal, args.workspace, args.pane, roster.address_prev_terminal(records))
+            roster.me(r, args.name, args.terminal, args.workspace, args.pane, *roster.address_handover(records))
         elif cmd == "add":
             fields = kv(args.fields)
             roster.add(r, args.name, fields)
@@ -187,6 +200,19 @@ def find(args):
     return 0 if matches else 1
 
 
+def locate(args):
+    """`locate`'s output and exit code (the line is the contract `orch-own-workspace` reads)."""
+    if not sessionstate.is_session_id(args.session):
+        raise Usage("--session must be a Claude Code session id, found %r" % args.session)
+    data_dir = pointer.data_dir_for(args.data_dir, os.environ, os.path.realpath(__file__))
+    if not data_dir:
+        raise Usage("cannot find the plugin data dir; pass --data-dir <dir>")
+    verdict, detail = sessionlocate.locate(data_dir, sessionlocate.registry_dir(os.environ), args.session,
+                                           procs.snapshot())
+    print("%s %s" % (verdict, detail))
+    return 0 if verdict == "located" else 1
+
+
 def main(argv=None):
     args = build_parser().parse_args(argv)
     records = args.dir
@@ -198,6 +224,8 @@ def main(argv=None):
             records = after[0]
         if args.cmd == "find":
             return find(args)
+        if args.cmd == "locate":
+            return locate(args)
         if records is None:
             raise Usage("--dir is required")
         if args.cmd in ("check", "show"):

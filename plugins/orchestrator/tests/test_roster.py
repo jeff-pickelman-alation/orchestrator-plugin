@@ -409,8 +409,9 @@ class CliTests(Records):
         # `orchestrator` stays the first row, so the retired-terminal row follows it
         self.assertEqual(self.get().splitlines()[1], "retired-terminal terminal=T1 of=old")
 
-    def put_address(self, prev_terminal):
+    def put_address(self, prev_terminal, handover_by=None):
         lines = ["orch", "state: online"] + (["prev_terminal: %s" % prev_terminal] if prev_terminal else [])
+        lines += ["handover_by: %s" % handover_by] if handover_by else []
         with open(os.path.join(self.dir, "ORCHESTRATOR"), "w", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
 
@@ -421,6 +422,32 @@ class CliTests(Records):
         row = roster.read(self.dir).retired_terminals[0]
         self.assertEqual((row["terminal"], row["of"]), ("T1", "old"))
         self.assertRegex(row["handed"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_me_stamps_handed_only_after_a_hand_over_a_command_made(self):
+        # a human-path reseating records the outgoing pane as prev_terminal, but a successor started by hand was never
+        # shown to have replaced that pane (it may be the same pane after a /clear): no `handed=` for a `hand` one
+        for by, stamped in (("command", True), ("hand", False), (None, True)):
+            with self.subTest(handover_by=by):
+                self.put("orchestrator name=old terminal=T1\n")
+                self.put_address("T1", by)
+                self.assertEqual(self.run_cli("me", "--name", "new", "--terminal", "T2").returncode, 0)
+                row = roster.read(self.dir).retired_terminals[0]
+                self.assertEqual((row["terminal"], row["of"]), ("T1", "old"))
+                self.assertEqual("handed" in row, stamped, row)
+
+    def test_me_without_terminal_keeps_the_row_after_a_hand_over_started_by_hand(self):
+        # the human path records its own pane as prev_terminal and a /clear leaves the successor in it: `me` with no
+        # --terminal must not retire that live pane. Control: after a command's hand-over the stored terminal is the
+        # predecessor's, which the re-seat closed, so it is dropped and retired.
+        for by, kept in (("hand", True), ("command", False)):
+            with self.subTest(handover_by=by):
+                self.put("orchestrator name=old terminal=T1 pane=P1\n")
+                self.put_address("T1", by)
+                self.assertEqual(self.run_cli("me", "--name", "new").returncode, 0)
+                r = roster.read(self.dir)
+                self.assertEqual(r.orchestrator.get("terminal") == "T1", kept, r.orchestrator)
+                self.assertEqual(r.orchestrator.get("pane") == "P1", kept, r.orchestrator)
+                self.assertEqual(bool(r.retired_terminals), not kept, r.retired_terminals)
 
     def test_me_does_not_stamp_a_terminal_the_address_does_not_name(self):
         # the guessed-id case: `me` takes any --terminal, so only the address's prev_terminal proves a hand-over

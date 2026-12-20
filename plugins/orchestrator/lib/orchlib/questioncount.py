@@ -26,7 +26,7 @@ STAMP_NAME = "footer-seen"
 STAMP_REFRESH_SECONDS = 60
 # Mirrors address.KNOWN_KEYS and address.STATES (a test holds them equal).
 KNOWN_KEYS = ("state", "ref", "token", "epoch", "since", "bound_minutes", "prev_terminal", "session",
-              "handover_since", "closed_session", "prev_session")
+              "handover_since", "closed_session", "prev_session", "launch", "handover_by")
 STATES = ("online", "reseating", "closed")
 SEP = " · "
 NAME_MAX = 40  # a domain name the footer prints: a folder name, capped so one long name cannot push the rest off

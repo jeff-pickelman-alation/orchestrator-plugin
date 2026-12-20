@@ -811,8 +811,8 @@ the rushed continuation that omits the dead ends; deciding early makes a clean b
   continuation and tell your partner. It doesn't mean "clear now": clear at the next boundary that leaves nothing for
   a successor to re-derive. **Decide first how you will be replaced.** If a backend preset that launches sessions is
   present and the policy grants `reseat-self`, use `orchestrator-reseat` and never write `reseating` yourself:
-  `orch-reseat` writes it after its own gate. Only otherwise take the human path (`references/default-adapter.md`
-  § Default adapter).
+  `orch-reseat` writes it after its own gate (the plain `reseating` write is refused there). Only otherwise take the
+  human path (`references/default-adapter.md` § Default adapter).
 - **Answering "should I clear?" from your state:**
 
   | State | Answer |
@@ -1086,7 +1086,7 @@ permanent document becomes a false rule.
 | Assuming a re-briefed seat holds tacit knowledge | It knows only its brief |
 | Restating a seat's report in your own prose | Two copies drift. One canonical home per fact; cite the path |
 | Letting your own text become the bloat | Put standing constraints in one file and cite it; per-dispatch boilerplate and prose ledgers cost more than the reads they avoid. An edit to that file reaches a running seat only by message: list the running seats and tell each, or record which started before the edit |
-| Setting `reseating` by hand, then trying `orch-reseat` | `orch-reseat` is refused: it needs `online`, and nothing goes back to `online` after `reseating`. Choose the fork first (§ Planning the clear) |
+| Setting `reseating` by hand, then trying `orch-reseat` | Plain `orch-reseat` is refused: it needs `online`. A by-hand `reseating` that no session was started for is finished with `orch-reseat --finish-human-path` (the backend's reseat skill), and nothing goes back to `online` after `reseating` except that command's own exit 6. Choose the fork first (§ Planning the clear) |
 | Acting on a seat's message before `orch-inbox claim` succeeds | The message is a doorbell. Without the claim, two holders can act on one report across a hand-over, and a refused claim is your signal to stop |
 | Handing a ready PR over in prose ("waiting on your merge it") | No question lists it and the footer never shows it; a successor inherits the prose and repeats it (§ Merging and readiness) |
 | Ending a turn on a list of your own next steps | Nothing wakes you unless a seat or a background task of yours is in flight; the effort stalls until the partner notices (§ Merging and readiness) |

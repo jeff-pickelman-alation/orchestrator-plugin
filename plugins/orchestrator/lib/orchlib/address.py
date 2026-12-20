@@ -6,7 +6,7 @@
     state: online|reseating|closed
     ref: <the session's ref, so a send goes to `<name> [<ref>]`, never to whoever holds the bare name now>
     token: sha256:<64 hex: SHA-256 of the holder's token, never the token itself>
-    epoch: <integer, +1 each time a new token goes online>
+    epoch: <integer, +1 each time a new token goes online, and on the reclaim>
     since: <UTC ISO 8601, when this state was written>
     bound_minutes: <how long a reseating may stand before seats escalate>
     prev_terminal: <the terminal a successor closes>
@@ -14,6 +14,8 @@
     handover_since: <UTC ISO 8601, when a new token went online over a reseating: the hand-over's own time>
     closed_session: <the session id of the holder that closed the effort, kept after `session` is dropped>
     prev_session: <the session id of the holder a new token replaced, beside `prev_terminal`>
+    launch: sha256:<64 hex: SHA-256 of a per-run nonce: a command launched, or is launching, a successor for this reseating>
+    handover_by: <command|hand: whether the reseating a new token went online over carried a `launch`>
 
 The file holds only a hash of the fencing token, because seats read it before every send and the token must never
 reach one. `is_holder` is the one place a presented token is compared with the stored value. A stored value without
@@ -49,10 +51,32 @@ pane: no footer or claim reads that key, they read `session`), and nothing leave
 `online` with `reopen` (the partner's call), which increments the epoch like any new holder and drops
 `closed_session`. One value, not a list.
 
+`launch` marks a `reseating` written by a command that launches the successor itself (`orch-reseat`): it is the hash of
+a nonce that only that command's run holds, passed in the environment (`LAUNCH_NONCE_VAR`) and never printed (`get`
+prints `launch: yes`). It is written only by a `reseating` set with `launching`, which is refused over an address that
+already carries one (a successor may be booting: nobody launches again), and it is kept by every other `reseating` set
+over it (a by-hand set cannot erase the fence). Only `online` drops it: a new token going online (the hand-over, which
+then records `handover_by: command`; over a reseating with no `launch`, `handover_by: hand`), or the reclaim.
+
+The reclaim is the one way a holder goes back `online` from `reseating`: `online` with `reclaim` and the same nonce,
+by the holder's token, at the current epoch, while the address is `reseating` and carries `launch`. The command uses
+it only after it closed the one successor it launched and read the address still `reseating` at that epoch. It writes
+`online` at the NEXT epoch with the same token (a `orch-boot` of the closed successor that read the old epoch is then
+refused as stale), drops `launch` and `prev_terminal`, and leaves `session`, `handover_since`, `handover_by` and
+`prev_session` as they were. Every other way back to `online` from `reseating` stays refused.
+
+`handover_by` is written beside `handover_since` by the hand-over write and dropped where that is dropped. A `hand`
+hand-over (a human-path reseating: the successor was started by hand) is one where the address's `prev_terminal` was
+never shown to run the predecessor's session, so `orch-own-workspace` closes it by hand-over only when it is positively
+identified by that session, and `orch-roster me` marks no `handed=` row for it. An address with `handover_since` and no
+`handover_by` was written before the field.
+
 `prev_session` is the outgoing holder's session id, kept beside `prev_terminal` so the close guard still names a
-predecessor that ran nothing while it held the address. It is written by one write only: a new token going `online`
-whose outgoing `session` is set and differs from the incoming one. A second boot in the same session, a reopen (the
-outgoing holder is none on a closed address) and a first write leave it as it was. One id is kept: a successor's own
+predecessor that ran nothing while it held the address. It is written by a new token going `online`: over a
+`reseating` it is always set, to the outgoing `session`, or to none when that holder named no session or the same one
+(an earlier hand-over's id is never left to name the wrong predecessor); over any other state only when the outgoing
+`session` is set and differs from the incoming one. A second boot in the same session, a reopen (the outgoing holder
+is none on a closed address) and a first write leave it as it was. One id is kept: a successor's own
 re-boot with a new token replaces its predecessor's, and a reopen leaves the session that closed the effort named by
 nothing. An older core carries both keys as unknown keys and keeps them on every write (`extra`), so its reopen or
 hand-over leaves a stale id.
@@ -77,7 +101,10 @@ FILE_NAME = "ORCHESTRATOR"
 LOCK_NAME = "ORCHESTRATOR.lock"
 STATES = ("online", "reseating", "closed")
 KNOWN_KEYS = ("state", "ref", "token", "epoch", "since", "bound_minutes", "prev_terminal", "session",
-              "handover_since", "closed_session", "prev_session")
+              "handover_since", "closed_session", "prev_session", "launch", "handover_by")
+# The environment variable that carries a launch nonce to `address set` (`--launching`, `--reclaim`): never argv, so it
+# is in no process listing, and never printed.
+LAUNCH_NONCE_VAR = "ORCH_LAUNCH_NONCE"
 
 
 class Refused(Exception):
@@ -203,6 +230,8 @@ def parse(text):
         "handover_since": fields.get("handover_since") or None,
         "closed_session": fields.get("closed_session") or None,
         "prev_session": fields.get("prev_session") or None,
+        "launch": fields.get("launch") or None,
+        "handover_by": fields.get("handover_by") or None,
         "extra": extra,
         "legacy": token is None,
     }
@@ -253,7 +282,7 @@ def check_session(value):
 
 
 def set_state(records, token, expected_epoch, state, name=None, bound_minutes=None, prev_terminal=None, now=None,
-              ref=None, session=None, reopen=False):
+              ref=None, session=None, reopen=False, launching=None, reclaim=None):
     """Compare-and-swap on the epoch, under the exclusive records lock. Returns the new address; raises Refused or
     BadInput. `closed` is set only through `inbox.close_address`, which checks what is left to process under the same
     lock; here it is BadInput. The rules are `set_state_locked`'s."""
@@ -262,7 +291,8 @@ def set_state(records, token, expected_epoch, state, name=None, bound_minutes=No
                        "checks that nothing is left to process")
     with locked(records):
         return set_state_locked(records, token, expected_epoch, state, name=name, bound_minutes=bound_minutes,
-                                prev_terminal=prev_terminal, now=now, ref=ref, session=session, reopen=reopen)
+                                prev_terminal=prev_terminal, now=now, ref=ref, session=session, reopen=reopen,
+                                launching=launching, reclaim=reclaim)
 
 
 def closed_line(records, addr):
@@ -281,7 +311,7 @@ def closed_refusal(addr):
 
 
 def set_state_locked(records, token, expected_epoch, state, name=None, bound_minutes=None, prev_terminal=None,
-                     now=None, ref=None, session=None, reopen=False, before_write=None):
+                     now=None, ref=None, session=None, reopen=False, before_write=None, launching=None, reclaim=None):
     """`set_state`'s body; the caller holds the exclusive records lock (a second `locked` here would block on it).
 
     - Any set on a `closed` address is refused (cause `closed`, ahead of a stale epoch), except `online` with
@@ -294,7 +324,10 @@ def set_state_locked(records, token, expected_epoch, state, name=None, bound_min
       write.
     - `online` with a new token makes that token the holder and increments the epoch. `online` with the holder's
       own token keeps the epoch, and is refused while the address is `reseating`: once reseating is written a
-      successor may be booting, so neither the old session nor one that reused its token may go back online.
+      successor may be booting, so neither the old session nor one that reused its token may go back online. The one
+      exception is `reclaim` (`_reclaim`).
+    - `launching` (a nonce) on a `reseating` set stores its hash as `launch`; refused (cause `launch-held`) over an
+      address that already carries one. A `reseating` set without it keeps a `launch` already on file.
     """
     token = _single_line("token", token)
     name = _single_line("name", name)
@@ -307,6 +340,17 @@ def set_state_locked(records, token, expected_epoch, state, name=None, bound_min
         raise BadInput("bound_minutes must be a positive integer")
     if reopen and state != "online":
         raise BadInput("--reopen goes with --state online only")
+    launching = _nonce("launching", launching)
+    reclaim = _nonce("reclaim", reclaim)
+    if launching is not None and state != "reseating":
+        raise BadInput("--launching goes with --state reseating only")
+    if reclaim is not None:
+        given = [flag for flag, value in (("--name", name), ("--ref", ref), ("--session", session),
+                                          ("--prev-terminal", prev_terminal), ("--bound-minutes", bound_minutes),
+                                          ("--reopen", reopen or None)) if value is not None]
+        if state != "online" or given:
+            raise BadInput("--reclaim goes with --state online, --token and --epoch only%s"
+                           % (" (not %s)" % ", ".join(given) if given else ""))
     current = read(records)
     current_state = current["state"] if current else None
     holder = current["token"] if current else None
@@ -324,10 +368,21 @@ def set_state_locked(records, token, expected_epoch, state, name=None, bound_min
     if expected_epoch != current_epoch:
         raise Refused("stale epoch: expected %d, the address is at %d" % (expected_epoch, current_epoch),
                       cause="stale-epoch")
+    if reclaim is not None:
+        return _reclaim(records, current, token, reclaim, now, before_write)
     new = dict(current) if current else {"name": None, "extra": []}
     if state == "reseating":
         if holder is None or not is_current:
             raise Refused("only the current holder can set reseating", cause="not-holder")
+        if current_state == "reseating" and current.get("launch"):
+            if launching is not None:
+                raise Refused("this reseating carries a launch: a successor a command launched may still be booting, "
+                              "so nothing launches again", cause="launch-held")
+            # kept: the fence stays for the life of this reseating, whatever a later set passes
+        else:
+            new["launch"] = None
+        if launching is not None:
+            new["launch"] = token_hash(launching)
         bound = bound_minutes if bound_minutes is not None else new.get("bound_minutes")
         if bound is None:
             raise BadInput("reseating needs --bound-minutes (none is on file)")
@@ -382,11 +437,19 @@ def set_state_locked(records, token, expected_epoch, state, name=None, bound_min
     if state == "online" and reopen:
         new["closed_session"] = None
     if state == "online" and not is_current:
-        if outgoing is not None and outgoing != session:
+        if current_state == "reseating":
+            # a hand-over always names this reseating's holder, or nobody: an earlier hand-over's id left here would
+            # point orch-own-workspace at an orchestrator that is not this successor's predecessor
+            new["prev_session"] = outgoing if outgoing != session else None
+        elif outgoing is not None and outgoing != session:
             new["prev_session"] = outgoing  # otherwise the old value stays: a re-boot or a reopen is no hand-over
         # the hand-over's own time: stamped only by a new token going online over a reseating, dropped (with
         # prev_terminal) by one going online over anything else; no other write touches it
         new["handover_since"] = at if current_state == "reseating" else None
+        new["handover_by"] = (("command" if current.get("launch") else "hand") if current_state == "reseating"
+                              else None)
+    if state != "reseating":
+        new["launch"] = None  # only a reseating carries a launch
     if before_write is not None:
         before_write()
     new.update({"state": state, "token": token_hash(token), "epoch": epoch, "since": at, "legacy": False})
@@ -403,6 +466,39 @@ def case_variant_only(folder, name):
         return name not in os.listdir(folder)
     except OSError:
         return False
+
+
+def _nonce(label, value):
+    """A launch nonce as given (`launching`, `reclaim`): None, or one non-empty line with no spaces."""
+    value = _single_line(label, value)
+    if value is not None and any(c.isspace() for c in value):
+        raise BadInput("the %s nonce must be one token with no spaces" % label)
+    return value
+
+
+def _reclaim(records, current, token, nonce, now, before_write):
+    """`online` again for the holder of a `reseating` that a command launched for, after that command closed its
+    successor: refused unless the token holds the address, the address is `reseating`, and its `launch` is this
+    nonce's hash (the caller has already checked the epoch). Writes the next epoch, same token; drops `launch` and
+    `prev_terminal`; everything else stays."""
+    if current is None or current.get("token") is None:
+        raise Refused("no tokened address to reclaim", cause="no-address")
+    if not is_holder(current, token):
+        raise Refused("token is not the current holder's (epoch %d)" % current["epoch"], cause="not-holder")
+    if current["state"] != "reseating":
+        raise Refused("the address is %s, not reseating: only a reseating is reclaimed" % (current["state"] or
+                                                                                         "unknown"), cause="no-launch")
+    stored = current.get("launch")
+    if not stored or not hmac.compare_digest(stored.encode("utf-8"), token_hash(nonce).encode("utf-8")):
+        raise Refused("this reseating carries no launch of this run: only the command that launched the successor, "
+                      "after closing it, reclaims online", cause="no-launch")
+    new = dict(current)
+    new.update({"state": "online", "token": token_hash(token), "epoch": current["epoch"] + 1, "since": stamp(now),
+                "launch": None, "prev_terminal": None, "legacy": False})
+    if before_write is not None:
+        before_write()
+    _write_atomic(records, new)
+    return new
 
 
 def find_session(root, session_id):

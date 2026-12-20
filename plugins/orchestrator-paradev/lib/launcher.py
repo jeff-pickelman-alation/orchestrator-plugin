@@ -39,12 +39,12 @@ CANNOT = ("cannot check the model: %s. Nothing was written. Only when this says 
           "could not be read, and only with a name you know the launcher takes, pass --no-model-check")
 
 
-def run(cmd, timeout=None, failed=EXIT_BAD, stands=None):
-    """Run `cmd`. A command that can't start stops with `failed`, and `stands` (a sentence or None) is appended to the
-    message: once something is written or launched, that is the caller's state line, never bad input. A timeout
-    returns exit 124 with the limit on stderr."""
+def run(cmd, timeout=None, failed=EXIT_BAD, stands=None, env=None):
+    """Run `cmd` (in `env` when given, else this process's environment). A command that can't start stops with
+    `failed`, and `stands` (a sentence or None) is appended to the message: once something is written or launched, that
+    is the caller's state line, never bad input. A timeout returns exit 124 with the limit on stderr."""
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
     except OSError as exc:
         raise Stop(failed, "could not run %s: %s.%s" % (cmd[0], exc, " " + stands if stands else ""))
     except subprocess.TimeoutExpired:

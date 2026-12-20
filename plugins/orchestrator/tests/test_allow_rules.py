@@ -367,7 +367,8 @@ class RosterVerbTests(unittest.TestCase):
     def test_only_the_read_verbs_are_allowed(self):
         allowed = sorted(e for e in ar.PLUGIN_SAFE if e.startswith("roster"))
         self.assertEqual(allowed, ["roster check", "roster find", "roster show"])
-        self.assertEqual(sorted(ar.ROSTER_WRITES), sorted(e for e in ar.PLUGIN_RISKY if e.startswith("roster")))
+        self.assertEqual(sorted(ar.ROSTER_WRITES + ("roster locate",)),
+                         sorted(e for e in ar.PLUGIN_RISKY if e.startswith("roster")))
 
     def test_every_verb_the_bin_has_is_a_read_or_a_write(self):
         path = glob.glob(os.path.join(PLUGINS, "*", "bin", "orch-roster"))[0]

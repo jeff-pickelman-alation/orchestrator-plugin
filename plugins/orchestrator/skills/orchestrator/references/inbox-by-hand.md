@@ -16,7 +16,8 @@ own workspace): `orch-boot` prints it as a `->` line, and a by-hand boot has no 
 ## The address file's lines
 
 The address file is line-oriented: your bare session name on line 1, `state: online`, `reseating` or `closed` on line 2,
-then `ref`, `token`, `epoch`, `since`, `bound_minutes`, `prev_terminal`, `session` and `handover_since` lines. A seat needs the name, the
+then `ref`, `token`, `epoch`, `since`, `bound_minutes`, `prev_terminal`, `session`, `handover_since`, `handover_by`,
+`prev_session` and `launch` lines (`launch` is a hash, printed by `get` as `launch: yes`). A seat needs the name, the
 state and the ref: it sends to `<name> [<ref>]`, because a bare name can pass to a later session or be shared by two.
 The `token` line holds `sha256:` and a hash of the token, never the token (a file written by an older version may
 still hold a raw one until its holder next writes it). `orch-inbox address get` never prints that line, so a seat that runs `get` never sees it. To ask whether a token holds

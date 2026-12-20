@@ -94,7 +94,9 @@ records and settings backups forget deletes),
 `notify send` (they change who holds the address, withdraw a question, set the notification mode or message another
 session), `questions hook-sync` and `inbox waiting hook-sync` (only hooks run them: they file and answer questions
 or move a seat's waiting state for the session a payload on stdin names, and a command line can write that
-payload), `nx-lane filter` (only the lane's own process check runs it, as its child), `migrate keep` and
+payload), `nx-lane filter` (only the lane's own process check runs it, as its child), `roster locate` (it reads a
+session state file in whatever folder its data-dir flag names; the own-workspace and close commands run it as their
+child), `migrate keep` and
 `migrate unkeep` (they end or bring back a session-start notice), `resume-pointer` (setting a pointer tells the next
 session started by a /clear in that project to read a file and continue from it), `unmark` (it switches a session's
 hooks off, the Paradev close guard included; the mark command's old remove flag is now bad input naming it), and every

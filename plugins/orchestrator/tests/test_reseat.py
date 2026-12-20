@@ -31,12 +31,14 @@ RESEAT = os.environ.get("ORCH_RESEAT_UNDER_TEST") or os.path.join(PARADEV, "bin"
 MANIFEST = os.path.join(PARADEV, ".claude-plugin", "plugin.json")
 sys.path.insert(0, os.path.join(PARADEV, "lib"))
 
+import envfix
 import selfreseat
 
 EXIT_BAD = 2
 EXIT_REFUSED = 3
 EXIT_READBACK = 4
 EXIT_LAUNCH = 5
+EXIT_RECLAIMED = 6
 
 SENTINEL = "__orch_probe_invalid__"
 # The accepted list of CLI 2.0.13, as its rejection of an unknown model printed it (probed), then the test ids.
@@ -50,6 +52,9 @@ STUB = textwrap.dedent(r'''
     import json, os, subprocess, sys
     with open(os.environ["STUB_LOG"], "a") as fh:
         fh.write(json.dumps(sys.argv[1:]) + "\n")
+    if os.environ.get("ORCH_LAUNCH_NONCE"):  # the nonce is for orch-inbox alone: never the launcher or the successor
+        with open(os.environ["STUB_LOG"] + ".nonce", "a") as fh:
+            fh.write(json.dumps(sys.argv[1:]) + "\n")
     args = sys.argv[1:]
     def opt(name):
         return args[args.index(name) + 1] if name in args else None
@@ -158,6 +163,7 @@ class ReseatCase(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.config = envfix.isolate(self, self.tmp)
         self.records = os.path.join(self.tmp, "records")
         os.makedirs(self.records)
         self.address = os.path.join(self.records, "ORCHESTRATOR")
@@ -260,6 +266,44 @@ class ReseatCase(unittest.TestCase):
         with open(self.address) as fh:
             return fh.read()
 
+    def human_reseating(self):
+        """The human path's write: `reseating` with no launch (its prev_terminal is the session's own terminal)."""
+        self.inbox("address", "set", "--token", "old-token", "--epoch", "1", "--state", "reseating",
+                   "--bound-minutes", "5", "--prev-terminal", "term-old")
+
+    def launch_reseating(self):
+        """A `reseating` a command launched a successor for (`launch` on file), as an earlier orch-reseat run left it."""
+        proc = subprocess.run([sys.executable, os.path.join(CORE_BIN, "orch-inbox"), "address", "set", "--dir",
+                               self.records, "--token", "old-token", "--epoch", "1", "--state", "reseating",
+                               "--bound-minutes", "5", "--prev-terminal", "term-old", "--launching"],
+                              capture_output=True, text=True, env=dict(os.environ, ORCH_LAUNCH_NONCE="earlier-run"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def nonce_calls(self):
+        """The superset calls that saw a launch nonce in their environment (there must be none)."""
+        if not os.path.exists(self.log + ".nonce"):
+            return []
+        with open(self.log + ".nonce") as fh:
+            return [json.loads(line) for line in fh]
+
+    def fake_inbox(self, body):
+        """A fake `orch-inbox` in front of the real one: `body` runs first with `args` (argv) and `log(entry)`."""
+        fake = os.path.join(self.stubdir, "orch-inbox")
+        with open(fake, "w") as fh:
+            fh.write("#!%s\nimport json, os, subprocess, sys\nargs = sys.argv[1:]\n"
+                     "def log(entry):\n    open(%r, 'a').write(json.dumps(entry) + '\\n')\n%s\n"
+                     "sys.exit(subprocess.call([sys.executable, %r] + args))\n"
+                     % (sys.executable, os.path.join(self.tmp, "inbox.jsonl"), textwrap.dedent(body),
+                        os.path.join(CORE_BIN, "orch-inbox")))
+        os.chmod(fake, 0o755)
+
+    def inbox_log(self):
+        path = os.path.join(self.tmp, "inbox.jsonl")
+        if not os.path.exists(path):
+            return []
+        with open(path) as fh:
+            return [json.loads(line) for line in fh]
+
 
 class GateTests(ReseatCase):
     def test_dry_run_launches_nothing_writes_nothing_and_runs_the_model_check_once(self):
@@ -340,12 +384,97 @@ class GateTests(ReseatCase):
                     self.assertEqual(self.addr()["state"], "reseating")
                     self.assertEqual([c[:2] for c in self.calls()], [["agents", "create"], ["terminals", "wait"]])
 
-    def test_gate_refuses_while_reseating(self):
-        self.inbox("address", "set", "--token", "old-token", "--epoch", "1", "--state", "reseating",
-                   "--bound-minutes", "5")
+    def test_gate_refuses_a_reseating_a_command_launched_for(self):
+        # planted violation for the fence: a successor an earlier run launched may still be booting
+        self.launch_reseating()
         before = self.snapshot()
-        proc = self.reseat("--no-background-tasks", env=self.env(STUB_SUCCESSOR="1", STUB_BANNER="1"))
+        for flags in ((), ("--finish-human-path",), ("--finish-human-path", "--dry-run")):
+            with self.subTest(flags=flags):
+                proc = self.reseat("--no-background-tasks", *flags, env=self.env(STUB_SUCCESSOR="1", STUB_BANNER="1"))
+                self.assertEqual(proc.returncode, EXIT_REFUSED, proc.stderr)
+                self.assertIn("may still be booting", proc.stderr)
+                self.assertUntouched(before)
+                self.assertEqual(self.check_calls(), [])
+
+    def test_gate_refuses_a_human_path_reseating_without_the_declaration(self):
+        self.human_reseating()
+        before = self.snapshot()
+        for flags in ((), ("--dry-run",)):
+            with self.subTest(flags=flags):
+                proc = self.reseat("--no-background-tasks", *flags, env=self.env(STUB_SUCCESSOR="1", STUB_BANNER="1"))
+                self.assertEqual(proc.returncode, EXIT_REFUSED, proc.stderr)
+                self.assertIn("--finish-human-path", proc.stderr)
+                self.assertUntouched(before)
+
+    def test_finishes_a_human_path_reseating(self):
+        self.human_reseating()
+        proc = self.reseat("--no-background-tasks", "--finish-human-path",
+                           env=self.env(STUB_SUCCESSOR="1", STUB_BANNER="1"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("handed over", proc.stdout)
+        self.assertIn("Do not /clear this pane", proc.stdout)
+        with open(self.seen) as fh:
+            seen = fh.read()
+        self.assertIn("launch: yes", seen)  # the successor booted over this run's fence
+        self.assertIn("prev_terminal: term-old", seen)
+        fields = self.addr()
+        self.assertEqual((fields["state"], fields["token"], fields["handover_by"]),
+                         ("online", stored("successor-token"), "command"))
+        self.assertEqual([c[:2] for c in self.calls()][0], ["agents", "create"])
+
+    def test_dry_run_runs_the_gate_and_names_its_mode(self):
+        before = self.snapshot()
+        proc = self.reseat("--dry-run", env=self.env())  # no declaration: refused as the real run is
         self.assertEqual(proc.returncode, EXIT_REFUSED, proc.stderr)
+        self.assertIn("background", proc.stderr)
+        self.assertEqual(self.all_calls(), [])
+        proc = self.reseat("--no-background-tasks", "--dry-run", env=self.env())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("gate: ok (online)", proc.stdout)
+        self.assertIn("--launching", proc.stdout)
+        self.human_reseating()
+        before = self.snapshot()
+        proc = self.reseat("--no-background-tasks", "--dry-run", "--finish-human-path", env=self.env())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("gate: ok (finishing a human-path reseating)", proc.stdout)
+        self.assertUntouched(before)
+
+    def test_the_nonce_reaches_orch_inbox_in_the_environment_only(self):
+        self.fake_inbox("""
+            if args[:2] == ["address", "set"] and "--help" not in args:
+                log({"argv": args, "nonce": os.environ.get("ORCH_LAUNCH_NONCE")})
+            """)
+        proc = self.reseat("--no-background-tasks", env=self.env(STUB_SUCCESSOR="1", STUB_BANNER="1"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        mine = [e for e in self.inbox_log() if "old-token" in e["argv"]]
+        self.assertEqual(len(mine), 1, mine)
+        nonce = mine[0]["nonce"]
+        self.assertRegex(nonce or "", r"^[0-9a-f]{64}$")
+        self.assertIn("--launching", mine[0]["argv"])
+        self.assertNotIn(nonce, " ".join(mine[0]["argv"]))
+        self.assertNotIn(nonce, proc.stdout + proc.stderr)
+        self.assertEqual(self.nonce_calls(), [])  # never the launcher, so never the successor's environment
+
+    def test_an_older_core_gets_the_write_without_the_fence_and_cannot_finish(self):
+        self.fake_inbox("""
+            if args[:2] == ["address", "set"] and "--help" in args:
+                print("usage: orch-inbox address set [--prev-terminal PREV_TERMINAL] [--reopen]")
+                sys.exit(0)
+            if "--launching" in args or "--reclaim" in args:
+                sys.stderr.write("orch-inbox: error: unrecognized arguments\\n")
+                sys.exit(2)
+            """)
+        proc = self.reseat("--no-background-tasks", env=self.env(STUB_SUCCESSOR="1", STUB_BANNER="1"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("without the launch fence", proc.stderr)
+        self.inbox("address", "set", "--token", "successor-token", "--epoch", "2", "--state", "reseating",
+                   "--bound-minutes", "5", "--prev-terminal", "term-old")
+        os.remove(self.log)
+        before = self.snapshot()
+        proc = self.reseat("--no-background-tasks", "--finish-human-path", "--token", "successor-token",
+                           env=self.env(STUB_SUCCESSOR="1", STUB_BANNER="1"))
+        self.assertEqual(proc.returncode, EXIT_REFUSED, proc.stderr)
+        self.assertIn("update it", proc.stderr)
         self.assertUntouched(before)
 
     def test_gate_refuses_a_closed_address(self):
@@ -604,7 +733,7 @@ class CallTimeoutTests(ReseatCase):
         args = sys.argv[1:]
         real = [sys.executable, os.environ["REAL_INBOX"]] + args
         kind = None
-        if args[:2] == ["address", "set"]:
+        if args[:2] == ["address", "set"] and "--help" not in args:  # the core probe is no write
             kind = "set"
         elif args[:2] == ["address", "get"]:
             kind = "get-token" if "--token" in args else "poll"
@@ -692,6 +821,66 @@ class CallTimeoutTests(ReseatCase):
         self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
         self.assertIn("whether it landed is unknown", proc.stderr)
         self.assertEqual(self.calls(), [])
+
+    def test_finish_mode_a_timed_out_write_that_did_not_land_is_refused(self):
+        """In finish mode the address said `reseating` with this token before the write: only the launch fence tells a
+        landed write from one that did not land."""
+        self.human_reseating()
+        proc = self.run_hung("set", flags=("--finish-human-path",), HANG_TIMES="1")
+        self.assertEqual(proc.returncode, EXIT_REFUSED, proc.stderr)
+        self.assertIn("still the human path's reseating", proc.stderr)
+        self.assertNotIn("launch", self.addr())
+        self.assertEqual(self.calls(), [])
+
+    def test_finish_mode_a_timed_out_write_that_landed_continues(self):
+        self.human_reseating()
+        proc = self.run_hung("set", flags=("--finish-human-path",), HANG_AFTER_WORK="1", HANG_TIMES="1")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("handed over", proc.stdout)
+
+    COMPETING = """
+        import time
+        mark = os.path.join(os.environ["STUB_DIR"], "competed")
+        if (args[:2] == ["address", "set"] and "--state" in args and args[args.index("--state") + 1] == "reseating"
+                and not os.path.exists(mark)):
+            open(mark, "w").close()
+            def real(*more, nonce="another-run"):
+                subprocess.run([sys.executable, os.environ["REAL_INBOX"], "address", "set", "--dir",
+                                os.environ["STUB_RECORDS"], "--token", "old-token"] + list(more),
+                               env=dict(os.environ, ORCH_LAUNCH_NONCE=nonce), check=True, capture_output=True)
+            for step in json.loads(os.environ["COMPETE"]):
+                real(*step)
+            time.sleep(60)  # hangs like a write blocked on the lock: the run's call timeout ends it, not an event
+        """
+
+    def run_competed(self, *steps):
+        """The run's `reseating` write hangs after `steps` (address sets with this token, another run's launch nonce)
+        landed in its place."""
+        self.fake_inbox(self.COMPETING)
+        return self.run_hung("none", COMPETE=json.dumps([list(s) for s in steps]))
+
+    def test_a_timed_out_write_read_back_with_another_prev_terminal_is_not_taken_for_this_run(self):
+        """`reseating`, this token, this epoch and a launch on file, but for another terminal: not this run's write,
+        so whether it landed is unknown and nothing is launched."""
+        proc = self.run_competed(("--epoch", "1", "--state", "reseating", "--bound-minutes", "5", "--prev-terminal",
+                                  "term-other", "--launching"))
+        self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
+        self.assertIn("whether it landed is unknown", proc.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_timed_out_write_read_back_at_another_epoch_is_not_taken_for_this_run(self):
+        """The same terminal, token and a launch on file, but at a later epoch than the run read: not this run's
+        write."""
+        proc = self.run_competed(
+            ("--epoch", "1", "--state", "reseating", "--bound-minutes", "5", "--prev-terminal", "term-old",
+             "--launching"),
+            ("--epoch", "1", "--state", "online", "--reclaim"),
+            ("--epoch", "2", "--state", "reseating", "--bound-minutes", "5", "--prev-terminal", "term-old",
+             "--launching"))
+        self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
+        self.assertIn("whether it landed is unknown", proc.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.addr()["epoch"], "2")  # the competing writes landed, the run's did not
 
     def test_a_timed_out_poll_read_is_one_failed_poll_not_a_stop(self):
         proc = self.run_hung("poll", flags=("--online-timeout", "30"), HANG_TIMES="1")
@@ -893,12 +1082,14 @@ class ModelCheckTests(ReseatCase):
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.calls(), [])
 
-    def test_dry_run_without_superset_on_the_path_still_works_and_says_the_check_did_not_run(self):
+    def test_dry_run_without_superset_on_the_path_is_refused_as_the_real_run_is(self):
         env = self.env()
         env["PATH"] = CORE_BIN  # a controlled PATH: no `superset` (reseat() starts Python by its absolute path)
+        before = self.snapshot()
         proc = self.reseat("--no-background-tasks", "--dry-run", env=env)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("model check: not run (superset is not on PATH)", proc.stdout)
+        self.assertEqual(proc.returncode, EXIT_BAD, proc.stderr)
+        self.assertIn("command not found on PATH: superset", proc.stderr)
+        self.assertUntouched(before)
 
     def test_the_check_comes_after_the_local_validation_and_the_gate(self):
         """A bad poll, a refused gate: no launcher call at all (a session that does not hold the address should not
@@ -951,22 +1142,92 @@ class NonValidatingLauncherTests(ReseatCase):
         self.assertEqual(self.check_calls(), [])
         self.assertIn("model check: not run (launcher does not validate models: CLI 2.0.20)", proc.stdout)
 
-    def test_a_model_claude_code_does_not_recognise_closes_the_launch_and_exits_4(self):
+    def test_a_model_claude_code_does_not_recognise_closes_the_launch_and_goes_back_online(self):
         proc = self.go(STUB_SCREEN=self.UNRECOGNISED, STUB_SUCCESSOR="0")
-        self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
+        self.assertEqual(proc.returncode, EXIT_RECLAIMED, proc.stderr)
         for word in ("read-back failed: Claude Code does not recognise --model 'claude-test-model-1'",
-                     "Closed the launch term-successor", "`reseating` stands"):
+                     "Closed the launch term-successor", "You hold the address again: online at epoch 2",
+                     "run `orch-inbox list --dir %s`" % self.records, "re-arm any recorded watch"):
             self.assertIn(word, proc.stderr)
         self.assertEqual(len([c for c in self.calls() if c[:2] == ["terminals", "read"]]), 2)  # two reads in a row
         self.assertEqual(len(self.closes()), 1)
-        self.assertEqual(self.addr()["state"], "reseating")
+        fields = self.addr()
+        self.assertEqual((fields["state"], fields["epoch"], fields["token"]), ("online", "2", stored("old-token")))
+        self.assertNotIn("launch", fields)
         self.assertNotIn("Traceback", proc.stderr)
+
+    def test_finish_mode_never_goes_back_online(self):
+        # the human path's reseating was not this run's to undo: the close leaves `reseating` standing
+        self.human_reseating()
+        proc = self.go("--finish-human-path", STUB_SCREEN=self.UNRECOGNISED, STUB_SUCCESSOR="0")
+        self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
+        self.assertIn("`reseating` stands", proc.stderr)
+        self.assertIn("Do not /clear this pane", proc.stderr)
+        self.assertEqual(len(self.closes()), 1)
+        self.assertEqual(self.addr()["state"], "reseating")
+
+    def test_a_refused_reclaim_leaves_reseating_and_says_why(self):
+        # planted violation for the reclaim: the fence on file is not this run's (another nonce), so the core refuses
+        self.fake_inbox("""
+            if "--reclaim" in args:
+                os.environ["ORCH_LAUNCH_NONCE"] = "not-this-run"
+            """)
+        proc = self.go(STUB_SCREEN=self.UNRECOGNISED, STUB_SUCCESSOR="0")
+        self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
+        self.assertIn("Going back online was refused", proc.stderr)
+        self.assertIn("`reseating` stands", proc.stderr)
+        self.assertEqual(self.addr()["state"], "reseating")
 
     def test_a_close_that_fails_is_named(self):
         proc = self.go(STUB_SCREEN=self.UNRECOGNISED, STUB_SUCCESSOR="0", STUB_CLOSE="fail")
         self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
         self.assertIn("The launch term-successor could not be closed", proc.stderr)
         self.assertIn("`reseating` stands", proc.stderr)
+        self.assertEqual(self.addr()["state"], "reseating")  # no reclaim while the successor may still run
+
+    def test_no_reclaim_once_the_address_moved_after_the_close(self):
+        """The address read after the close no longer says `reseating` at the run's epoch with a launch on file: the
+        command does not try `--reclaim` (the core would refuse it too, but the attempt itself is the defect)."""
+        moved = {"epoch moved": (r"epoch: 1\n", "epoch: 9\n"), "launch gone": (r"launch: \S+\n", ""),
+                 "no longer reseating": (r"state: reseating\n", "state: closed\n")}
+        self.fake_inbox("""
+            import re
+            mark = os.environ["STUB_LOG"] + ".moved"
+            closed = os.path.exists(os.environ["STUB_LOG"]) and '"close"' in open(os.environ["STUB_LOG"]).read()
+            if closed and args[:2] == ["address", "get"] and not os.path.exists(mark):
+                open(mark, "w").close()
+                path = os.path.join(os.environ["STUB_RECORDS"], "ORCHESTRATOR")
+                text = open(path).read()
+                open(path, "w").write(re.sub(os.environ["MOVE_OLD"], os.environ["MOVE_NEW"], text, count=1))
+            log(args)
+            """)
+        for label, (old, new) in moved.items():
+            with self.subTest(label):
+                for path in (self.log, self.log + ".moved", os.path.join(self.tmp, "inbox.jsonl")):
+                    if os.path.exists(path):
+                        os.remove(path)
+                os.remove(self.address)
+                self.inbox("address", "set", "--token", "old-token", "--epoch", "0", "--state", "online",
+                           "--name", "orch-old", "--ref", "a1a1a1")
+                proc = self.go(STUB_SCREEN=self.UNRECOGNISED, STUB_SUCCESSOR="0", MOVE_OLD=old, MOVE_NEW=new)
+                self.assertTrue(os.path.exists(self.log + ".moved"), proc.stderr)
+                self.assertEqual(proc.returncode, EXIT_READBACK, proc.stderr)
+                self.assertIn("Closed the launch term-successor", proc.stderr)
+                self.assertNotIn("Going back online was refused", proc.stderr)
+                self.assertEqual([a for a in self.inbox_log() if "--reclaim" in a], [])
+
+    def test_a_reclaim_that_timed_out_after_it_landed_is_read_back_as_online(self):
+        self.fake_inbox("""
+            import time
+            if "--reclaim" in args:
+                subprocess.run([sys.executable, %r] + args)
+                time.sleep(60)  # the reclaim landed but never returns: the run's call timeout ends it, not an event
+            """ % os.path.join(CORE_BIN, "orch-inbox"))
+        proc = self.go(STUB_SCREEN=self.UNRECOGNISED, STUB_SUCCESSOR="0", ORCH_RESEAT_CALL_TIMEOUT="6")
+        self.assertEqual(proc.returncode, EXIT_RECLAIMED, proc.stderr)
+        self.assertIn("You hold the address again: online at epoch 2", proc.stderr)
+        fields = self.addr()
+        self.assertEqual((fields["state"], fields["epoch"]), ("online", "2"))
 
     def test_a_display_name_sharing_no_word_is_reported_and_the_hand_over_goes_on(self):
         # `--model default` shows as `Opus 5.5` (probed through CLI 2.0.20): another family's name is no refusal.

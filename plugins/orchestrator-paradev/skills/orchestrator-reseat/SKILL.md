@@ -32,11 +32,21 @@ escalate to them before they could act. Reports wait safely on disk in the meant
 `reseating`, a seat's report is on disk in the inbox; a doorbell it sends reaches your old session and is not acted on,
 and a blocking question is not sent until a successor is online. Nothing is lost: the successor's boot lists them.
 
+**With the authorisation, the human path is the wrong path:** `orch-inbox address set --state reseating` with no
+`--launching`, `--prev-terminal` or `--human-clear` refuses (exit 3, naming `orch-reseat`). Pass `--human-clear` only
+when your partner said they will `/clear` this pane. If you already wrote a human-path `reseating` and no session was
+started by hand for it, finish the hand-over with `orch-reseat --finish-human-path` (§ The gate): clear the resume
+pointer first (`orch-resume-pointer clear --cwd <project root>`), so a later `/clear` in this worktree cannot start a second successor.
+
 ## The gate
 
 `orch-reseat` fires only when all of these hold, and it checks them itself before it writes anything:
 
-1. The address holds **your** token and `state: online`.
+1. The address holds **your** token and `state: online`. Or `state: reseating` written by the human path (the address
+   shows no `launch: yes`), with `--finish-human-path`: your declaration that no session was started by hand for this
+   hand-over and your partner was told not to `/clear` this pane. A `reseating` with `launch: yes` (a command launched
+   a successor that may still be booting) is always refused. Accepted risk: a by-hand launch nobody told you of; the
+   epoch compare-and-swap and the successor boot's takeover warning fence it.
 2. **Nothing of yours is running:** no background task, no `Monitor`, no subagent. A recorded watch is stopped first,
    as below, so that this is true. You declare it with `--no-background-tasks`; the command can't see your tasks, so
    the declaration has to be true.
@@ -75,8 +85,9 @@ nothing, while holding idles the effort until it ends.
 | A plugin update installed (the status line shows an "Update installed" notice; its wording varies by harness version) | A trigger to judge at a boundary, not to fire on at once: judge it (the `orchestrator` skill's `references/plugin-update.md` (§ A plugin update is a re-seat trigger)). When it touches your next stretch, re-seat then, once the gate holds |
 | Not authorised | The human path; never `orch-reseat` |
 
-Run it with `--dry-run` first when you are unsure of the arguments: it prints every command, runs none that writes or
-launches, and does run the model check (read-only), saying `model check: accepted`, `rejected` or `not run (<reason>)`
+Run it with `--dry-run` first when you are unsure of the arguments: it runs the whole gate (a refusal exits 3 with the
+real run's message, so a dry run never passes what the real run refuses), prints `gate: ok (online)` or `gate: ok
+(finishing a human-path reseating)` and every command, runs none that writes or launches, and does run the model check (read-only), saying `model check: accepted`, `rejected` or `not run (<reason>)`
 (on a launcher that takes any model: `not run (launcher does not validate models: CLI <version>); the banner read-back
 checks it`, since only a real launch can show the model). A real
 run takes up to the three timeouts together (about 9.5 minutes at the defaults, 570 s: launch 120 + banner 120 + 30 +
@@ -127,7 +138,11 @@ That read-back is your last act. From the moment `reseating` is written:
 - **Act on nothing.** No `claim`, no `done`, no dispatch, no reply to a seat, no `address set`. Your claims are
   refused anyway; a reply or a dispatch isn't, which is exactly why you mustn't send one.
 - **Never reclaim `online`,** not even to back out of a launch that seems to have failed. A successor you can't see
-  may be booting, and two `online` holders is the split-brain.
+  may be booting, and two `online` holders is the split-brain. The one exception is the command's own, never yours:
+  `orch-reseat` exit 6, after it closed the only successor it launched, the re-list showed that successor gone, and the
+  address still read your `reseating` with its launch at that epoch (never in a run that began by finishing a
+  human-path reseating). It writes `online` at the next epoch, so a late `orch-boot` of the closed successor is
+  refused as stale.
 - **Never launch a second successor** and never close the successor's terminal. `orch-reseat` itself closes one whose
   banner says Claude Code does not recognise the model; that is the command's act, never yours.
 - **Don't close your own terminal.** The successor closes it through its pane, after it is online.
@@ -135,10 +150,11 @@ That read-back is your last act. From the moment `reseating` is written:
 | `orch-reseat` exit | Meaning | Do this |
 | --- | --- | --- |
 | 0 | Successor online at a new epoch | End your turn. Issue nothing further, not even a `done` you forgot: the successor reconciles it. **Your reply's LAST line is your continuation's absolute path, nothing after it:** your successor closes your terminal by what it finds: that path as your finished turn's last line, or the address naming your terminal and your successor online (the hand-over path), so keep the path last either way |
-| 2 | Bad arguments (timeouts summing past 570 s included), a model the launcher does not accept (or a check that could not be made, or one that started a session it could not close: the error names it), or a command missing from `PATH`; nothing was written | You are still online. Fix what the error names, or hold |
-| 3 | The gate refused; nothing was written | You are still online. Fix what the refusal names, or hold |
+| 2 | Bad arguments (timeouts summing past 570 s included), a model the launcher does not accept (or a check that could not be made, or one that started a session it could not close: the error names it), or a command missing from `PATH`; nothing was written | The address is as it was: still online, or, for a `--finish-human-path` run, the human path's `reseating` stands and you still act on nothing (§ After `reseating`: you only read back). Fix what the error names, or hold |
+| 3 | The gate refused; nothing was written | The address is as it was, as for 2. Fix what the refusal names, or hold |
 | 4 | Launched, but the read-back failed (no banner; the banner said Claude Code does not recognise the model, and the command closed the successor; or no new epoch in time: the successor's `orch-boot` waiting at its permission prompt is one cause, since it asks unless permissions are bypassed); or the `reseating` write timed out and its outcome could not be read, or another session now holds the address (nothing was launched) | Leave `reseating` standing. Tell your partner in your own reply (not a message to a seat): the successor's terminal id (none if nothing was launched; say when the command closed it), the item paths anyone is waiting on, and that the bound runs out at `since + bound_minutes`. Print your continuation's path last. Then stop |
 | 5 | The launch command failed, or hung past `--launch-timeout` (default 120 s) | As for 4: leave `reseating`, tell your partner, stop |
+| 6 | The banner said Claude Code does not recognise the model; the command closed the successor and took the address back `online` at the next epoch, with your token | You hold the address again, at a new epoch, and no boot read the inbox for you: run `orch-inbox list --dir <records>` and act on every row, `pending` (reports seats wrote while the address read `reseating`) and `reconcile` (an item you claimed before the run is under the old epoch now: claim it again before its `done`). Re-arm, with a deadline, any recorded watch you stopped for the gate (your continuation's *In flight* names it). Then go on with your stretch. Tell your partner the model name was not recognised, and re-seat later with one the policy names |
 | none: the shell call reports it is still running in the background | The call outlived its limit | Do nothing else. Treat its eventual exit by this table, and never start a second `orch-reseat` |
 
 **A seat asking you a question during the hand-over gets no answer from you,** however easy it is. Its question is
@@ -165,12 +181,18 @@ needs no `paradev-adapter` text for it:
    terminal. Act on each `->` and `close:` line: it prints the close command, never runs it, and the close is done
    only when a run prints no `close:` and no `running` line. Report every `report:`, `other terminal` and `dead pane`
    line to your partner. A `report:` line whose close or keep is your partner's decision is asked as a question (`orchestrator` § Surfacing a decision), not reported in prose. Never message a predecessor. Always pass `--continuation` here: a successor was started from one, and without it the
-   `by: screen` path is off (a hand-written hand-over or a model-change re-seat has no `prev_terminal`, so the
-   predecessor is not a candidate unless a roster row names it, and its tab stays open). A `finished` close has three independent paths, and its `by:` line says which. By
+   `by: screen` path is off (a predecessor that wrote no `reseating`, or one whose session is not located, has no
+   `prev_terminal` or `prev_session` that names it, so it is not a candidate unless a roster row names it, and its tab
+   stays open). The address's
+   `prev_session` is a candidate too: `orch-roster locate` names the terminal that session runs in now (the core's
+   session state and Claude Code's own session registry must agree), so a predecessor started by hand or resumed
+   after a restart is found by its session id; a `note:` line says why when it is not located. A `finished` close has three independent paths, and its `by:` line says which. By
    `screen`: the predecessor's last turn began before your online stamp and ended within five minutes after it, while
    the stamp is under 12 hours old, with the continuation path on its screen (a feedback survey line pair, an idle-compaction block, a resumed session's `Background shell command didn't finish before the previous session ended` line, which prints a `restored:` line under `by: screen`, or the right-aligned harness lines (a notice, the usage-credits line, the auto-compact hint, the wrapped idle-subscription notice), a resumed session's `∷ Copied to <address>. The original stays with the account that started it.` line, after the
-   `✻` line is accepted; the input box's top rule may carry the session's title). By `hand-over`: the address's `prev_terminal` names the predecessor (the Me line alone does
-   not), the address is `online` for your session id (`$CLAUDE_CODE_SESSION_ID`, or `--session`) and its `handover_since` (the
+   `✻` line is accepted; the input box's top rule may carry the session's title). By `hand-over`: the address's
+   `prev_terminal` or the terminal its `prev_session` is located to names the predecessor (the Me line alone does
+   not; after a hand-over started by hand, `handover_by: hand`, the `prev_terminal` counts only when it is the located
+   terminal; two live targets that differ close neither), the address is `online` for your session id (`$CLAUDE_CODE_SESSION_ID`, or `--session`) and its `handover_since` (the
    time your token went online over the reseating) is under an hour ago,
    and its screen is not running and ends idle at the input box on two reads a few seconds apart; the text above the
    box is ignored. A read that lost the box's rules (a hidden terminal's buffer) still closes by `hand-over` when the pane
@@ -179,8 +201,7 @@ needs no `paradev-adapter` text for it:
    recap block reads `other`), and the footer names no shell, task or monitor and never says `esc to interrupt`;
    otherwise its `hand-over:` line says `input box rules missing from the read`, and one run after the pane is focused
    may close it. An exit 4 or 5 predecessor is closed this way once you are online, which is what it was waiting
-   for; a model-change re-seat by hand or a hand-written hand-over, with no `prev_terminal`, still needs the screen
-   path. What neither path closes reads `other` (its `reason:` and `hand-over:` lines say why) and goes to your
+   for; a predecessor that wrote no `reseating`, or whose session is not located, still needs the screen path. What neither path closes reads `other` (its `reason:` and `hand-over:` lines say why) and goes to your
    partner to close. Accepted risk: an owner who resumes the predecessor and leaves it idle at the prompt within the
    hour of the hand-over (`handover_since`, which no later write moves) has it closed. By `older orchestrator`: an
    EARLIER orchestrator's terminal (not your direct predecessor), named by a roster `retired-terminal` row with `handed=`

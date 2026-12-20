@@ -5,6 +5,7 @@ further lines are `key: value` (ref, token, epoch, since, bound_minutes, prev_te
 scratch records dir passed as --dir.
 """
 import datetime
+import json
 import os
 import shutil
 import subprocess
@@ -22,6 +23,8 @@ sys.path.insert(0, LIB)
 
 from orchlib import address, inbox
 
+import envfix
+
 EXIT_REFUSED = 3
 EXIT_BOUND = 2
 
@@ -34,6 +37,7 @@ class InboxCase(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.config = envfix.isolate(self, self.tmp)
         self.records = os.path.join(self.tmp, "records")
         os.makedirs(self.records)
         self.inbox = os.path.join(self.records, "inbox")
@@ -739,6 +743,21 @@ class ReviewFixTests(InboxCase):
             self.assertFalse([l for l in text.splitlines() if l.startswith("session:")])
             self.assertIn("prev_session: abc-123", text.splitlines())
 
+    def test_hand_over_by_a_holder_with_no_session_drops_the_old_prev_session(self):
+        # Y (abc-123) hands over to S, who goes online with no --session; S hands over to B. B's predecessor is S,
+        # who named no session, so Y's id must not stay as B's prev_session.
+        self.set_with_session("t1", 0)
+        self.go_reseating("t1", 1)
+        self.set_with_session("t2", 1, name="orch-02", session=None)
+        self.assertEqual(self.address_fields()["prev_session"], "abc-123")  # control: S's predecessor is Y
+        self.go_reseating("t2", 2)
+        self.set_with_session("t3", 2, name="orch-03", session="ghi-789")
+        self.assertNotIn("prev_session", self.address_fields())
+        # control: a hand-over by a holder that named a session records that session
+        self.go_reseating("t3", 3)
+        self.set_with_session("t4", 3, name="orch-04", session="jkl-000")
+        self.assertEqual(self.address_fields()["prev_session"], "ghi-789")
+
     def test_holder_reset_keeps_session(self):
         self.set_with_session("t1", 0)
         self.address_cli("set", "--token", "t1", "--epoch", "1", "--state", "online", expect=0)
@@ -999,6 +1018,218 @@ class ItemDirsTests(InboxCase):
         sys.path.insert(0, LIB)
         from orchlib import inbox
         self.assertEqual(inbox.item_dirs(self.records), [self.inbox, os.path.join(self.inbox, "done")])
+
+class LaunchFenceTests(InboxCase):
+    """`reseating` with --launching (orch-reseat's fence), --reclaim (its one way back online), the human path's
+    recorded prev_terminal and its refusal when the policy grants reseat-self."""
+    NONCE = "nonce-of-this-run"
+
+    def set_env(self, *args, expect=None, **env):
+        full = dict(os.environ)
+        full.update(env)
+        proc = subprocess.run([sys.executable, CLI, "address", "set", "--dir", self.records] + list(args),
+                              capture_output=True, text=True, timeout=30, env=full)
+        if expect is not None:
+            self.assertEqual(proc.returncode, expect, "%r\nstdout:%s\nstderr:%s" % (args, proc.stdout, proc.stderr))
+        return proc
+
+    def reseating(self, epoch, *extra, expect=0, **env):
+        return self.set_env("--token", "t1", "--epoch", str(epoch), "--state", "reseating", "--bound-minutes", "20",
+                            *extra, expect=expect, **env)
+
+    def launch(self, epoch, expect=0, nonce=NONCE):
+        return self.reseating(epoch, "--launching", "--prev-terminal", "T-old", expect=expect,
+                              ORCH_LAUNCH_NONCE=nonce)
+
+    def reclaim(self, epoch, *extra, token="t1", expect=None, **env):
+        env.setdefault("ORCH_LAUNCH_NONCE", self.NONCE)
+        return self.set_env("--token", token, "--epoch", str(epoch), "--state", "online", "--reclaim", *extra,
+                            expect=expect, **env)
+
+    def grant(self, policy="- reseat-self: yes, via orchestrator-paradev\n", installed=True):
+        with open(os.path.join(self.config, "orchestrator-policy.md"), "w") as fh:
+            fh.write(policy)
+        listing = os.path.join(self.config, "plugins", "installed_plugins.json")
+        if os.path.exists(listing):
+            os.remove(listing)
+        if installed:
+            root = os.path.join(self.tmp, "install", "orchestrator-paradev")
+            os.makedirs(os.path.join(root, "skills", "orchestrator-reseat"), exist_ok=True)
+            with open(os.path.join(root, "skills", "orchestrator-reseat", "SKILL.md"), "w") as fh:
+                fh.write("---\nname: orchestrator-reseat\n---\n")
+            os.makedirs(os.path.join(self.config, "plugins"), exist_ok=True)
+            with open(os.path.join(self.config, "plugins", "installed_plugins.json"), "w") as fh:
+                fh.write('{"plugins": {"orchestrator-paradev@m": [{"scope": "user", "installPath": %s}]}}'
+                         % json.dumps(root))
+
+    # --- the human path records prev_terminal -----------------------------------------------------------------
+
+    def test_reseating_records_the_sessions_own_terminal(self):
+        for env, want in (({"SUPERSET_TERMINAL_ID": "T-s", "PARADEV_TERMINAL_ID": "T-p"}, "T-s"),
+                          ({"PARADEV_TERMINAL_ID": "T-p"}, "T-p"), ({}, None)):
+            with self.subTest(env=env):
+                os.remove(self.address) if os.path.exists(self.address) else None
+                self.go_online("t1", 0)
+                self.reseating(1, **env)
+                self.assertEqual(self.address_fields().get("prev_terminal"), want)
+        self.reseating(1, "--prev-terminal", "T-given", SUPERSET_TERMINAL_ID="T-s")
+        self.assertEqual(self.address_fields()["prev_terminal"], "T-given")
+
+    # --- the reseat-self guard (planted violation: the grant and a bare reseating) ----------------------------
+
+    def test_reseating_by_hand_is_refused_while_the_policy_grants_reseat_self(self):
+        self.go_online("t1", 0)
+        self.grant()
+        before = self.read_address()
+        proc = self.reseating(1, expect=EXIT_REFUSED)
+        self.assertIn("orch-reseat", proc.stderr)
+        self.assertIn("--human-clear", proc.stderr)
+        self.assertEqual(self.read_address(), before)
+        self.reseating(1, "--human-clear", SUPERSET_TERMINAL_ID="T-own")
+        self.assertEqual(self.address_fields()["state"], "reseating")
+        self.assertEqual(self.address_fields()["prev_terminal"], "T-own")
+
+    def test_reseating_by_hand_goes_ahead_without_the_grant(self):
+        for policy, installed in (("- reseat-self: no\n", True), ("- reseat-self: yes\n", False),
+                                  ("- merge: you\n", True), ("- reseat-self: yesterday\n", True)):
+            with self.subTest(policy=policy, installed=installed):
+                os.remove(self.address) if os.path.exists(self.address) else None
+                self.go_online("t1", 0)
+                self.grant(policy, installed)
+                self.reseating(1)
+                self.assertEqual(self.address_fields()["state"], "reseating")
+
+    def test_a_prev_terminal_passes_the_guard(self):
+        # every orch-reseat, an older one included, passes --prev-terminal
+        self.go_online("t1", 0)
+        self.grant()
+        self.reseating(1, "--prev-terminal", "T-old")
+        self.assertEqual(self.address_fields()["state"], "reseating")
+
+    def test_human_clear_goes_with_reseating_only(self):
+        self.go_online("t1", 0)
+        self.set_env("--token", "t1", "--epoch", "1", "--state", "online", "--human-clear", expect=2)
+
+    # --- launching ------------------------------------------------------------------------------------------
+
+    def test_launching_goes_with_reseating_only(self):
+        self.go_online("t1", 0)
+        before = self.read_address()
+        proc = self.set_env("--token", "t1", "--epoch", "1", "--state", "online", "--launching", expect=2,
+                            ORCH_LAUNCH_NONCE=self.NONCE)
+        self.assertIn("--launching goes with --state reseating only", proc.stderr)
+        self.assertEqual(self.read_address(), before)
+
+    def test_reclaim_is_refused_on_an_address_that_is_not_reseating_even_with_this_launch_on_file(self):
+        # planted: only a reseating carries `launch` through the CLI, so the file is edited by hand to an online one
+        self.go_online("t1", 0)
+        self.launch(1)
+        edited = self.read_address().replace("state: reseating", "state: online")
+        with open(self.address, "w", encoding="utf-8") as fh:
+            fh.write(edited)
+        before = self.read_address()
+        self.assertIn("not reseating", self.reclaim(1, expect=EXIT_REFUSED).stderr)
+        self.assertEqual(self.read_address(), before)
+
+    def test_launching_stores_a_hash_and_get_prints_only_yes(self):
+        self.go_online("t1", 0)
+        self.launch(1)
+        fields = self.address_fields()
+        self.assertEqual(fields["launch"], address.token_hash(self.NONCE))
+        out = self.address_cli("get", expect=0).stdout
+        self.assertIn("launch: yes\n", out)
+        self.assertNotIn(self.NONCE, out)
+        self.assertNotIn(fields["launch"], out)
+
+    def test_launching_needs_its_nonce_in_the_environment(self):
+        self.go_online("t1", 0)
+        before = self.read_address()
+        proc = self.reseating(1, "--launching", "--prev-terminal", "T-old", expect=2)
+        self.assertIn("ORCH_LAUNCH_NONCE", proc.stderr)
+        self.assertEqual(self.read_address(), before)
+        self.set_env("--token", "t1", "--epoch", "1", "--state", "online", "--launching", expect=2,
+                     ORCH_LAUNCH_NONCE=self.NONCE)
+
+    def test_a_launch_is_never_written_twice_and_outlives_a_set_by_hand(self):
+        # planted violation for the fence: a second launch over a reseating that carries one
+        self.go_online("t1", 0)
+        self.launch(1)
+        launch = self.address_fields()["launch"]
+        before = self.read_address()
+        proc = self.launch(1, expect=EXIT_REFUSED, nonce="another-run")
+        self.assertIn("booting", proc.stderr)
+        self.assertEqual(self.read_address(), before)
+        self.reseating(1, "--prev-terminal", "T-other")  # a set by hand keeps the fence
+        self.assertEqual(self.address_fields()["launch"], launch)
+
+    def test_with_the_grant_a_set_by_hand_over_a_launch_never_offers_human_clear(self):
+        self.go_online("t1", 0)
+        self.launch(1)
+        self.grant()
+        proc = self.reseating(1, expect=EXIT_REFUSED)
+        self.assertIn("booting", proc.stderr)
+        self.assertNotIn("--human-clear", proc.stderr)
+
+    # --- the hand-over records who launched the successor --------------------------------------------------
+
+    def test_handover_by_names_command_or_hand(self):
+        for launched, want in ((True, "command"), (False, "hand")):
+            with self.subTest(launched=launched):
+                os.remove(self.address) if os.path.exists(self.address) else None
+                self.go_online("t1", 0)
+                self.launch(1) if launched else self.reseating(1, "--prev-terminal", "T-old")
+                self.go_online("t2", 1, name="orch-02")
+                fields = self.address_fields()
+                self.assertEqual(fields["handover_by"], want)
+                self.assertNotIn("launch", fields)
+                self.assertIn("handover_by: %s\n" % want, self.address_cli("get", expect=0).stdout)
+        self.go_online("t3", 2, name="orch-03")  # online over online: no hand-over, so neither field
+        self.assertNotIn("handover_by", self.address_fields())
+
+    # --- reclaim (planted violations: no launch, another nonce, a stale epoch, another token) ----------------
+
+    def test_reclaim_takes_the_holder_back_online_at_the_next_epoch(self):
+        self.go_online("t1", 0)
+        self.launch(1)
+        self.reclaim(1, expect=0)
+        fields = self.address_fields()
+        self.assertEqual((fields["state"], fields["epoch"], fields["token"]), ("online", "2", address.token_hash("t1")))
+        self.assertNotIn("launch", fields)
+        self.assertNotIn("prev_terminal", fields)
+        self.assertEqual(fields["name"] if "name" in fields else self.read_address().splitlines()[0], "orch-01")
+        # a stale boot of the closed successor, which read epoch 1, is refused
+        self.go_online("t-successor", 1, name="orch-02", expect=EXIT_REFUSED)
+        self.reclaim(2, expect=EXIT_REFUSED)  # online now: nothing to reclaim
+
+    def test_reclaim_is_refused_unless_the_command_launched(self):
+        self.go_online("t1", 0)
+        self.reseating(1, "--prev-terminal", "T-old")  # no launch: the human path's reseating
+        before = self.read_address()
+        self.assertIn("no launch", self.reclaim(1, expect=EXIT_REFUSED).stderr)
+        self.assertEqual(self.read_address(), before)
+
+    def test_reclaim_is_refused_for_another_nonce_token_or_epoch(self):
+        self.go_online("t1", 0)
+        self.launch(1)
+        before = self.read_address()
+        for kwargs, code in (({"ORCH_LAUNCH_NONCE": "another-run"}, EXIT_REFUSED), ({"token": "t2"}, EXIT_REFUSED),
+                             ({"ORCH_LAUNCH_NONCE": ""}, 2)):
+            with self.subTest(kwargs=kwargs):
+                self.reclaim(1, expect=code, **kwargs)
+                self.assertEqual(self.read_address(), before)
+        self.reclaim(0, expect=EXIT_REFUSED)
+        self.assertEqual(self.read_address(), before)
+
+    def test_reclaim_takes_no_other_flags(self):
+        self.go_online("t1", 0)
+        self.launch(1)
+        before = self.read_address()
+        for extra in (("--name", "x"), ("--prev-terminal", "T"), ("--session", "s"), ("--reopen",)):
+            with self.subTest(extra=extra):
+                self.reclaim(1, *extra, expect=2)
+        self.set_env("--token", "t1", "--epoch", "1", "--state", "reseating", "--reclaim", expect=2,
+                     ORCH_LAUNCH_NONCE=self.NONCE)
+        self.assertEqual(self.read_address(), before)
 
 
 if __name__ == "__main__":
