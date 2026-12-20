@@ -5,9 +5,10 @@ orch-cache-ttl apply --ttl ... (the same flags as plan) --fingerprint <hash>
 orch-cache-ttl check --path <folder> [--since <UTC time like 2026-12-14T10:00:00Z>]
 orch-cache-ttl forget --path <folder> [--dir <records>]
 
-Choose a seat's prompt-cache TTL. A seat that wakes less often than the 5-minute default re-writes its whole context on
-every wake; a 1h TTL costs more per write than a 5m one and is paid back when the gaps run between 5 minutes and an
-hour, so whether it pays depends on how the person is billed.
+Choose a seat's prompt-cache TTL. Where the default is 5 minutes (an API key, a cloud provider, or usage credits past a
+subscription's plan; within its plan a subscription requests 1h for the main conversation), a seat that wakes less
+often re-writes its whole context on every wake; a 1h TTL costs more per write than a 5m one and is paid back when the
+gaps run between 5 minutes and an hour, so whether it pays depends on how the person is billed.
 
   plan    reads and changes nothing (no lock, no file): prints the settings change (each value it changes, old and new,
           and a count of the other keys kept, never their values), the line the exclude file gains, each settings

@@ -20,7 +20,7 @@ from . import config
 HEADINGS = ("Role map", "Readiness bar", "Review channel", "Plan contracts", "Shared-resource lanes",
             "PR and tracker rules", "Required MCP servers")
 POLICY_KEY_ORDER = ("merge", "reseat-roster", "reseat-self", "standing-authorisations", "records-root", "ask-mode",
-                    "model-tiers", "effort-tiers", "billing", "attribution")
+                    "model-tiers", "effort-tiers", "billing", "cache-ttl", "attribution")
 POLICY_KEYS = frozenset(POLICY_KEY_ORDER)
 PERSONAL_ONLY_KEYS = POLICY_KEYS - {"attribution"}
 # Policy keys the footer and `orch-questions` read from the global policy only, so a personal-file line for one is

@@ -441,8 +441,8 @@ moment it starts. It contains:
 5. **The whole chain pre-authorised.** If the work ends in a push or a PR, authorise it in the same message. Where a
    seat must wait for CI on GitHub, name `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --until green
    --max-minutes <n>`: the plain `--watch` never ends on green.
-6. **The seat model**, its effort when the policy has an `effort-tiers` line, and the models for its subagents
-   (§ The seat's model), and **where the slice ends**. A stop
+6. **The seat model**, its effort when the policy has an `effort-tiers` line, its prompt-cache TTL, and the models
+   for its subagents (§ The seat's model, § A seat's prompt-cache TTL), and **where the slice ends**. A stop
    clause triggered by a severity ("a finding rated High") counts a finding the seat declines or re-rates too
    (the seat's rule is `orchestrated-seat` § Escalate): a clause that means only a finding still standing after the
    seat's own ruling says so, since the seat's adjudication is otherwise its own (`orchestrated-seat`'s
@@ -596,24 +596,61 @@ The policy file names the model ID for each tier. Without it: top tier `opus`, m
 - **A change of effort is a re-seat,** like a change of model. **Never send `/effort` to a seat:** a level typed
   after it is saved as your partner's default, the same hazard as the in-session model switch. Record the level and
   its reason in the continuation beside the model's.
-- **A seat's prompt-cache TTL is a cost question, so ask your partner:** § A seat's prompt-cache TTL has the question,
-  and the one procedure for every write.
+- **A seat's prompt-cache TTL is chosen with its model and effort,** by your partner's `cache-ttl` policy line:
+  § A seat's prompt-cache TTL has who decides, the table and the one procedure for every write.
 
 ## A seat's prompt-cache TTL
 
-The cache lives 5 minutes by default, so a seat that sleeps longer than that re-writes its whole context on every wake,
-and a 1h TTL pays a higher price per write. Input to the question: a seat whose gaps run over 5 minutes and under an
-hour (cron pollers, seats waiting on your partner or on CI, you between doorbells) is the case 1h helps; a seat in
-continuous work gains nothing.
+A cache entry written at 5 minutes is gone after a longer gap, so a seat that sleeps 5 to 60 minutes between turns
+re-writes its whole context on every wake; a 1h entry costs more per write and outlives the gap. The prices and
+Claude Code's defaults by billing are in `docs/platform-notes.md` § Prompt-cache and effort facts; this section holds
+the rules.
 
-**Ask your partner; no `billing` value settles it.** The personal policy's `billing` line (`orchestrator-setup` writes it)
-holds one of three answers: a subscription with a shared usage window, per-token API, or a cloud provider. None says
-what your partner is willing to pay or how the seat's gaps run, and cached-token pricing differs between them (the
-usage-credit and first-party API cases are untested here, and the cloud-provider case unchecked). So the line informs
-the question, whatever it says, and your partner answers it.
+**Your partner's `cache-ttl` policy line says who decides** (`orchestrator-setup` asks it):
 
-**Every write is plan, show, yes, apply.** That covers setting 1h, changing it, and the reset at retire and close-out,
-for a seat's folder and your own alike; no yes carries over from another folder, another request or an earlier run.
+| `cache-ttl` | What you do |
+| --- | --- |
+| No line, or `ask` | Every write is plan, show, yes, apply (below) |
+| `decide` | You choose by the table and write without a question inside the closed list below; any other write is asked |
+| `off` | Never write 1h; a reset still runs, asked as under `ask` |
+
+An absent `cache-ttl` line means `ask`: a plugin update never changes what your partner is asked about their own spend.
+
+**Measure the default before you choose.** The `billing` line is only the prior: a subscription within its plan
+requests 1h for the main conversation, while an API key, a cloud provider or usage credits past the plan get 5m. Once
+per session, before your first TTL decision, run `orch-cache-ttl check --path <your own folder>`, read it, and
+record the result in your continuation:
+
+- `settings:` shows both keys `unset` and the `main:` verdict (in parentheses) starts `1h only`: the default here is
+  already 1h: write nothing for any seat. The table's 1h is what a seat gets anyway, and a 5m write would lower it.
+- `settings:` shows both keys `unset` and the `main:` verdict starts `5m only`: the default is 5m, and the table
+  applies.
+- `settings:` shows a key set (an earlier apply that a re-seat in the same folder kept, or your partner's own): the
+  tally shows that setting, not the default. Take the measurement your continuation recorded; with none, ask your
+  partner, and write nothing until they answer.
+- `mixed`, or `5m only` while `billing` says a subscription (usage credits, or something unexplained): tell your
+  partner, and write nothing until they answer.
+- `no cache writes`, or no transcript yet: check again after your next turn.
+
+**The table, where the default is 5m.** Choose by the session, not by one stretch: if any stretch before the seat's
+next re-seat waits 5 to 60 minutes between turns, launch it at 1h and leave it there; never lower it mid-session.
+
+| The longest expected gap between the seat's turns before its next re-seat, start to start | Main | Subagents |
+| --- | --- | --- |
+| Under 5 minutes throughout: continuous implementation, review, gates | Write nothing | Write nothing |
+| 5 to 60 minutes in some stretch: waiting on CI through a watcher, on your partner, a poller at that interval | `--ttl 1h` | `--subagents unset` |
+| Over 60 minutes, or unknown | Write nothing | Write nothing |
+
+- A subagent starts its own conversation and its turns run seconds apart, so `--subagents unset` leaves that bucket to
+  your partner's own settings.
+- A seat whose stretch runs headless batches in its own folder is not a 1h seat: they would write at 1h and never be
+  read. Run them elsewhere, or write nothing.
+- State the TTL beside the model and the effort when work goes to a seat (`TTL: 1h (waits on CI between pushes)`), and
+  record it with its reason in the continuation. `apply` writes `cache-ttl=` on the row; the reason has no field there.
+
+**Every write under `ask` is plan, show, yes, apply.** That covers setting 1h, changing it, and the reset at retire and
+close-out, for a seat's folder and your own alike; no yes carries over from another folder, another request or an
+earlier run.
 
 1. `orch-cache-ttl plan <flags>` reads and writes nothing: it prints the settings change, the exclude, backup, record
    and roster lines, any `note:` lines and a `fingerprint:` line.
@@ -624,16 +661,58 @@ for a seat's folder and your own alike; no yes carries over from another folder,
    records lock when `--dir` is given) and refuses, writing no settings, exclude, roster or record file, when anything
    it read or printed has changed (exit 5): run `plan` again and ask again. A missing fingerprint is refused.
 
-**Setting 1h.** On a yes, once the seat's workspace exists (its first turn is written at the default): `--path
-<worktree> --ttl 1h --dir <records> --seat <name>`, which also records `cache-ttl=1h` on the seat's row. Your own folder
-takes the same flags without `--dir` and `--seat`, since you hold an `orchestrator` row, not a `seat` row. It takes
-effect on the seat's next turn and a re-seat in the same worktree keeps it. `--idle-compaction off` only goes with `--ttl
-1h`, and only when your partner asks. `orch-cache-ttl check --path <worktree>` shows what a session wrote; a 1h seat
-shows `write_5m=0`.
+**Under `decide`, a closed list.** `plan` still runs and `apply --fingerprint` still checks it; only step 2's show
+and yes go, and only when every item holds:
+
+- the folder is a seat's worktree this effort's create made, or your own folder by the test in **Your own folder**;
+- every settings change line the plan prints reads `<key>: absent -> "1h"`: a key that already holds a value (your
+  partner's, or another tool's) is not yours to replace unasked;
+- the plan prints no `note:` line, except `seat <name> has no worktree= on its row`, which a backend that applies
+  before the launch expects (the row gains `worktree=` only with `terminal=`).
+
+Anything else, and that one write is asked as under `ask`. On `apply`, exit 5 means plan again, not ask. A reset needs
+no yes when an earlier apply left the folder's record and the plan prints no other `note:`; a note (`removed ... which this
+command has no record of writing`, `stays "1h"`, `idleCompaction`) goes to your partner first, as under `ask`.
+`forget`'s notes go to your partner as information.
+
+**Apply before the first turn where the backend can.** A settings write before the launch governs the first turn
+(the facts note). A backend that creates the workspace before it starts the session applies between the two (its
+adapter says how); under the default adapter, where your partner starts the seat, apply once the folder exists, and the
+seat's next turn picks it up.
+
+**Check that 1h took.** After a 1h seat's first turn, run `orch-cache-ttl check --path <worktree> --since <the apply's
+time>`:
+
+- `main:` with `write_1h` above 0: passed. It is confirmed at the first turn after a 5 to 60 minute gap, when `read`
+  rises by about the context and `write_1h` only by the new tail; record "confirmed" or "passed, unconfirmed".
+- `no cache writes`, or no transcript: not yet. Check again once the prompt has landed and at the seat's first report.
+- `mixed`: record it in the continuation; it is not a fail.
+- `write_1h=0` and `write_5m` above 0: not yet a fail on one read. Check again after the seat's next turn; when that
+  read shows it again, `write_1h=0` and `write_5m` above 0 on two reads: failed. Rule out a local cause first: the `settings:` line, a `note:` about
+  `FORCE_PROMPT_CACHING_5M` or a wider file, a gateway in `ANTHROPIC_BASE_URL`; a local cause is a question to your
+  partner about that cause. Otherwise reset the folder (`--ttl unset`; under `decide` with no yes, since the apply left
+  its record), write the fail under the continuation's disproved premises, write no more 1h in this effort, and put one
+  `orch-questions` item to your partner proposing the policy line `- cache-ttl: off (1h not honoured: <provider>,
+  <model>, Claude Code <version>, <date>)`. The policy is your partner's file: its write is `orch-settings-merge plan
+  write-policy`, shown, a yes, then applied. That line holds for every repo, and a per-repo personal line outranks it.
+
+**Your own folder.** The table holds for you too: between doorbells is the 5 to 60 minute case. Your first turn is
+already written at the default, so apply at boot, and under `decide` only when the folder is your own dedicated
+workspace: its `worktreePath` is not the project's main checkout, and `orch-own-workspace` reports no terminal it
+presumes your partner's. A folder your partner also works in stays `ask` whatever the line says, since the setting
+reaches their own sessions there. A self re-seat in the same worktree keeps it.
+
+**Setting 1h**, the flags: `--path <worktree> --ttl 1h --subagents unset --dir <records> --seat <name>`, which also
+records `cache-ttl=1h,subagents=unset` on the seat's row. Your own folder takes the same flags without `--dir` and `--seat`, since you
+hold an `orchestrator` row, not a `seat` row. A running session switches on its next turn, and a re-seat in the same
+worktree keeps it. `--idle-compaction off` only goes with `--ttl 1h`, and only when your partner asks.
+`orch-cache-ttl check --path <worktree>` shows what a session wrote; with `--since <the apply's time>`, a 1h seat
+shows `write_5m=0` in `main:`.
 
 **Resetting.** The setting lives in the folder, so it reaches every session started there (your partner's own, `claude
 -p`, subagents) and outlasts the seat. **Reset with `--ttl unset` unless this close-out deletes the folder**: when you
-retire or close a seat that recorded `cache-ttl=1h` (or a `1h` bucket) and its folder stays (any recorded value when an
+retire or close a seat whose `cache-ttl=` value has a main bucket of `1h` (`1h,subagents=unset` as **Setting 1h**
+writes it, or `1h`) and its folder stays (any recorded value when an
 archive leaves the folder: **The archive leaves the folder**, below), and for a folder you keep for your partner. The first apply on a folder records what its keys held before, and the folder's path and inode (a
 folder recreated at that path usually has another inode, and the first apply there that records the folder's state sets
 the old record aside); `unset` puts exactly that back, so a 1h your partner set by hand stays (a `note:` says so), and
@@ -667,7 +746,7 @@ plan names each one. By case:
   settings backups but leaves any record set aside, and the host's later delete would leave that behind. With no such line and the folder gone,
   run `forget` alone.
 - **Your own folder** (no row, often your partner's main checkout): the record in the backup folder under the Claude
-  config dir is the trace, and you also write the folder and `cache-ttl=1h` under *In flight* in your continuation, so a
+  config dir is the trace, and you also write the folder and its 1h under *In flight* in your continuation, so a
   re-seated session finds it. Reset at close-out, or name the folder in the final report as still on 1h.
 
 

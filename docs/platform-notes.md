@@ -760,6 +760,12 @@ only; re-read these pages before a number here is used for a new decision.
 - **A settings write before the launch governs the first turn** (probed 2026-12-18, Paradev CLI 2.0.20, Claude Code
   2.1.353): `orch-cache-ttl apply --ttl 5m` in a fresh worktree before `agents create` made the first session write
   main only 5m, against the subscription's 1h default.
+- **A cloud provider honoured `promptCacheTtl: "1h"`** (the maintainer's probe, 2026-12-18, Claude Code 2.1.353,
+  reported on the issue that asked for `cache-ttl`; not reproduced here): a poller at 15-minute gaps wrote all 6
+  requests to the 5m bucket (`write_1h=0`) before `orch-cache-ttl apply --ttl 1h`; the next poll wrote the prefix to 1h
+  and nothing new to 5m, and the poll 15 minutes after that read about the whole prefix and wrote only the new tail to
+  1h, so the entry outlived a gap a 5m entry would not. It does not show a read refreshing a 1h entry: that read fell
+  inside the first hour.
 - **Effort levels** (`--effort`, Claude Code CLI reference): `low`, `medium`, `high`, `xhigh`, `max`, or `ultracode`,
   which requests `xhigh` with ultracode (dynamic workflows) turned on. `--effort` overrides the `modelSettings` and
   `effortLevel` settings for that session and does not persist. Precedence (Claude Code model config):

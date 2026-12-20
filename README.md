@@ -334,6 +334,7 @@ the skills fall back to conservative defaults: you merge, and nothing is pre-aut
 | `model-tiers` | Your top, mid and cheapest models, each an alias or a full ID (default `opus`, `sonnet`, `haiku`) |
 | `effort-tiers` | The reasoning effort a seat is launched with for a deciding, an executing and a waiting stretch (no line: none is passed, and each seat runs at its own settings' level) |
 | `billing` | Subscription, per-token API or a cloud provider |
+| `cache-ttl` | Who chooses a seat's prompt-cache TTL: `ask` (no line: each write is shown to you first), `decide` (the orchestrator writes inside a closed list, asking for anything else) or `off` (never 1h) |
 | `attribution` | Which attribution lines go on commits and PR bodies (a repo's own rule overrides it) |
 
 An orchestrator booted before the update shows no mode row until it re-sets its address (the row needs the session id the address records); `/orch-ask`, the older name, still works in that pane, which has not loaded `/orch-ask-mode`.

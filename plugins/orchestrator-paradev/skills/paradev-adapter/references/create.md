@@ -87,11 +87,43 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    `ListAgents` (`This session is <name> [<ref>]`). Record `<name> [<ref>]` from its first message, or from
    `ListAgents` yourself.
 
-**Cache TTL (after step 5 leaves the session standing).** When your partner has chosen the 1h TTL for the seat, follow
-`orchestrator` § A seat's prompt-cache TTL for the new worktree: plan, show your partner, yes, apply. The seat's first
-turn is already written at the default 5m and its next turn picks the setting up (`docs/platform-notes.md` § Prompt-cache
-TTL). The setting outlasts the seat: the same section says how and when to reset it, and `archive.md` what to run
-before an archive.
+**Cache TTL.** The core's `orchestrator` § A seat's prompt-cache TTL says whether a seat gets 1h and whether your
+partner is asked first. The launcher has no TTL option, so how the seat is created follows from that:
+
+- **Under `ask`, or a write outside `decide`'s closed list:** the one-call create above, and once step 5 leaves the
+  session standing, plan, show your partner, yes, apply for the new worktree. The seat's first turn is already written
+  at the default and its next turn picks the setting up (`docs/platform-notes.md` § Prompt-cache TTL), so the seat
+  never waits on a cost question.
+- **A 1h seat under `decide`: two calls, the TTL between them.** A settings write before the launch governs the first
+  turn (`docs/platform-notes.md` § Prompt-cache and effort facts):
+  1. Step 4's row, then step 4's `superset workspaces create` without `--agent`, `--model`, `--effort` and `--prompt`.
+     It starts no session.
+  2. **Then read `alreadyExists` before anything else.** `true` on a workspace that isn't this slice's on your roster:
+     fetch nothing, apply nothing, launch nothing, retire the row (the closing rule below), and tell your partner; a
+     create with no agent started no session, so there is nothing to close. `true` on this slice's workspace with a
+     live `seat` row: stop, since it has its session.
+  3. Step 4's base assert, with `<new worktree>` from `workspaces get`. A fail stops here, before the apply and the
+     launch, under the closing rule below.
+  4. `orch-cache-ttl plan --path <new worktree> --ttl 1h --subagents unset --dir <records> --seat <name>`, then
+     `apply` with its fingerprint, under the closed list. The plan's `seat <name> has no worktree= on its row` note is
+     the expected one: the row gains `worktree=` only with `terminal=` (step 5). Note the apply's time for the check
+     after the first turn.
+  5. `superset agents create --workspace <workspace.id> --local --agent <preset> --model <a model name the launcher
+     accepts> [--effort <level>] --prompt "Read <dispatch path> and follow it." --json`, the call `orch-seat-reseat`
+     makes. Its `sessionId` is the seat's terminal id. Then steps 5 to 7 above (the tag a reused workspace needs,
+     `terminal=`, `workspace=` and `worktree=` in one write once the banner matches, the prompt-landing check), and the
+     core's check that 1h took.
+
+  **Any stop after item 1 with no seat** (item 2's foreign workspace, a failed base assert, a refused or failed
+  apply, a failed launch, a mismatched banner): retire the row (`orch-roster retire --dir <records> <name>`), so its
+  `branch=` claims no later session started on that branch. Before that, if item 4 wrote anything (an apply that
+  exited 0, or one that printed `settings written; roster not: ...`), reset the folder with `--path <new worktree>
+  --ttl unset --dir <records> --seat <name>`: the apply writes its record before the settings, so the reset runs
+  without a yes. A workspace this create made (`alreadyExists: false`) holds no session; leave it for the close-out
+  archive and name it to your partner.
+
+The setting outlasts the seat: the core section says how and when to reset it, and `archive.md` what to run before an
+archive.
 
 A session started this way runs in whatever permission mode your partner's defaults give it. **The plugin never sets
 a permission mode,** and neither do you. Messages between sessions of different permission-mode classes are held
@@ -150,10 +182,12 @@ with the folder, so a seat in one writes everything it keeps to the records or e
 - Step 7's name prediction: the session name is still `<folder name>-<2 hex>`, and since the folder name is cut, the
   seats of one effort can share the stem. Take the name from the seat's own `ListAgents` line, as there.
 
-**Not skipped: the cache TTL.** A session seat takes the 1h TTL like any other, after item 6 leaves its session
-standing (the project path's "after step 5"). `orch-cache-ttl apply` writes its settings file into the session folder
-and its exclude line into the folder's own `.git/info/exclude`; the archive leaves that one file out of what it counts
-as work (`references/archive.md` § A session workspace), and the reset follows the archive as for any seat.
+**Not skipped: the cache TTL.** A session seat takes the 1h TTL like any other. Its create is already two calls, so
+under `decide` the apply goes between item 5 and item 6 (`--dir <records> --seat <name>` with no `--path`: the row
+already names the folder), and under `ask` after item 6 leaves its session standing (the project path's "after step
+5"). `orch-cache-ttl apply` writes its settings file into the session folder and its exclude line into the folder's own
+`.git/info/exclude`; the archive leaves that one file out of what it counts as work (`references/archive.md` § A
+session workspace), and the reset follows the archive as for any seat.
 
 The close-out conditions of a session workspace are in `references/archive.md` (§ A session workspace).
 

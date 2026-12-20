@@ -93,7 +93,7 @@ anything the hand-tuned version did.
 | Workspace adapter | Seat lifecycle commands. Plain worktrees + `/clear` in the core; Superset/Paradev in a preset | Core and preset plugin |
 | Presets | Tool-specific, repo-independent material (Nx lane, Paradev adapter, superpowers skill map) | Add-on plugins in the same marketplace |
 | Repo profile (`orchestrator-profile` skill) | Role-to-skill map (review, PR, address-reviews, verify, create-library, debug), the readiness bar (which bots, thread rule), review channel, plan contracts, shared-resource rules **as scripts**, PR title and tracker rules | Each repo's `.claude/skills/`, committed |
-| Personal policy | Merge authority, standing authorisations, model tiers, effort tiers and billing type, co-author lines (thresholds are `userConfig`) | `~/.claude/`, written by setup |
+| Personal policy | Merge authority, standing authorisations, model tiers, effort tiers, billing type and who chooses a seat's cache TTL, co-author lines (thresholds are `userConfig`) | `~/.claude/`, written by setup |
 | Per-repo personal file | One person's overrides for one repo: defaults they change, per-repo personal keys, local skill paths. Precedence: shared profile, then personal policy, then this file, the last one winning; a personal line never overrides a shared `Rule` | `$CLAUDE_CONFIG_DIR/orchestrator-profiles/<host>/<owner>/<repo>.md`, written by setup |
 
 **Placement rule:** a sentence true in any repo goes in the core. One that names a tool, bot, channel or skill goes in
@@ -238,7 +238,7 @@ block, no continuation. Its own failure exits 0 and prints nothing.
 ## `orchestrator-setup` (decided behaviour)
 
 - Writes the **personal policy file** (`~/.claude/`) by asking the questions: merge authority, standing authorisations
-  (including self-re-seat), model tiers, effort tiers, billing type, co-author lines. Each answer is a policy line, never core text.
+  (including self-re-seat), model tiers, effort tiers, billing type, the cache-TTL choice, co-author lines. Each answer is a policy line, never core text.
   It shows the file and waits for a yes before writing.
 - Detects a **hand-installed** context-seam hook in `settings.json` and offers to retire it, so two warnings never
   fire. It never removes it without a yes; any `settings.json` edit backs up first, merges, is idempotent and is
