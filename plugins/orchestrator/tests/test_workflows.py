@@ -75,15 +75,37 @@ def job_blocks(lines):
     return jobs
 
 
+def dependabot_entries(lines):
+    """The `updates:` entries of a dependabot.yml (line-parsed) as {key: value} dicts of their scalar keys: each entry
+    starts at a `- package-ecosystem:` line."""
+    entries = []
+    for l in lines:
+        m = re.match(r"^\s*(- )?(package-ecosystem|directory|interval|prefix):\s*(.*)$", l)
+        if not m:
+            continue
+        if m.group(2) == "package-ecosystem":
+            entries.append({})
+        if entries:
+            entries[-1][m.group(2)] = strip_comment(m.group(3)).strip("\"'")
+    return entries
+
+
+DEPENDABOT_WANT = [{"package-ecosystem": "github-actions", "directory": "/"},
+                   {"package-ecosystem": "pip", "directory": "/tools"}]
+
+
 def dependabot_problems(lines):
-    """What is wrong with a dependabot.yml (line-parsed): it must update github-actions monthly and prefix its commits
-    `ci`, the one prefix whose `ci(deps): ...` title `check-title` accepts as a non-releasing change."""
+    """What is wrong with a dependabot.yml (line-parsed): it must update github-actions at `/` and pip at `/tools`,
+    each monthly, with commits prefixed `ci`, the one prefix whose `ci(deps): ...` title `check-title` accepts as a
+    non-releasing change."""
+    entries = dependabot_entries(lines)
     problems = []
-    for key, want in (("package-ecosystem", "github-actions"), ("interval", "monthly"), ("prefix", "ci")):
-        values = [strip_comment(m.group(1)).strip("\"'") for m in
-                  (re.match(r"^\s*(?:- )?%s:\s*(.*)$" % key, l) for l in lines) if m]
-        if values != [want]:
-            problems.append("%s: want only %r, found %r" % (key, want, values))
+    if [{k: e.get(k) for k in ("package-ecosystem", "directory")} for e in entries] != DEPENDABOT_WANT:
+        problems.append("updates: want %r, found %r" % (DEPENDABOT_WANT, entries))
+    for e in entries:
+        for key, want in (("interval", "monthly"), ("prefix", "ci")):
+            if e.get(key) != want:
+                problems.append("%s %s: want %r, found %r" % (e.get("package-ecosystem"), key, want, e.get(key)))
     return problems
 
 
@@ -180,8 +202,16 @@ class WorkflowRuleTests(unittest.TestCase):
         good = read(DEPENDABOT)
         for prefix in ("chore", "build"):
             planted = [re.sub(r"prefix: ci\b", "prefix: " + prefix, l) for l in good]
-            self.assertEqual(len(dependabot_problems(planted)), 1, prefix)
-        self.assertEqual(len(dependabot_problems([])), 3)
+            self.assertEqual(len(dependabot_problems(planted)), 2, prefix)
+        self.assertEqual(len(dependabot_problems([])), 1)
+
+    def test_a_dependabot_config_without_pip_or_with_another_directory_is_reported(self):
+        good = read(DEPENDABOT)
+        cut = [i for i, l in enumerate(good) if "package-ecosystem: pip" in l][0]
+        # the pip entry is the last one: dropping it, or pointing it elsewhere, must be caught
+        self.assertEqual(len(dependabot_problems([l for l in good[:cut] if not l.lstrip().startswith("#")])), 1)
+        moved = [l.replace("directory: /tools", "directory: /") for l in good]
+        self.assertEqual(len(dependabot_problems(moved)), 1)
 
     def test_every_container_is_pinned_to_a_digest(self):
         seen = 0

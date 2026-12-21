@@ -17,6 +17,13 @@
 \bpull/[0-9]+\b
 # GitHub tokens: classic (gh[pousr]_ plus a 36-character body) and fine-grained (github_pat_ plus an 82-character
 # body). No leading word boundary, so a token glued to a word or an underscore still matches; the body length keeps
-# prose that only names the prefix from matching. Only GitHub shapes are listed here.
+# prose that only names the prefix from matching.
 gh[pousr]_[A-Za-z0-9]{36,}
 github_pat_[A-Za-z0-9_]{82,}
+# Other credentials: a private-key block header (PEM, OpenSSH, PGP), an Anthropic API key, an AWS access key id, a Slack
+# token (bot, user, app and so on, and the xoxe rotation forms). No boundaries, as for the GitHub tokens above.
+-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----
+sk-ant-[A-Za-z0-9_-]{20,}
+(AKIA|ASIA)[0-9A-Z]{16}
+xox[abeprs]-[A-Za-z0-9-]{10,}
+xapp-[0-9]-[A-Z0-9]+-[0-9]+-[A-Za-z0-9]+

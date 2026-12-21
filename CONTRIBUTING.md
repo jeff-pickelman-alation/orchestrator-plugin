@@ -52,7 +52,7 @@ only, with the pinned
 ruff and shellcheck installed from `tools/lint-requirements.txt` and `CI_REQUIRE_LINT=1`, so a missing tool fails there; on a machine
 without them `sh tools/ci-suites.sh` prints `suite: lint skipped (...)`, which is not a pass.
 
-Dependabot (`.github/dependabot.yml`) opens a monthly pull request for the GitHub Actions the workflows use. Treat it as
+Dependabot (`.github/dependabot.yml`) opens a monthly pull request for the GitHub Actions the workflows use and for the hashed lint pins in `tools/lint-requirements.txt`. Treat it as
 a notification, not a pull request to merge: a squash merge would author the commit as `dependabot[bot]`, which only the
 release workflow's own commits may be, and its body carries upstream `#N` and `pull/N` references that the leak check's
 `--message` pass refuses, so `pr-meta` fails it by design. Re-apply its diff on your own branch under your own identity,
@@ -60,7 +60,9 @@ with a conventional title (`ci(deps): ...`) and a plain body, open that pull req
 to it before you hand the new one off. Closing deletes Dependabot's branch; run `git fetch --prune` (or `git remote
 prune origin`) afterwards, because a clone that fetched `dependabot/...` keeps its remote-tracking ref until pruned, and
 `--history` scans it. Dependabot's commit messages end with a sign-off carrying GitHub's public bot address, which
-`tools/leak-allowlist.txt` absorbs (and only that address) so that branch never turns the `leak` check red.
+`tools/leak-allowlist.txt` absorbs (and only that address) so that branch never turns the `leak` check red. The allowlist
+drops generic hits only, never a private-pattern hit, and the check refuses to run (exit 2) when an entry matches one of
+its built-in canary shapes, which is what a blanket entry such as `.*` does.
 
 ## Releases
 
@@ -135,7 +137,7 @@ fails when one is broken, and where nothing does.
 | Skill text never runs a raw close or archive | `test_close_guard_text` | `test_close_guard_text` `test_planted_raw_line_fails_the_scan` | Only `*.md` under `plugins/`, tests excluded. Any line of an allow-listed file that contains its marker passes. |
 | No code span or fenced line of skill text holds a `$?` in a command, or a `$(...)`, `${...}`, backtick or `<(...)` substitution in a segment (split on `;`, `&&`, `\|\|`, `\|`) that a `plugin` group allow rule matches (`allowrules.matches`) | `test_prompting_shell_text` | `test_prompting_shell_text` `test_planted_line_fails_the_scan` | Only code spans and fenced lines of `*.md` under `plugins/`, tests excluded; README and `docs/` are not scanned. A span that is only an expansion (`$?`) is read as a name, not a command. `bash -c` and `bash <file>` are not flagged: they ask too, but a skill may need a script. A `$(...)` or `${...}` after a command the plugin does not allow (`test "$(...)" = <sha>`, `git`) is not flagged, though it asks too. A fenced command is joined across a trailing `\` or `&&` (`mdshell`, shared with the forge-text scan), but a code span wrapped across two lines is read as two pieces, and bin `->` hints and hook messages are not scanned. A segment is matched from its first word, so a plugin command after `$(`, `do`, `then` or an environment assignment (`x=$(orch-inbox list ...)`, `X=1 orch-mark ...`) is not seen. A form the probe in `docs/platform-notes.md` § Shell forms that ask did not cover is not known to ask. |
 | Forge text is never retyped into a command | `test_forge_text_commands` | `test_forge_text_commands` `test_a_planted_retyped_title_fails` | Only the listed prose placeholders (`<title>`, `<body>`, `<reply>` and the like) sharing a code span with `gh` or `git`; `<branch>` and `<path>` are prose-rule only (too common in own-branch commands to pattern-match); a command written without a placeholder (a literal example title) is not seen; a fenced command is read as one span across `\\` and `&&` line ends, an inline span per line only; `~~~` fences and other placeholder spellings (`<PR title>`) are not seen. |
-| No private material in tracked files, history or PR text | `tools/leak-check.sh` (CI, and `--history`, `--message` by hand) | `tools/test_leak_check.sh` (a planted leak per pattern shape, in a file, a commit and a message) | Private patterns never run in CI. Binary files and PR comments are not scanned, and author and committer emails, ref names and tags are read only by the pre-push hook, where it is installed and not bypassed. |
+| No private material in tracked files, history or PR text | `tools/leak-check.sh` (CI, and `--history`, `--message` by hand) | `tools/test_leak_check.sh` (a planted leak per pattern shape, in a file, a commit and a message; a private word the allowlist names; a blanket allowlist entry; each credential shape in a file and a message, and two of them in history) | Private patterns never run in CI. The credential shapes are GitHub, Anthropic, AWS and Slack tokens and private-key headers; other providers' keys pass. Binary files and PR comments are not scanned, and author and committer emails, ref names and tags are read only by the pre-push hook, where it is installed and not bypassed. |
 | PR title and no hand release edit | the `pr-meta` workflow (`tools/release.py check-title`, `check-hand-release`; `tools/leak-check.sh --message`) | `test_release` `CheckTitleTests`, `HandReleaseEditTests`; `tools/test_leak_check.sh` | The title's type is not compared with the diff, so a releasing type on a docs-only change passes. Nothing runs the workflow file itself on a bad PR. |
 
 ## Use a GitHub noreply address for your commits
@@ -159,4 +161,6 @@ no personal details.
 
 `pr-meta` refuses a title that holds a backtick, `$`, a double quote, a backslash or a control character (a newline or
 a tab, for example): exit 1, one line on stderr saying to retitle. A command that retypes a title inside double quotes
-would otherwise evaluate it. Parentheses and single quotes stay allowed.
+would otherwise evaluate it. Parentheses and single quotes stay allowed. It also refuses markup that a release note
+would render: a link or image (`](`), an HTML tag or autolink (`<` before a letter, `/`, `!` or `?`), a bare
+http, https or ftp URL or `www.`. A subject already on `main` that holds such markup is shown as inline code in the notes.

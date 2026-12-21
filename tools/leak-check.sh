@@ -6,7 +6,7 @@
 # (unreadable or empty pattern file, invalid regex, dead filter).
 #
 # Patterns: tools/leak-patterns.txt (case-sensitive) plus $LEAK_PATTERNS_PRIVATE
-# (case-insensitive), minus tools/leak-allowlist.txt. Both pattern files, the
+# (case-insensitive). The allowlist tools/leak-allowlist.txt drops generic hits only, never a private one. Both pattern files, the
 # allowlist and tools/leak-history-accepted.txt are excluded by path, in the tree
 # scan and in the history scan.
 #
@@ -64,7 +64,8 @@ Scans the tracked and untracked (not ignored) files for owner-identifying conten
   -h, --help     print this help and exit 0 without scanning
 
 Patterns: tools/leak-patterns.txt (case-sensitive), plus the file named by
-$LEAK_PATTERNS_PRIVATE (case-insensitive), minus tools/leak-allowlist.txt.
+$LEAK_PATTERNS_PRIVATE (case-insensitive). tools/leak-allowlist.txt drops generic
+hits only; an entry matching a built-in canary shape exits 2.
 
 tools/leak-history-accepted.txt: one tab-separated line per accepted hit,
 "<12-char sha><TAB><message or path><TAB><generic pattern><TAB><reason>". A hit is
@@ -263,11 +264,35 @@ done
     printf '%s\n' "/ho""me/someone/x"
     printf '%s\n' "someone""@example.""org"
     printf '%s\n' '$'"12.50"
+    printf '%s\n' '$'"1,234"
+    printf '%s\n' '$'"5k"
+    printf '%s\n' '$'"250"
     printf '%s\n' "ABC""-123"
     printf '%s\n' "see #""77"
+    printf '%s\n' "pu""ll/77"
+    printf '%s\n' "gh""p_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    printf '%s\n' "github""_pat_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    printf '%s\n' "-----BEGIN RSA PRIV""ATE KEY-----"
+    printf '%s\n' "sk-""ant-aaaaaaaaaaaaaaaaaaaa"
+    printf '%s\n' "AK""IAAAAAAAAAAAAAAAAA"
+    printf '%s\n' "xo""xb-aaaaaaaaaa"
+    printf '%s\n' "xa""pp-1-A0123-1234567890-abcdef"
+    printf '%s\n' "sk-""ant-api03-aaaaaaaaaaaaaaaaaaaaaaaa"
+    printf '%s\n' "AS""IAAAAAAAAAAAAAAAAA"
+    printf '%s\n' "xo""xp-aaaaaaaaaa"
+    printf '%s\n' "gh""o_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    printf '%s\n' "-----BEGIN OPENSSH PRIV""ATE KEY-----"
 } > "$WORK/canary-generic"
+CANARY_N=22
 n=$(grep -c -E -f "$WORK/generic" "$WORK/canary-generic")
-[ "$n" -eq 6 ] || fail_guard "generic patterns matched $n of 6 canary lines: this grep cannot run them"
+[ "$n" -eq "$CANARY_N" ] || fail_guard "generic patterns matched $n of $CANARY_N canary lines: this grep cannot run them"
+# The allowlist drops a hit whose matched text it matches in full, so an entry that matches what a generic pattern
+# matches on a canary line silences that whole shape. Such an entry is refused, which catches a blanket entry such as
+# ".*" (a narrower entry that silences part of a shape is for review: the file is excluded from the scan by path).
+grep -o -E -f "$WORK/generic" "$WORK/canary-generic" > "$WORK/canary-hits"
+if [ -s "$WORK/allow" ] && grep -q -x -E -f "$WORK/allow" "$WORK/canary-hits"; then
+    fail_guard "an allowlist entry matches a built-in canary shape: it would silence every hit of that shape"
+fi
 
 if [ -n "$CANARY" ]; then
     [ -r "$CANARY" ] || fail_guard "canary file unreadable"
@@ -487,14 +512,14 @@ if [ "$HISTORY" -eq 1 ] || [ -n "$RANGE" ]; then
 fi
 
 # --- scan ---------------------------------------------------------------------
-scan_set() { # scan_set <patternfile> <case flag or empty> <where file> <text file> <redact: 1 prints "private" for the pattern>
+scan_set() { # scan_set <patternfile> <case flag or empty> <where file> <text file> <redact: 1 prints "private" for the pattern> <allowlist: 1 applies it>
     [ -s "$1" ] || return 0
     while IFS= read -r p; do
-        # -o -n: "lineno:matched text"; the allowlist drops matches in full.
+        # -o -n: "lineno:matched text"; the allowlist drops matches in full, for the generic set only.
         grep -o -n $2 -E -e "$p" "$4" 2> /dev/null | while IFS= read -r hit; do
             ln=${hit%%:*}
             txt=${hit#*:}
-            if [ -s "$WORK/allow" ] && printf '%s\n' "$txt" | grep -q -x -E -f "$WORK/allow"; then
+            if [ "$6" = 1 ] && [ -s "$WORK/allow" ] && printf '%s\n' "$txt" | grep -q -x -E -f "$WORK/allow"; then
                 continue
             fi
             shown=$p
@@ -504,16 +529,16 @@ scan_set() { # scan_set <patternfile> <case flag or empty> <where file> <text fi
     done < "$1"
 }
 # Accepted history hits drop from the generic hits only: a private hit is a real leak and is never exempted.
-scan_set "$WORK/generic" "" "$WORK/where" "$WORK/text" 0 > "$WORK/hits-generic"
+scan_set "$WORK/generic" "" "$WORK/where" "$WORK/text" 0 1 > "$WORK/hits-generic"
 if [ -s "$WORK/accepted" ]; then
     grep -v -x -F -f "$WORK/accepted" "$WORK/hits-generic" > "$WORK/hits"
     [ $? -le 1 ] || fail_guard "cannot filter hits with the accepted-hits file"
 else
     cp "$WORK/hits-generic" "$WORK/hits"
 fi
-scan_set "$WORK/private" "-i" "$WORK/where" "$WORK/text" 1 >> "$WORK/hits"
+scan_set "$WORK/private" "-i" "$WORK/where" "$WORK/text" 1 0 >> "$WORK/hits"
 # Added lines of the pattern files in a range: private patterns only (generic patterns are written there on purpose).
-[ -s "$WORK/where-pv" ] && scan_set "$WORK/private" "-i" "$WORK/where-pv" "$WORK/text-pv" 1 >> "$WORK/hits"
+[ -s "$WORK/where-pv" ] && scan_set "$WORK/private" "-i" "$WORK/where-pv" "$WORK/text-pv" 1 0 >> "$WORK/hits"
 [ -s "$WORK/idhits" ] && cat "$WORK/idhits" >> "$WORK/hits"
 
 if [ -s "$WORK/hits" ]; then
