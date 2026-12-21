@@ -159,6 +159,37 @@ class SuccessorPromptTests(unittest.TestCase):
         self.assertTrue(prompt.isascii() and "'" not in prompt and '"' not in prompt, prompt)
 
 
+class SuccessorTitleTests(unittest.TestCase):
+    def test_no_domain_leaves_the_prompt_as_it_was(self):
+        self.assertEqual(selfreseat.successor_prompt("/x/c.md", None), selfreseat.successor_prompt("/x/c.md"))
+        self.assertEqual(selfreseat.session_title(None), (None, None))
+
+    def test_the_core_hook_reads_the_title_the_prompt_carries(self):
+        """The contract between the plugins: what this prompt carries is what the core's UserPromptSubmit hook titles
+        the session, and a title this side accepts is one the core accepts."""
+        sys.path.insert(0, os.path.join(CORE, "lib"))
+        from orchlib import sessiontitle
+        title, warning = selfreseat.session_title("my-effort")
+        self.assertEqual((title, warning), ("[orc] my-effort", None))
+        prompt = selfreseat.successor_prompt("/x/continuation.md", title)
+        self.assertTrue(prompt.startswith("Read /x/continuation.md."), prompt)
+        self.assertEqual(sessiontitle.title_from_prompt(prompt), "[orc] my-effort")
+        self.assertEqual(selfreseat.TITLE_MARKER, sessiontitle.MARKER)
+        self.assertEqual(selfreseat.MAX_TITLE, sessiontitle.MAX_TITLE)  # the limits are copies: they move together
+        self.assertTrue(prompt.isascii() and "'" not in prompt and '"' not in prompt, prompt)
+        for domain in ("orch plugin.dev_2", "a", "x" * (selfreseat.MAX_TITLE - len("[orc] ")), "a-b"):
+            accepted = selfreseat.session_title(domain)[0]
+            self.assertEqual(sessiontitle.clean(accepted), accepted, domain)  # control: it is accepted at all
+            self.assertEqual(sessiontitle.title_from_prompt(selfreseat.successor_prompt("/x", accepted)), accepted)
+
+    def test_a_domain_the_marker_cannot_carry_gets_no_title_and_a_warning(self):
+        for bad in ("a(b", "a)b", "x" * 80, " d", "d ", "d\n", "a\x07b", "it's", 'a"b', "a`b", "a$b", "caf\u00e9", "-x",
+                    "a/b"):
+            title, warning = selfreseat.session_title(bad)
+            self.assertIsNone(title, repr(bad))
+            self.assertIn("cannot name a session", warning, repr(bad))
+
+
 class ReseatCase(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
@@ -321,6 +352,24 @@ class GateTests(ReseatCase):
         self.assertIn("Read %s." % self.continuation, out)
         self.assertIn("orchestrator-reseat", out)
         self.assertIn("orch-boot", out)
+
+    def test_domain_puts_the_title_marker_in_the_planned_and_the_launched_prompt(self):
+        proc = self.reseat("--no-background-tasks", "--dry-run", "--domain", "my-effort", env=self.env())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("(orch-session-title=[orc] my-effort)", proc.stdout)
+        proc = self.reseat("--no-background-tasks", "--dry-run", env=self.env())  # control: no domain, no marker
+        self.assertNotIn("orch-session-title", proc.stdout)
+        proc = self.reseat("--no-background-tasks", "--domain", "my-effort",
+                           env=self.env(STUB_SUCCESSOR="1", STUB_BANNER="1"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        create = self.calls()[0]
+        self.assertTrue(create[create.index("--prompt") + 1].endswith("(orch-session-title=[orc] my-effort)"))
+
+    def test_an_unusable_domain_warns_and_the_dry_run_goes_on_without_a_marker(self):
+        proc = self.reseat("--no-background-tasks", "--dry-run", "--domain", "a(b", env=self.env())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("cannot name a session", proc.stderr)
+        self.assertNotIn("orch-session-title", proc.stdout)
 
     def test_gate_refuses_without_declaration(self):
         before = self.snapshot()

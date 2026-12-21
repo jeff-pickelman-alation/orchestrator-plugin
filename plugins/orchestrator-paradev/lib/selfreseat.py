@@ -4,6 +4,7 @@ raises `paradevws.Stop` with the exit code. The command's docstring is the contr
 """
 import json
 import os
+import re
 import secrets
 import shlex
 import shutil
@@ -13,6 +14,7 @@ import time
 
 import closeguard
 import launcher
+import orcname
 import paradevws
 import screens
 from paradevws import Stop
@@ -165,15 +167,37 @@ def address_get(records, token=None, timeout=None):
     return paradevws.address_fields(proc.stdout)
 
 
-def successor_prompt(continuation):
+TITLE_MARKER = "orch-session-title="  # the core plugin's hook reads it (orchlib.sessiontitle); plugins install separately
+MAX_TITLE = 80
+
+
+def session_title(domain):
+    """`(title, warning)`: the successor's session title, `[orc] <domain>` (`orcname.workspace_name`), or None, and why
+    there is none when a `--domain` was given. The prompt stays ASCII with no quote character, one line, so a domain
+    takes letters, digits, dot, dash, underscore and inner spaces, starting with a letter or digit, `MAX_TITLE`
+    characters at most with the label. Any other domain gets no title: the re-seat itself goes on, since a name is no
+    reason to stop one."""
+    if not domain:
+        return None, None
+    title = orcname.workspace_name(domain)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ -]*[A-Za-z0-9._-]|[A-Za-z0-9]", domain) or len(title) > MAX_TITLE:
+        return None, ("--domain %r cannot name a session (letters, digits, `.`, `-`, `_` and inner spaces, at most %d "
+                      "characters with the `[orc] ` label): the successor keeps the name Claude Code gives it"
+                      % (domain, MAX_TITLE))
+    return title, None
+
+
+def successor_prompt(continuation, title=None):
     """The successor's whole first prompt. Its fixed text is ASCII with no quote character; the path it carries is
     whatever the caller passed, and quoting it is the launcher's job. It names the boot because nothing else in a
     fresh session's first turn does: the continuation's Next step need not, and the skills that hold the rule are not
     loaded yet. It calls the session the successor, since "re-seated" is the word the skill uses for the predecessor
-    that stands down."""
-    return ("Read %s. You are the successor session orch-reseat launched: before you act on its Next step, run the "
-            "boot in the orchestrator-reseat skill, every step of its successor boot section, beginning with "
-            "orch-boot. Then follow the file." % continuation)
+    that stands down. A prompt that begins with a path would title the session by it, so `title` ends the prompt as the
+    marker the core plugin's UserPromptSubmit hook turns into the session's title."""
+    prompt = ("Read %s. You are the successor session orch-reseat launched: before you act on its Next step, run the "
+              "boot in the orchestrator-reseat skill, every step of its successor boot section, beginning with "
+              "orch-boot. Then follow the file." % continuation)
+    return prompt + (" (%s%s)" % (TITLE_MARKER, title) if title else "")
 
 
 def plan(args, bound, terminal, prompt, launching=False):
@@ -232,7 +256,10 @@ def reseat(args):
     interval = resolve_poll()
     call_timeout = resolve_call_timeout()
     check_budget(args)
-    prompt = successor_prompt(args.prompt_file)
+    title, title_warning = session_title(args.domain)
+    if title_warning:
+        say("warning: " + title_warning)
+    prompt = successor_prompt(args.prompt_file, title)
 
     # 1. The gate, the same for a dry run: a dry run never passes what the real run refuses. Nothing is written until
     # all of it holds.

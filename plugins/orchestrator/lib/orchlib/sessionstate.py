@@ -51,6 +51,14 @@ def is_session_id(value):
     return isinstance(value, str) and SESSION_ID.fullmatch(value) is not None
 
 
+def session_path(data_dir, folder, session):
+    """`<data_dir>/<folder>/<session>`, the per-session file a marker or record is kept in, or None when there is no
+    `data_dir` or `session` is not an id that can name a file (`is_session_id`)."""
+    if not data_dir or not is_session_id(session):
+        return None
+    return os.path.join(data_dir, folder, session)
+
+
 def is_headless_entrypoint(entry):
     """Whether a `CLAUDE_CODE_ENTRYPOINT` value names a headless (print or SDK) session. The one place the prefix
     is tested, so the seat detection and the migration notice cannot disagree."""

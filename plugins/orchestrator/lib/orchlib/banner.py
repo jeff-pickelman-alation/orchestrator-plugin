@@ -57,9 +57,7 @@ def message(status):
 
 
 def _flag(data_dir, session):
-    if not data_dir or not sessionstate.is_session_id(session):
-        return None
-    return os.path.join(data_dir, DIR, session)
+    return sessionstate.session_path(data_dir, DIR, session)
 
 
 def arm(data_dir, session, status):

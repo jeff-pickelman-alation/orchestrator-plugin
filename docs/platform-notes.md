@@ -289,6 +289,29 @@ place has no such layout, so without a flag the command exits 2 and says so. Not
 interactive `/clear` (acceptance covers it); the hook's behaviour is unit-tested against the documented `SessionStart`
 payload (`source`, `cwd`).
 
+## Session titles (probed)
+
+Probed on Claude Code 2.1.350 (the hook) and 2.1.354 (the launcher), with scratch sessions; a session's `name` and
+`nameSource` are in `~/.claude/sessions/<pid>.json`, and `ListAgents` shows that name.
+
+- A hook's `hookSpecificOutput.sessionTitle` on `UserPromptSubmit` renames the session (`nameSource: hook`), and a
+  `SendMessage` to the new name resolves to that session (the probe session held the message for approval, so delivery
+  to its model was not observed). The same output on `SessionStart` with source `startup` was not applied. The plugin
+  therefore titles from a prompt (`orchlib.sessiontitle`, `hooks/session_title.py`): the launch prompt, which ends with
+  the marker.
+- The launcher keeps the marker: `superset agents create --local --agent claude --prompt "... (orch-session-title=[orc]
+  f4-probe)"` started `claude` with the prompt intact, and `ListAgents` then showed `[orc] f4-probe [<ref>]`.
+- A `SendMessage` to `<title> [<ref>]` also resolves to the session (same hold) when the title has brackets and a space
+  (`[orc] <domain> [<ref>]`).
+- A session given a title by `-n` or `/rename` has it in the hook input as `session_title`; a session with none has no
+  such key. The plugin never overrides one.
+- `claude --resume <id>` keeps the session id and the title and gives a new `ListAgents` ref; a resumed holder
+  re-stamps its address (`orchestrator` skill; `orch-notify send` prints a `check:` line).
+- The marker is not authenticated, by decision: a prompt that ends with it can rename a session that has no title yet,
+  once, and nothing else (with no plugin data directory nothing records the first title, so there each such prompt
+  renames it again). `ListAgents` shows the title, so a session titled by another's text can share a name with a
+  real orchestrator; senders send as `orch-notify` prints the address, never to a name picked from `ListAgents`.
+
 ## Sessions and the Superset CLI (probed)
 
 Probed with scratch workspaces and sessions (Claude Code 2.1.327, superset CLI 2.0.5):

@@ -21,7 +21,8 @@ import shutil
 import stat
 import time
 
-from orchlib import banner, config, migrations, pointer, prwatchstate, questioncount, roster, sessionstate
+from orchlib import (banner, config, migrations, pointer, prwatchstate, questioncount, roster, sessionstate,
+                     sessiontitle)
 from orchlib import private
 
 ACTIVE = "active"
@@ -454,17 +455,18 @@ def _prune_watch_dir(data_dir, name, now, origin_state):
 
 
 def prune(data_dir, now, keep, origin_state):
-    """Remove what has outlived its use; the count removed. Markers, `seam/`, `held/` and `banner/` files older than
-    `sessionstate.PRUNE_AFTER` (except markers named in `keep`: the sessions online addresses name; regular files only,
-    and nothing in a folder that is a symlink or another user's: `_age_files`; the watch root is refused the same way
-    and a watch folder that is a symlink is skipped), watch directories past `WATCH_MAX_AGE` from their creation,
-    watch entries whose `origin_state(origin)` is `closed` or `gone` (`unreadable` and anything else keeps the entry),
-    and an emptied or entry-less directory. A session state file is removed only when the prune removes the last entry
-    of an unmarked session's watch."""
+    """Remove what has outlived its use; the count removed. Markers, `seam/`, `held/`, `banner/` and `titled/` files
+    older than `sessionstate.PRUNE_AFTER` (except markers named in `keep`: the sessions online addresses name; regular
+    files only, and nothing in a folder that is a symlink or another user's: `_age_files`; the watch root is refused the
+    same way and a watch folder that is a symlink is skipped), watch directories past `WATCH_MAX_AGE` from their
+    creation, watch entries whose `origin_state(origin)` is `closed` or `gone` (`unreadable` and anything else keeps the
+    entry), and an emptied or entry-less directory. A session state file is removed only when the prune removes the last
+    entry of an unmarked session's watch."""
     removed = _age_files(os.path.join(data_dir, ACTIVE), now, sessionstate.PRUNE_AFTER, keep=set(keep))
     removed += _age_files(os.path.join(data_dir, SEAM), now, sessionstate.PRUNE_AFTER)
     removed += _age_files(os.path.join(data_dir, HELD), now, sessionstate.PRUNE_AFTER)
     removed += _age_files(os.path.join(data_dir, banner.DIR), now, sessionstate.PRUNE_AFTER)
+    removed += _age_files(os.path.join(data_dir, sessiontitle.DIR), now, sessionstate.PRUNE_AFTER)
     removed += _age_files(os.path.join(data_dir, CLAIM), now, WATCH_MAX_AGE)
     try:
         fd = private.open_own_dir(os.path.join(data_dir, WATCH))  # `watch` refuses the same root (`safe_dir`)

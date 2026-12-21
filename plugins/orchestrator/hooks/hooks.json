@@ -84,6 +84,16 @@
             "command": "sh",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh",
+              "title",
+              "${CLAUDE_PLUGIN_ROOT}/hooks/session_title.py"
+            ],
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "sh",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh",
               "state",
               "${CLAUDE_PLUGIN_ROOT}/hooks/session_state.py"
             ],

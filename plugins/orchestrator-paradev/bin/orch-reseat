@@ -2,7 +2,7 @@
 """orch-reseat: replace this orchestrator with a fresh session of itself, in its own Superset workspace.
 
   orch-reseat --dir <records> --workspace <id> --agent <preset> --model <a model name the launcher accepts> [--effort <level>]
-              --prompt-file <continuation> --token <t> --no-background-tasks [--bound-minutes m] [--terminal <own terminal id>]
+              --prompt-file <continuation> --token <t> --no-background-tasks [--domain <d>] [--bound-minutes m] [--terminal <own terminal id>]
               [--launch-timeout s] [--banner-timeout s] [--online-timeout s] [--dry-run] [--no-model-check]
               [--finish-human-path]
 
@@ -20,7 +20,9 @@ In order, stopping at the first failure:
      fence; finishing a human-path reseating needs it and is refused there (exit 3).
   3. Launches `superset agents create --local --prompt <prompt>` with --model, and --effort when a level is passed. The
      prompt names the continuation, says the session is the successor, and tells it to run every step of the
-     orchestrator-reseat boot before the continuation's Next step (selfreseat.successor_prompt).
+     orchestrator-reseat boot before the continuation's Next step (selfreseat.successor_prompt). With --domain it ends with the marker
+     that titles the session `[orc] <domain>` (the core plugin's UserPromptSubmit hook), so ListAgents shows that, not the
+     path.
   4. Reads back: waits for the Claude Code banner on the new terminal, then for the address file to show a newer
      epoch at `state: online`. This is the old session's last act.
 
@@ -105,6 +107,8 @@ def parser():
                                     "refused: it also turns on dynamic workflows); omitted, this session's own "
                                     "$CLAUDE_EFFORT is carried when it is one of them" % ", ".join(launcher.EFFORT_LEVELS))
     p.add_argument("--prompt-file", required=True, help="the continuation the successor reads")
+    p.add_argument("--domain", help="the effort's domain: the successor's session is titled `[orc] <domain>` (the "
+                                    "workspace's name), so peers see a readable name, not the continuation's path")
     p.add_argument("--token", required=True, help="your token (it must hold the address)")
     p.add_argument("--no-background-tasks", action="store_true",
                    help="declare that no background task, monitor or subagent of yours is running")

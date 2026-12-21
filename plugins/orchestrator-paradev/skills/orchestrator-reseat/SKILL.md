@@ -98,8 +98,14 @@ outlive the shell call: see the background row below.
 
 ```
 orch-reseat --dir <records> --workspace <your workspace id> --agent <preset> --model <a model name the launcher accepts> \
-  [--effort <level>] --prompt-file <continuation> --token <yours> --no-background-tasks
+  [--effort <level>] --prompt-file <continuation> --token <yours> --no-background-tasks --domain <domain>
 ```
+
+`--domain` titles the successor's session `[orc] <domain>`, so `ListAgents` and seats see that name, not the
+continuation's path. It is the effort's domain, the value the successor passes `orch-own-workspace` in its boot, so
+read it from your own continuation (the Roster section names it; write it there if it does not). Leave it off only when
+the effort has no domain; a domain outside letters, digits, `.`, `-`, `_` and
+inner spaces gets a warning and no title, and the re-seat goes on.
 
 Pass `--effort` with your policy's `deciding` level when it has an `effort-tiers` line (an orchestrator's next stretch
 is deciding). Without the line, leave it out: the command carries your own session's level (`$CLAUDE_EFFORT`, which

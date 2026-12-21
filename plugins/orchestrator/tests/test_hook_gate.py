@@ -1,5 +1,6 @@
 """Tests for the hooks' `gate.sh` files: which sessions start a hook's python. Each runs under `sh` and, when it is
 installed, `dash` (the Linux container's `/bin/sh`)."""
+import json
 import os
 import re
 import shutil
@@ -213,6 +214,38 @@ class BannerModeTests(GateCase):
                 proc = self.run_gate(shell, CORE_GATE, "banner", self.script, env=env)
                 self.assertEqual((proc.returncode, proc.stdout), (0, ""), env)
                 self.assertFalse(self.ran(), env)
+        self.each(go)
+
+
+class TitleModeTests(GateCase):
+    """`gate.sh title` starts its script, in any session, only for a prompt carrying the session-title marker, and hands
+    the whole prompt to the script on stdin."""
+
+    def test_runs_for_the_marker_in_an_unmarked_session_and_not_without_it(self):
+        def go(shell):
+            proc = self.run_gate(shell, CORE_GATE, "title", self.script, env=self.env(),
+                                 stdin='{"prompt": "go (orch-session-title=t)"}')
+            self.assertEqual((proc.returncode, proc.stdout), (0, "ran\n"))
+            self.assertTrue(self.ran())
+            os.remove(self.sentinel)
+            proc = self.run_gate(shell, CORE_GATE, "title", self.script, env=self.env(), stdin='{"prompt": "go"}')
+            self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+            self.assertFalse(self.ran())
+        self.each(go)
+
+    def test_a_large_escaped_prompt_reaches_the_script_whole(self):
+        body = json.dumps({"prompt": "line\nwith \"quotes\" and \\ " * 4000 + " (orch-session-title=t)"})
+
+        def go(shell):
+            self.run_gate(shell, CORE_GATE, "title", self.script, env=self.env(), stdin=body)
+            with open(self.sentinel) as fh:
+                self.assertEqual(fh.read(), body + "\n")  # the here-document adds the one newline
+        self.each(go)
+
+    def test_no_ids_still_runs_for_the_marker(self):
+        def go(shell):
+            self.run_gate(shell, CORE_GATE, "title", self.script, env={}, stdin="x orch-session-title=t")
+            self.assertTrue(self.ran())
         self.each(go)
 
 
