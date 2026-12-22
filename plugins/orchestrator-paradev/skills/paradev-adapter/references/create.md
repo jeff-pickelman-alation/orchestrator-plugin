@@ -211,8 +211,12 @@ A session launched from the CLI runs in a terminal that no pane shows (`attached
    retry.": run `superset workspaces open <id> --local`, then list the panes again and retry `new-tab`, up to 5
    times, 1 s apart. If a pane now shows the terminal, focus it instead of running `new-tab` again. The app may
    act a moment after the command returns, so the first retries can still report no layout. If all 5 do, the open has
-   already run and raised the app: do not run it again; tell the human, or retry `new-tab` later. The error was seen on
+   already run and raised the app: do not run it again; tell the human, or list the panes later and run `new-tab` only if none shows the terminal. A `new-tab`
+   that fails any other way (a timeout, or no `paneId`) may still have made its pane: list the panes and focus one that
+   shows the terminal before any second `new-tab`. The error was seen on
    workspaces created from the CLI that the desktop app had never opened. Run the open when that error appears, not
    before it: `workspaces open` is a deep link, and it brings the Paradev app to the front over whatever the human is
    working in (`open -g` on the link does not stop it), so an open you did not need costs them their focus.
-   `orch-seat-reseat` does exactly this in code, with this retry.
+   `orch-seat-reseat` does this in code with two differences: it retries only after the no-layout error, and it lists the
+   panes once more after a `new-tab` that worked, focusing the first pane shown and noting when two show the terminal.
+   Each call in it has a 10 s limit.

@@ -16,7 +16,14 @@ ADAPTER = os.path.join(PLUGINS, "orchestrator-paradev", "skills", "paradev-adapt
 CREATE = os.path.join(ADAPTER, "references", "create.md")
 SKILL = os.path.join(ADAPTER, "SKILL.md")
 USAGE = os.path.join(PLUGINS, "orchestrator-paradev", "bin", "orch-seat-reseat")
-RETRY = "up to %d times, %d s apart" % (paradevws.OPEN_TRIES, paradevws.OPEN_WAIT)  # how the docs say the retry
+
+
+def retry_phrase():
+    """How the docs say the retry, from the constants now in force."""
+    return "up to %d times, %d s apart" % (paradevws.OPEN_TRIES, paradevws.OPEN_WAIT)
+
+
+RETRY = retry_phrase()
 ERROR = "no pane layout in the desktop app yet"
 OPEN_FIRST = "0. `superset workspaces open <id> --local --json` first. "
 
@@ -78,9 +85,13 @@ class RetryRuleMatchesTheCode(unittest.TestCase):
         self.assertIn("landed + %d (the open fallback" % paradevws.OPEN_ALLOWANCE, self.collapsed(USAGE))
 
     def test_a_changed_constant_fails_it(self):
+        # the planted violation: with a constant changed, the phrase the check looks for is not in the text
         with unittest.mock.patch.object(paradevws, "OPEN_TRIES", paradevws.OPEN_TRIES + 1):
-            changed = "up to %d times, %d s apart" % (paradevws.OPEN_TRIES, paradevws.OPEN_WAIT)
-        self.assertNotIn(changed, self.collapsed(CREATE))
+            changed = retry_phrase()
+        self.assertNotEqual(changed, RETRY)
+        for path in (CREATE, SKILL, USAGE):
+            self.assertNotIn(changed, self.collapsed(path), path)
+            self.assertIn(RETRY, self.collapsed(path), path)  # the check passes on the real constant and fails on the planted one
 
 
 if __name__ == "__main__":

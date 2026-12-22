@@ -931,11 +931,16 @@ def show(ctx, listing):
                         out = paradevws.json_of(new_tab, "superset panes new-tab", timeout=paradevws.OPEN_CALL_TIMEOUT)
                         break
                     except Stop as again:
-                        # Only the no-layout error is retried: any other failure (a timeout included) may have made the
-                        # pane anyway, and a second new-tab would put two panes on the terminal.
-                        if NO_LAYOUT not in str(again) or last:
+                        if NO_LAYOUT in str(again) and not last:
+                            time.sleep(paradevws.OPEN_WAIT)
+                            continue
+                        # Any other failure (a timeout included) may have made the pane anyway, and a second new-tab
+                        # would put two panes on the terminal: list once more and focus a pane that shows, and stop
+                        # only when none does.
+                        pane = settled_pane(ctx, None)
+                        if pane is None:
                             raise
-                        time.sleep(paradevws.OPEN_WAIT)
+                        break
                 if out is not None:
                     pane = settled_pane(ctx, out)
             if pane is None:
@@ -949,7 +954,8 @@ def show(ctx, listing):
     except Stop as stop:
         ran = ""
         if opened:
-            again = "focus pane %s" % pane if pane else "list the panes and retry `panes new-tab`"
+            again = "focus pane %s" % pane if pane else (
+                "list the panes and focus one that shows %s; run `panes new-tab` only if none does" % ctx.successor)
             ran = "; `workspaces open` already ran and raises the app, so do not run it again: %s" % again
         return "showing it failed (%s)%s: show it as references/create.md § Make a session visible says%s" % (
             stop, ran, " (%s)" % quoted(focus) if focus else ""), None

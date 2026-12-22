@@ -125,14 +125,62 @@ class ShowAfterNoLayout(unittest.TestCase):
         self.assertEqual(sleep.call_count, 1)
 
     def test_a_new_tab_failure_other_than_no_layout_is_not_repeated(self):
-        # a new-tab that failed (or timed out) may still have made its pane: a second one would double it
+        # a new-tab that failed (or timed out) may still have made its pane: a second one would double it. With no
+        # pane showing after it, the run stops and the hand message sends the person to look before any new-tab.
         ctx = FakeCtx()
         json_of = new_tab_results(stop(NO_LAYOUT), stop("superset panes new-tab timed out"))
-        (hand, pane), sleep = self.run_show(ctx, json_of, [EMPTY])
+        (hand, pane), sleep = self.run_show(ctx, json_of, [EMPTY, EMPTY])
         self.assertIsNone(pane)
         self.assertIn("timed out", hand)
+        self.assertIn("focus one that shows %s; run `panes new-tab` only if none does" % SUCC, hand)
+        self.assertNotIn("retry `panes new-tab`", hand)
         self.assertEqual(json_of.left, [])  # the first try and one after the open, no more
         sleep.assert_not_called()
+
+    def test_a_new_tab_that_timed_out_but_made_its_pane_is_focused(self):
+        ctx = FakeCtx()
+        json_of = new_tab_results(stop(NO_LAYOUT), stop("superset panes new-tab timed out"))
+        (hand, pane), sleep = self.run_show(ctx, json_of, [EMPTY, ONE])  # the list after the failure shows the pane
+        self.assertEqual((hand, pane), (None, "pane-9"))
+        self.assertEqual([c[1:3] for c in ctx.calls], [["workspaces", "open"], ["panes", "focus"]])
+        self.assertEqual(json_of.left, [])
+
+    def test_a_failed_list_after_a_failed_new_tab_still_stops_with_the_failure(self):
+        ctx = FakeCtx()
+        json_of = new_tab_results(stop(NO_LAYOUT), stop("superset panes new-tab timed out"))
+        (hand, pane), _sleep = self.run_show(ctx, json_of, [EMPTY, stop("superset panes list failed: app busy")])
+        self.assertIsNone(pane)
+        self.assertIn("timed out", hand)  # the new-tab's failure, not the list's
+
+    def test_the_last_try_failing_with_no_layout_lists_once_more_before_stopping(self):
+        ctx = FakeCtx()
+        json_of = new_tab_results(*[stop(NO_LAYOUT)] * (1 + paradevws.OPEN_TRIES))
+        listings = [EMPTY] * paradevws.OPEN_TRIES + [ONE]  # the pane shows only on the list after the last failure
+        (hand, pane), _sleep = self.run_show(ctx, json_of, listings)
+        self.assertEqual((hand, pane), (None, "pane-9"))
+
+    def test_a_failed_list_on_the_last_try_stops_with_the_list_failure(self):
+        ctx = FakeCtx()
+        json_of = new_tab_results(stop(NO_LAYOUT))
+        listings = [stop("superset panes list failed: app starting")] * paradevws.OPEN_TRIES
+        (hand, pane), sleep = self.run_show(ctx, json_of, listings)
+        self.assertIsNone(pane)
+        self.assertIn("app starting", hand)
+        self.assertEqual(sleep.call_count, paradevws.OPEN_TRIES - 1)
+
+    def test_a_new_tab_with_no_pane_id_and_an_empty_settle_list_says_to_look_first(self):
+        ctx = FakeCtx()
+        json_of = new_tab_results(stop(NO_LAYOUT), {})
+        (hand, pane), _sleep = self.run_show(ctx, json_of, [EMPTY, EMPTY])
+        self.assertIsNone(pane)
+        self.assertIn("returned no paneId", hand)
+        self.assertIn("focus one that shows %s; run `panes new-tab` only if none does" % SUCC, hand)
+
+    def test_a_failed_settle_list_keeps_the_new_tabs_own_pane(self):
+        ctx = FakeCtx()
+        json_of = new_tab_results(stop(NO_LAYOUT), {"paneId": "pane-9"})
+        (hand, pane), _sleep = self.run_show(ctx, json_of, [EMPTY, stop("superset panes list failed: busy")])
+        self.assertEqual((hand, pane), (None, "pane-9"))
 
     def test_a_focus_failure_after_the_open_says_to_focus_not_to_new_tab(self):
         ctx = FakeCtx(focus_exit=1)
@@ -166,11 +214,11 @@ class ShowAfterNoLayout(unittest.TestCase):
     def test_the_retries_stop_at_the_bound(self):
         ctx = FakeCtx()
         json_of = new_tab_results(*[stop(NO_LAYOUT)] * (1 + paradevws.OPEN_TRIES))
-        (hand, pane), sleep = self.run_show(ctx, json_of, [EMPTY] * paradevws.OPEN_TRIES)
+        (hand, pane), sleep = self.run_show(ctx, json_of, [EMPTY] * (paradevws.OPEN_TRIES + 1))  # one more list after the last failure
         self.assertIsNone(pane)
         self.assertIn("showing it failed", hand)
         self.assertIn("`workspaces open` already ran and raises the app, so do not run it again", hand)
-        self.assertIn("list the panes and retry `panes new-tab`", hand)
+        self.assertIn("list the panes and focus one that shows", hand)
         self.assertEqual(json_of.left, [])  # the first try plus OPEN_TRIES retries, no more
         self.assertEqual(sleep.call_count, paradevws.OPEN_TRIES - 1)
         self.assertEqual([c[1:3] for c in ctx.calls].count(["workspaces", "open"]), 1)
