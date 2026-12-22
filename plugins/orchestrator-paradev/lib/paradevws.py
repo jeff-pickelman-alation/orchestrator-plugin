@@ -239,7 +239,8 @@ def new_tab_cmd(workspace, tid):
 OPEN_TRIES = 5  # new-tab tries after the open
 OPEN_WAIT = 1  # seconds between tries
 OPEN_CALL_TIMEOUT = 10  # seconds one call in the fallback may take
-# the open, a list and a new-tab per try, the list that checks for a second pane, and the sleeps between tries
+# the open, a list and a new-tab per try, the one list after the last new-tab (the check for a second pane, or the
+# look after a new-tab that failed), and the sleeps between tries
 OPEN_ALLOWANCE = OPEN_CALL_TIMEOUT * (2 + 2 * OPEN_TRIES) + OPEN_WAIT * (OPEN_TRIES - 1)
 
 

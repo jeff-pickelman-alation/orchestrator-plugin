@@ -977,10 +977,10 @@ def settled_pane(ctx, out):
             ctx.workspace, timeout=paradevws.OPEN_CALL_TIMEOUT)).get(ctx.successor) or []
     except Stop:
         return None  # the listing is a check on a pane that exists; its failure does not undo the show
-    # The pane `new-tab` returned counts too when a non-empty listing does not show it yet: that pane exists, so the
-    # app's own pane in the listing makes two. An empty listing proves nothing about it, so it stays the new-tab's own.
+    # The pane `new-tab` returned counts too when the listing does not show it yet: that pane exists, so a pane of the
+    # app's own in the listing makes two.
     made = out.get("paneId") if isinstance(out, dict) else None
-    count = len(shown) + (1 if shown and made and made not in shown else 0)
+    count = len(shown) + (1 if made and made not in shown else 0)
     if count > 1:
         verdict("note: %d panes show the successor %s after the open (the app may have added its own): closing any one "
                 "ends the session, so close none until you have looked" % (count, ctx.successor))
