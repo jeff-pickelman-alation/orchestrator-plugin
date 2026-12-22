@@ -912,7 +912,12 @@ def show(ctx, listing):
                 proc = ctx.call(paradevws.open_cmd(ctx.workspace), timeout=paradevws.OPEN_CALL_TIMEOUT,
                                 failed=EXIT_FOLLOWUP)
                 if proc.returncode != 0:
-                    raise Stop(EXIT_FOLLOWUP, "workspaces open failed: %s" % ((proc.stderr or "").strip() or proc.returncode))
+                    # A timeout (exit 124) says nothing about the link: it may have been delivered and raised the app,
+                    # so the hand text must not read as if the open never ran.
+                    late = " (the link may still have been delivered: look at the app before opening again)" \
+                        if proc.returncode == 124 else ""
+                    raise Stop(EXIT_FOLLOWUP, "workspaces open failed: %s%s" % (
+                        (proc.stderr or "").strip() or proc.returncode, late))
                 opened = True
                 out = None
                 for attempt in range(paradevws.OPEN_TRIES):
@@ -954,9 +959,9 @@ def show(ctx, listing):
     except Stop as stop:
         ran = ""
         if opened:
-            again = "focus pane %s" % pane if pane else (
+            next_step = "focus pane %s" % pane if pane else (
                 "list the panes and focus one that shows %s; run `panes new-tab` only if none does" % ctx.successor)
-            ran = "; `workspaces open` already ran and raises the app, so do not run it again: %s" % again
+            ran = "; `workspaces open` already ran and raises the app, so do not run it again: %s" % next_step
         return "showing it failed (%s)%s: show it as references/create.md § Make a session visible says%s" % (
             stop, ran, " (%s)" % quoted(focus) if focus else ""), None
     verdict("shown: pane %s focused" % pane)
@@ -972,9 +977,13 @@ def settled_pane(ctx, out):
             ctx.workspace, timeout=paradevws.OPEN_CALL_TIMEOUT)).get(ctx.successor) or []
     except Stop:
         return None  # the listing is a check on a pane that exists; its failure does not undo the show
-    if len(shown) > 1:
+    # The pane `new-tab` returned counts too when a non-empty listing does not show it yet: that pane exists, so the
+    # app's own pane in the listing makes two. An empty listing proves nothing about it, so it stays the new-tab's own.
+    made = out.get("paneId") if isinstance(out, dict) else None
+    count = len(shown) + (1 if shown and made and made not in shown else 0)
+    if count > 1:
         verdict("note: %d panes show the successor %s after the open (the app may have added its own): closing any one "
-                "ends the session, so close none until you have looked" % (len(shown), ctx.successor))
+                "ends the session, so close none until you have looked" % (count, ctx.successor))
     return shown[0] if shown else None
 
 

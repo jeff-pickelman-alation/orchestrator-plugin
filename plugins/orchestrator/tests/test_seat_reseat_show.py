@@ -24,6 +24,8 @@ ONE = {"tabs": [{"id": "t", "panes": [{"id": "pane-9", "kind": "terminal", "term
 TWO = {"tabs": [{"id": "t", "panes": [{"id": "pane-app", "kind": "terminal", "terminalId": SUCC},
                                      {"id": "pane-9", "kind": "terminal", "terminalId": SUCC}]}],
        "sidebar": {"tabs": []}}
+APP_ONLY = {"tabs": [{"id": "t", "panes": [{"id": "pane-app", "kind": "terminal", "terminalId": SUCC}]}],
+            "sidebar": {"tabs": []}}
 SHOWN = {"tabs": [{"id": "t", "panes": [{"id": "pane-1", "kind": "terminal", "terminalId": SUCC}]}],
          "sidebar": {"tabs": []}}
 
@@ -115,6 +117,15 @@ class ShowAfterNoLayout(unittest.TestCase):
         (hand, pane), _sleep = self.run_show(ctx, json_of, [EMPTY, SHOWN])
         self.assertEqual((hand, pane), (None, "pane-1"))
         self.assertFalse([c for c in self.said.call_args_list if c.args[0].startswith("note:")])
+
+    def test_a_new_tab_pane_the_listing_does_not_show_yet_counts_as_a_second_pane(self):
+        ctx = FakeCtx()
+        json_of = new_tab_results(stop(NO_LAYOUT), {"paneId": "pane-9"})
+        (hand, pane), _sleep = self.run_show(ctx, json_of, [EMPTY, APP_ONLY])  # pane-9 made, only the app's listed
+        self.assertEqual((hand, pane), (None, "pane-app"))  # focus and exit stay as they were; nothing is closed
+        self.assertEqual([c[1:3] for c in ctx.calls], [["workspaces", "open"], ["panes", "focus"]])
+        notes = [c.args[0] for c in self.said.call_args_list if c.args[0].startswith("note: 2 panes")]
+        self.assertEqual(len(notes), 1)
 
     def test_a_failed_list_right_after_the_open_is_another_try(self):
         ctx = FakeCtx()
@@ -230,7 +241,14 @@ class ShowAfterNoLayout(unittest.TestCase):
         self.assertIsNone(pane)
         self.assertIn("workspaces open failed", hand)
         self.assertNotIn("already ran", hand)
+        self.assertNotIn("may still have been delivered", hand)
         sleep.assert_not_called()
+
+    def test_an_open_that_times_out_says_the_link_may_have_been_delivered(self):
+        ctx = FakeCtx(open_exit=124)
+        (hand, pane), _sleep = self.run_show(ctx, new_tab_results(stop(NO_LAYOUT)), [])
+        self.assertIsNone(pane)
+        self.assertIn("the link may still have been delivered", hand)
 
     def test_another_new_tab_failure_does_not_open(self):
         ctx = FakeCtx()
