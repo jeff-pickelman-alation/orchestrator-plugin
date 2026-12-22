@@ -90,7 +90,8 @@ def find(listing, workspace):
 def json_of(cmd, what, timeout=60):
     proc = run(cmd, timeout=timeout)
     if proc.returncode != 0:
-        raise Stop(EXIT_FAILED, "%s failed: %s" % (what, proc.stderr.strip() or proc.returncode))
+        # stderr first; a CLI that reports its error as JSON on stdout leaves stderr empty, and the reader still needs it
+        raise Stop(EXIT_FAILED, "%s failed: %s" % (what, proc.stderr.strip() or proc.stdout.strip() or proc.returncode))
     try:
         return json.loads(proc.stdout)
     except ValueError:
@@ -102,9 +103,9 @@ def panes_list_cmd(workspace):
     return ["superset", "panes", "list", "--workspace", workspace, "--json"]
 
 
-def panes_listing(workspace):
+def panes_listing(workspace, timeout=60):
     """One `superset panes list` of `workspace`, parsed (Stop when it fails)."""
-    return json_of(panes_list_cmd(workspace), "superset panes list")
+    return json_of(panes_list_cmd(workspace), "superset panes list", timeout=timeout)
 
 
 def address_fields(text):
@@ -230,6 +231,22 @@ def idle_reason(states):
 def new_tab_cmd(workspace, tid):
     """The `panes new-tab` call that opens a pane on `tid`; its output's `paneId` is the pane to focus."""
     return ["superset", "panes", "new-tab", "--workspace", workspace, "--terminal", tid, "--json"]
+
+
+# The retry after `workspaces open`: the app may act after the command returns. The tries are a guess, not a measured
+# app start time. Every call in it has a short timeout, and OPEN_ALLOWANCE sums them with the sleeps, so a run's
+# timeout budget (`launcher.budget`) counts the whole fallback.
+OPEN_TRIES = 5  # new-tab tries after the open
+OPEN_WAIT = 1  # seconds between tries
+OPEN_CALL_TIMEOUT = 10  # seconds one call in the fallback may take
+# the open, a list and a new-tab per try, the list that checks for a second pane, and the sleeps between tries
+OPEN_ALLOWANCE = OPEN_CALL_TIMEOUT * (2 + 2 * OPEN_TRIES) + OPEN_WAIT * (OPEN_TRIES - 1)
+
+
+def open_cmd(workspace):
+    """The `workspaces open` call that opens `workspace` in the desktop app, which gives a never-opened workspace its
+    pane layout. It is a deep link, so it brings the app forward."""
+    return ["superset", "workspaces", "open", workspace, "--local"]
 
 
 def focus_cmd(workspace, pane):
