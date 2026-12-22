@@ -23,8 +23,8 @@ DIR = "titled"  # per-session records of a title applied; `activation.prune` age
 _PATTERN = re.compile(r"\(" + re.escape(MARKER) + r"([^()\r\n]+)\)\s*\Z")
 MAX_TITLE = 48  # a title sits in the input box's top rule, which a narrow pane shortens (screens.TITLED_RULE)
 # A plain name: optionally one short bracketed label and a space (`[orc] `), then letters, digits, `.`, `-`, `_` and
-# inner spaces: the name part is the same pattern as `orch-reseat --domain`'s. No other bracket, so a title cannot carry a look-alike ` [<ref>]`
-# tail; ASCII only, so no homoglyph or pane glyph.
+# inner spaces: the name part is the same pattern as `orch-reseat --domain`'s. No other bracket, so a title cannot
+# carry a look-alike ` [<ref>]` tail; ASCII only, so no homoglyph or pane glyph.
 _TITLE = re.compile(r"(?:\[[A-Za-z0-9-]{1,16}\] )?(?:[A-Za-z0-9][A-Za-z0-9._ -]*[A-Za-z0-9._-]|[A-Za-z0-9])\Z")
 
 
@@ -70,7 +70,8 @@ def claim(data_dir, session):
 
 def first_prompt(payload):
     """Whether this prompt is the session's first: the transcript file does not exist yet (a launch prompt reaches
-    the hook before it is written) or holds no user turn. A payload with no `transcript_path`, or a transcript that
+    the hook before it is written) or holds no user turn. A session that writes no transcript has no file at any
+    prompt, so every prompt of it reads as the first. A payload with no `transcript_path`, or a transcript that
     cannot be read, is not shown to be a first prompt: False."""
     path = payload.get("transcript_path")
     if not isinstance(path, str) or not path:
@@ -95,7 +96,9 @@ def first_prompt(payload):
 
 
 # Accepted by the owner (REVIEW.md § Security lens, Text into a session): the marker is not authenticated, and there is
-# no secret or new command. Its reach is three limits: only a session's first prompt counts (`first_prompt`), only a
+# no secret or new command. Its reach is three limits: only a session's first prompt counts (`first_prompt`; every
+# prompt of a session that writes no transcript reads as its first, so with a data directory such a session is titled at
+# most once and without one each such prompt can title it), only a
 # plain name (`clean`), and, when there is a plugin data directory, the session is recorded before it is named (the hook
 # calls `claim` first; with no data directory it records nothing and prints the title). Whoever can launch a session can
 # still pick its name (docs/platform-notes.md § Session titles).
@@ -105,7 +108,8 @@ def hook_output(payload, data_dir=None):
     None whenever the payload names a title already (`session_title` is set by a person's `/rename` or `-n`, or by an
     earlier prompt's hook: either way it stays), when it is not a UserPromptSubmit payload, when the prompt carries
     no usable marker, when it is not the session's first prompt, and, with a `data_dir`, once the session has been
-    titled before (`claimed`). With a data directory the hook then calls `claim` and prints only when it recorded the title."""
+    titled before (`claimed`). With a data directory the hook then calls `claim` and prints only when it recorded
+    the title."""
     if not isinstance(payload, dict) or payload.get("hook_event_name") != "UserPromptSubmit":
         return None
     if payload.get("session_title"):

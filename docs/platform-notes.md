@@ -317,8 +317,15 @@ Probed on Claude Code 2.1.350 (the hook) and 2.1.354 (the launcher), with scratc
   re-stamps its address (`orchestrator` skill; `orch-notify send` prints a `check:` line).
 - The hook sees the session's transcript path. At a session's first prompt the transcript file does not exist yet; at the
   second prompt it exists and holds the first user turn (probed on 2.1.354). The hook uses that to title only a first prompt.
+- The same read, probed on 2.1.356 with a logging hook of our own on `UserPromptSubmit`: an ordinary session (control) has
+  no file at its first prompt and a file holding a user row at its second. A session that writes no transcript
+  (`claude -p --no-session-persistence`, three prompts) has no file at any prompt, so each reads as a first prompt. After
+  `/clear` the next prompt has a new session id and a file that already holds a user row, so it is not titled. A fork
+  (`--resume <id> --fork-session`) has a new id and no file at its first prompt, so that counts as its first prompt.
 - The marker is not authenticated, and the owner accepted that (no secret, no new command). Its reach is three limits:
-  only a session's first prompt counts (a cron fire, a paste or a peer message on a later turn does not), the title is a
+  only a session's first prompt counts (a cron fire, a paste or a peer message on a later turn does not; the known
+  exception is a session that writes no transcript, where every prompt reads as the first: with a plugin data directory
+  it is titled at most once, without one each such prompt can title it), the title is a
   plain name (`orchlib.sessiontitle.clean`: an optional `[label] ` then letters, digits, `.`, `-`, `_` and inner spaces,
   at most 48 characters: a superset of what `orch-reseat --domain` produces, since the hook also takes a name with no
   label and any label of 1 to 16 letters, digits or `-`), and the hook records the session before it names
