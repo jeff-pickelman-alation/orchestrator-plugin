@@ -355,9 +355,10 @@ def judge_lost(ctx, lines, where):
             refuse("the footer holds an agents row that is not one whole agents segment, which "
                    "--accept-stopped-agents does not pass on a read that lost cells")
     elif screens.agents_trace(footer):
-        refuse("the footer holds an agents row, which a read that lost cells cannot judge; wait for it to clear, or "
-               "also pass --accept-stopped-agents \"<why>\" only if you know its agents are stopped or done, as that "
-               "flag requires")
+        refuse("the footer holds an agents row, which a read that lost cells cannot judge: a bare `← <n> agent` is "
+               "refused too, since it may be `← <n> agent · ↓ to manage` with its tail blanked, and that tail shows "
+               "while a subagent of the seat runs; wait for the row to clear, or also pass --accept-stopped-agents "
+               "\"<why>\" only if the seat's own agents list, on a focused read, shows none of its subagents running")
     why = screens.done_line_reason(lines, ctx.paths, k, recap=True)
     if why is not None:
         refuse("the last turn must end on the continuation path (%s; a read with no rules joins no wrapped path and "
@@ -375,8 +376,10 @@ def focus_hint(ctx):
     """The remedy for a read that lost the input box's rules: focus the pane `panes list` shows for the row's
     terminal, looked up now because a hand-kept `pane=` on the row goes stale when the pane is replaced. A stale
     `pane=` gets the `orch-roster set` line that refreshes it, printed and not run: the gate writes nothing. Focusing
-    is not known to refresh a hidden terminal's buffer, so the hint also says what to do when it does not."""
-    then = ("; if a focused run still refuses, read the focused pane again (superset terminals read): pass "
+    is not known to refresh a hidden terminal's buffer, and a session resumed after an app restart can leave a pane that
+    never regains the rules, so the hint also says what to do when focusing does not help."""
+    then = ("; if a focused run still refuses, read the focused pane again (superset terminals read): a session "
+            "resumed after an app restart can leave a pane whose read never regains the rules, focused or not, so pass "
             "--accept-rules-missing \"<why>\" only if that focused read shows the seat stopped on its continuation with "
             "an empty prompt row, else hold and tell your partner")
     try:

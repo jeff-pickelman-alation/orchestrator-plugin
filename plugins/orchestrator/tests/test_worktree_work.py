@@ -18,7 +18,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGINS = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(PLUGINS, "orchestrator-paradev", "lib"))
 sys.dont_write_bytecode = True
-import worktreework  # the lib path is inserted just above
+import branchdelete  # the lib path is inserted just above
+import worktreework
 
 GIT_ENV = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
                GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@localhost", GIT_COMMITTER_NAME="t",
@@ -322,6 +323,133 @@ class PlantedViolations(Repo):
                     self.assertEqual(self.held(), "", "%s still held with %s stubbed" % (name, attr))
                 checked += 1
         self.assertEqual(checked, len(self.HIDDEN))
+
+
+class PinnedSettingsTests(Repo):
+    """Every git call goes through `branchdelete.git`, which pins `core.fsmonitor=false` and `core.hooksPath=/dev/null`
+    (`branchdelete.PINNED`), so a command a seat names in its worktree's config or hooks folder never runs as the caller.
+    Each read is run twice against a planted marker command: with the pin taken out (the positive control: it runs the
+    command, so the call is one that would) and as shipped (it does not)."""
+
+    def setUp(self):
+        super().setUp()
+        self.marker = os.path.join(self.tmp, "marker")  # outside the worktree: the tree stays clean
+        self.script = os.path.join(self.tmp, "planted.sh")
+        with open(self.script, "w") as fh:
+            fh.write("#!/bin/sh\ntouch '%s'\n" % self.marker)
+        os.chmod(self.script, 0o755)
+
+    def plant_fsmonitor(self):
+        git(self.repo, "update-index", "--skip-worktree", "other.txt")  # a flagged entry, so the flag reads run
+        git(self.repo, "config", "core.fsmonitor", self.script)
+
+    def fired(self, call, pinned=True):
+        """True when `call` ran the planted command. Before it an unpinned status runs it (the hook is live) and writes
+        the fsmonitor extension into the index, which a pinned call before it may have dropped."""
+        if os.path.exists(self.marker):
+            os.remove(self.marker)
+        if "core.fsmonitor" in git(self.repo, "config", "--list"):
+            git(self.repo, "status", "--porcelain")
+            self.assertTrue(os.path.exists(self.marker), "the planted fsmonitor command did not run unpinned")
+            os.remove(self.marker)
+        if pinned:
+            call()
+        else:
+            with mock.patch.object(branchdelete, "PINNED", ()):
+                call()
+        return os.path.exists(self.marker)
+
+    READS = {
+        "others": lambda path: worktreework.others(path),
+        "flagged_paths": lambda path: worktreework.flagged_paths(path),
+        "flagged_changed": lambda path: worktreework.flagged_changed(path, ["other.txt"]),
+        "status_lists": lambda path: worktreework.status_lists(path),
+        "excluded_untracked": lambda path: worktreework.excluded_untracked(path),
+        "held_work": lambda path: worktreework.held_work(path),
+        "fetch": lambda path: branchdelete.git(path, "fetch", "--quiet", ".", "HEAD"),
+        "diff": lambda path: branchdelete.git(path, "diff", "--quiet"),
+    }
+
+    def test_no_index_read_runs_the_fsmonitor_command_a_seat_names(self):
+        self.plant_fsmonitor()
+        self.assertEqual(worktreework.held_work(self.repo), "")  # clean, so held_work reaches every one of its reads
+        for name, read in sorted(self.READS.items()):
+            with self.subTest(name):
+                self.assertTrue(self.fired(lambda read=read: read(self.repo), pinned=False), "%s: control did not fire" % name)
+                self.assertFalse(self.fired(lambda read=read: read(self.repo)), "%s ran the planted fsmonitor command" % name)
+
+    def test_the_branch_switch_runs_no_hook_a_seat_plants(self):
+        """`branchdelete` switches the seat's worktree off the branch it deletes and back: `switch` runs a
+        post-checkout hook from the shared hooks folder unless `core.hooksPath` is pinned."""
+        hooks = os.path.join(self.repo, ".git", "hooks")
+        os.makedirs(hooks, exist_ok=True)
+        shutil.copy(self.script, os.path.join(hooks, "post-checkout"))
+        seat = os.path.join(self.tmp, "seat")
+        git(self.repo, "worktree", "add", "-q", "-b", "seat", seat)
+        switches = (lambda: branchdelete.git(seat, "switch", "--detach"),
+                    lambda: branchdelete.git(seat, "switch", "--ignore-other-worktrees", "seat"))
+        for control in (True, False):  # each round starts on the branch, so both switches move HEAD
+            git(seat, "switch", "-q", "seat")
+            for switch in switches:
+                if control:
+                    with mock.patch.object(branchdelete, "PINNED", ("-c", "core.fsmonitor=false")):
+                        self.assertTrue(self.fired(switch), "the control: an fsmonitor pin alone runs the hook")
+                else:
+                    self.assertFalse(self.fired(switch), "the pinned switch ran the planted post-checkout hook")
+        self.assertEqual(git(seat, "branch", "--show-current"), "seat")  # the pinned switches did switch
+
+    def test_no_call_runs_a_hook_the_config_names(self):
+        """Git 2.54 also runs hooks a config names (`hook.<name>.command` on `hook.<name>.event`), which
+        `core.hooksPath` does not reach. A name may hold a dot or a `=`. An older git runs none, so there the controls
+        expect none, and what git itself reads as each hook's `enabled` is the check that holds on every version."""
+        seat = os.path.join(self.tmp, "seat")
+        git(self.repo, "worktree", "add", "-q", "-b", "seat", seat)
+        names = ("x", "a.b", "c=d")
+        for name in names:  # the command first: git aborts on an event with none
+            git(self.repo, "config", "hook.%s.command" % name, self.script)
+            for event in ("post-checkout", "reference-transaction"):
+                git(self.repo, "config", "--add", "hook.%s.event" % name, event)
+        git(self.repo, "update-ref", "refs/probe/0", "HEAD")
+        runs = os.path.exists(self.marker)  # whether this git runs a hook a config names
+        for name in names:
+            read = ("config", "--get", "hook.%s.enabled" % name)
+            self.assertEqual(branchdelete.git(self.repo, *read).stdout.strip(), "false", name)
+            with mock.patch.object(branchdelete, "config_hooks_off", lambda *_a: {}):
+                self.assertEqual(branchdelete.git(self.repo, *read).stdout, "", "control: %s" % name)
+        calls = (("update-ref", "refs/probe/1", "HEAD"), ("update-ref", "-d", "refs/probe/1"),
+                 ("fetch", "--quiet", ".", "HEAD:refs/probe/2"), ("switch", "--detach"),
+                 ("switch", "--ignore-other-worktrees", "seat"))
+        for control in (True, False):
+            git(self.repo, "update-ref", "-d", "refs/probe/2")
+            for args in calls:
+                with self.subTest(args=args, control=control):
+                    if control:
+                        with mock.patch.object(branchdelete, "config_hooks_off", lambda *_a: {}):
+                            self.assertEqual(self.fired(lambda args=args: branchdelete.git(seat, *args)), runs, "control")
+                    else:
+                        self.assertFalse(self.fired(lambda args=args: branchdelete.git(seat, *args)), "a config hook ran")
+        self.assertEqual(git(seat, "branch", "--show-current"), "seat")
+
+    def test_config_hooks_off_names_every_hook_after_the_callers_own_settings(self):
+        """Read on every git version: the variables, appended to the ones a caller already carries."""
+        keys = "hook.x.event\0hook.x.command\0hook.a.b.command\0hook.c=d.event\0hook.jobs\0"
+        self.assertEqual(branchdelete.config_hooks_off(keys, {"GIT_CONFIG_COUNT": "1"}), {
+            "GIT_CONFIG_COUNT": "4",
+            "GIT_CONFIG_KEY_1": "hook.a.b.enabled", "GIT_CONFIG_VALUE_1": "false",
+            "GIT_CONFIG_KEY_2": "hook.c=d.enabled", "GIT_CONFIG_VALUE_2": "false",
+            "GIT_CONFIG_KEY_3": "hook.x.enabled", "GIT_CONFIG_VALUE_3": "false"})
+        self.assertEqual(branchdelete.config_hooks_off("", {}), {})
+
+    def test_a_hook_read_that_fails_stops_the_call(self):
+        """With the config's hooks unknown (here the read timed out) the call itself never starts."""
+        ran = []
+
+        def timed_out(repo, args, stdin, child):
+            ran.append(args[0])
+            return subprocess.CompletedProcess(args, 124, "", "timed out")
+        with mock.patch.object(branchdelete, "_run", timed_out):
+            self.assertEqual(branchdelete.git(self.repo, "switch", "--detach").returncode, 124)
+        self.assertEqual(ran, ["config"])
 
 
 class SessionFolderTests(unittest.TestCase):

@@ -1021,7 +1021,7 @@ file.
 
 **If the token is gone from your context** (a compaction or a `/clear`), don't search a file for it. Mint a new one
 and go online from `address get`'s epoch, as `orch-boot` does. The items you claimed under the old epoch come back as
-`reconcile`. The one exception: once your `orch-reseat` has written `reseating` (it exited 0, 4 or 5), you act on
+`reconcile`. The one exception: once your `orch-reseat` has written `reseating` (it exited 0, 4, 5 or 7), you act on
 nothing, token or not (`orchestrator-reseat`).
 
 - **On boot, and on resume after a clear,** before acting on anything, run `orch-boot --dir <records> --name <name>

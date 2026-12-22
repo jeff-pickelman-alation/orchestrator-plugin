@@ -25,7 +25,7 @@ In order, stopping at the first failure:
      epoch at `state: online`. This is the old session's last act.
 
 On any failure after step 2 it leaves `reseating` standing and never sets `online` itself: a successor it can't see
-may still be booting. The one exception is exit 6 (below). Finishing a human-path reseating, its exit 0, 4 and 5
+may still be booting. The one exception is exit 6 (below). Finishing a human-path reseating, its exit 0, 4, 5 and 7
 messages end with the line not to /clear this pane.
 --dry-run runs the whole gate (its refusals exit 3 with the real run's message) and prints `gate: ok (online)` or
 `gate: ok (finishing a human-path reseating)`, then the model check (read-only: `model check: accepted`,
@@ -46,11 +46,14 @@ runs (`model check: not run (launcher does not validate models: CLI <v>); the ba
 (2) moves after the launch: inside the online poll, one `superset terminals read` of the successor per pass, for up
 to 20 s, judges the row under the banner (lib/launcher.py `readback_model`). Claude Code's `isn't recognized` notice,
 or the name shown as given, on two reads in a row: the address is read once more (online at a newer epoch: handed
-over, with the finding printed), else the successor is closed and the run exits 4 with `reseating` standing. When
+over, with the finding printed, exit 7), else the successor is closed and the run exits 4 with `reseating` standing. When
 the close succeeded (the re-list shows the successor gone), the address still reads `reseating` at this run's epoch
 with its launch, and the run began from `online`, it goes back online with `--reclaim` (the same nonce, the next
 epoch, this token) and exits 6: the one way back to online from `reseating`. A
 recognised name that shares no word with --model, or a row unread after 20 s, is printed and the hand-over goes on.
+A successor that goes online after one such read, before a second, is handed over with exit 7 too, not closed. The
+address is read right before a close, so a successor that goes online between the two can still be closed: exit 4, naming
+it. One read of it followed by a recognised read is exit 0, with the earlier read printed.
 --no-model-check skips this read-back too.
 
 The effort: --effort, which with --agent claude is one of low, medium, high, xhigh, max (`ultracode` is refused as bad
@@ -81,7 +84,9 @@ that started a session it could not close) or a command missing from PATH (nothi
 written); 4 launched and the read-back failed (a model Claude Code does not recognise included: the successor closed),
 or the `reseating` write timed out and could not be read back (`reseating` may stand); 5 the launch failed (`reseating`
 stands); 6 the model read-back closed the successor and the address is back online with your token at the next epoch:
-you are the orchestrator again.
+you are the orchestrator again; 7 handed over with the model unconfirmed: the successor went online while the banner's
+`isn't recognized` read stood (one read or two, no recognised read since), so the command closed nothing: act on
+nothing, and tell your partner which model was asked and what the banner said.
 """
 import os
 import sys
