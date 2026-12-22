@@ -3,12 +3,34 @@
 Every git a test starts, and every git the code under test starts, runs with GIT_CONFIG_GLOBAL pointing at a temp file
 and GIT_CONFIG_NOSYSTEM=1, so a developer's global ignore, insteadOf, signing or hooksPath setting changes nothing.
 """
+import atexit
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 from unittest import mock
+
+# Git starts `git maintenance run --auto --detach` after a commit, merge, fetch or push, even with gc.auto=0. That detached
+# process writes under .git (maintenance.lock, objects/) while a test removes the folder, so a strict rmtree can fail
+# on a file that vanished mid-walk. The setting lives in a config file that GIT_CONFIG_GLOBAL names, not in GIT_CONFIG_COUNT:
+# git drops the count variables for the receiving side of a local push, and keeps GIT_CONFIG_GLOBAL.
+# gc.auto=0 covers a git older than 2.45, whose receive-pack runs `gc --auto` instead of `maintenance run --auto`.
+MAINTENANCE_OFF = "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n"
+_config_path = []
+
+
+def no_maintenance_config():
+    """The path of one config file per process holding only MAINTENANCE_OFF, for a suite that sets its own
+    GIT_CONFIG_GLOBAL (GitCase writes the same text into its own file)."""
+    if not _config_path:
+        fd, path = tempfile.mkstemp(prefix="gitfix-", suffix=".gitconfig")
+        with os.fdopen(fd, "w") as fh:
+            fh.write(MAINTENANCE_OFF)
+        atexit.register(lambda: os.path.exists(path) and os.unlink(path))
+        _config_path.append(path)
+    return _config_path[0]
+
 
 EMAIL = "t" + "@" + "example.invalid"  # built at run time so the leak check's email pattern never matches this file
 
@@ -26,7 +48,8 @@ class GitCase(unittest.TestCase):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.gitconfig = os.path.join(self.tmp, "global-gitconfig")
-        open(self.gitconfig, "w").close()
+        with open(self.gitconfig, "w") as fh:
+            fh.write(MAINTENANCE_OFF)
         patcher = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": self.gitconfig, "GIT_CONFIG_NOSYSTEM": "1",
                                                "CLAUDE_CONFIG_DIR": os.path.join(self.tmp, "cfg"),
                                                "HOME": os.path.join(self.tmp, "home")})

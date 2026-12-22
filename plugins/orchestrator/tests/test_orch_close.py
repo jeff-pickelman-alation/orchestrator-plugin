@@ -25,8 +25,11 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import gitfix  # the path insert above comes first
 CORE = os.path.dirname(HERE)
 CORE_BIN = os.path.join(CORE, "bin")
 PARADEV = os.path.join(os.path.dirname(CORE), "orchestrator-paradev")
@@ -132,6 +135,10 @@ class CloseCase(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        # every git here, the CLI under test's too (self.env copies os.environ below), runs with maintenance off
+        patcher = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": gitfix.no_maintenance_config()})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.stub = os.path.join(self.tmp, "stub")
         os.mkdir(self.stub)
         path = os.path.join(self.stub, "superset")
@@ -637,7 +644,7 @@ GH = textwrap.dedent(r"""
 
 def git(cwd, *args):
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@localhost", GIT_COMMITTER_NAME="t",
-               GIT_COMMITTER_EMAIL="t@localhost", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+               GIT_COMMITTER_EMAIL="t@localhost", GIT_CONFIG_GLOBAL=gitfix.no_maintenance_config(), GIT_CONFIG_SYSTEM=os.devnull)
     proc = subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, env=env)
     if proc.returncode != 0:
         raise AssertionError("git %s: %s" % (args, proc.stderr))

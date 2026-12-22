@@ -21,10 +21,13 @@ import branchdelete  # the lib path is inserted just above
 import closeguard  # the lib path is inserted just above
 import closerun  # the lib path is inserted just above
 
+sys.path.insert(0, HERE)
+import gitfix  # the path insert just above
+
 
 def git(cwd, *args, check=True):
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@localhost", GIT_COMMITTER_NAME="t",
-               GIT_COMMITTER_EMAIL="t@localhost", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+               GIT_COMMITTER_EMAIL="t@localhost", GIT_CONFIG_GLOBAL=gitfix.no_maintenance_config(), GIT_CONFIG_SYSTEM=os.devnull)
     proc = subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, env=env)
     if check and proc.returncode != 0:
         raise AssertionError("git %s: %s" % (args, proc.stderr))
@@ -35,6 +38,9 @@ class RepoCase(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        patcher = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": gitfix.no_maintenance_config()})  # plain subprocess.run gits inherit it
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.remote = os.path.join(self.tmp, "remote.git")
         self.work = os.path.join(self.tmp, "work")
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remote], check=True)
