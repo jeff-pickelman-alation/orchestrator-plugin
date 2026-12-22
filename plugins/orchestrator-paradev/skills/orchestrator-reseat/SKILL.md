@@ -103,9 +103,10 @@ orch-reseat --dir <records> --workspace <your workspace id> --agent <preset> --m
 
 `--domain` titles the successor's session `[orc] <domain>`, so `ListAgents` and seats see that name, not the
 continuation's path. It is the effort's domain, the value the successor passes `orch-own-workspace` in its boot, so
-read it from your own continuation (the Roster section names it; write it there if it does not). Leave it off only when
+read it from your own continuation (the Roster section names it; write it there if it does not). Leave it off when
 the effort has no domain; a domain outside letters, digits, `.`, `-`, `_` and
-inner spaces gets a warning and no title, and the re-seat goes on.
+inner spaces gets a warning and no title, and the re-seat goes on. With a core plugin older than the title hook the
+successor gets no title (the marker stays plain text at the end of its prompt) and the re-seat goes on.
 
 Pass `--effort` with your policy's `deciding` level when it has an `effort-tiers` line (an orchestrator's next stretch
 is deciding). Without the line, leave it out: the command carries your own session's level (`$CLAUDE_EFFORT`, which
