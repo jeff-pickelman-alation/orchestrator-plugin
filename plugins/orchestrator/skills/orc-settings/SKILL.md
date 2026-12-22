@@ -110,7 +110,7 @@ Say what this group allows and what keeps asking. Allowed, each as `Bash(orch-<c
 `settings-merge apply`, `cache-ttl` (a seat's cache setting, session transcripts it reads, and the prior-state
 records and settings backups forget deletes),
 `boot`, `inbox token`, `inbox address set`, `questions withdraw`, `questions mode` and
-`notify send` (they change who holds the address, withdraw a question, set the notification mode or message another
+`notify send` and `notify update` (they change who holds the address, withdraw a question, set the notification mode or message another
 session), `questions hook-sync` and `inbox waiting hook-sync` (only hooks run them: they file and answer questions
 or move a seat's waiting state for the session a payload on stdin names, and a command line can write that
 payload), `nx-lane filter` (only the lane's own process check runs it, as its child), `roster locate` (it reads a

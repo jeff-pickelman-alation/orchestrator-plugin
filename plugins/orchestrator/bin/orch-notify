@@ -23,6 +23,19 @@ Lines after a receiver's row (`send`):
                          data dir's session-state files (--data-dir, which must be a directory, else $CLAUDE_PLUGIN_DATA, else
                          the installed plugin's); best effort: no `check:` line is no proof the name is live. Neither
                          line changes the exit code
+  update --dir <own records> --token <t> --urgency soon|convenience [--about <file>] (--to <domain>... | --all)
+         [--root <dir>] [--data-dir <dir>]
+                                            `send` for a plugin-update notice: the same receivers, delivery, rows,
+                                            doorbell lines and exit codes, but the note is written by the command. It
+                                            carries the plugin, marketplace and installed version (read from this
+                                            plugin's own cache folder and installed_plugins.json, never typed), the
+                                            urgency, and the optional --about file's text as "what changed". Exit 2 when
+                                            the version cannot be read (a checkout, no entry) or the urgency is not
+                                            one of `soon` (finish the item you are on, then re-seat) or `convenience`
+                                            (re-seat at your next seam). The urgency is your partner's word: pass what
+                                            they asked for, never a value you chose. The item is a peer item
+                                            (`peer-<own domain>`); a receiver's `orch-boot` and `orch-inbox list` print
+                                            a hint that re-derives the version from its own install record
   match --dir <own records> --words <text> [--root <dir>]
                                             rank the other efforts by their scope files and print the `send` line to
                                             confirm. Writes and sends nothing. The rows are other efforts' private
@@ -38,7 +51,7 @@ Scoring for `match` (per distinct query word; the highest row counts; a word und
   1  4+ characters and equals a whole token of `now` or `wants`, or is a substring of a `repo:` entry
 The `send` line names only efforts that are not closed, score above 0 and at least half the top score, never your own.
 
-Exit codes for `send`: 0 every receiver written; 1 some skipped (closed, or no address under --all), none failed: not
+Exit codes for `send` and `update`: 0 every receiver written; 1 some skipped (closed, or no address under --all), none failed: not
 a failure, so never chain `orch-notify` with `&&`; 2 refused before any write (unknown domain, your own domain in --to,
 --about missing or empty, no records root, a --data-dir that is not a directory, bad flags); 3 the token is not the holder's, or your address is reseating
 or closed; 4 some receiver failed (`failed <domain>: <why>`; the last row is the `retry:` command). `match` and
@@ -53,7 +66,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, cliargs, notify, pointer, scope
+from orchlib import address, cliargs, notify, pointer, scope, updatenote
 
 
 def emit(line):
@@ -68,6 +81,15 @@ def parser():
     p.add_argument("--dir", required=True)
     p.add_argument("--token", required=True)
     p.add_argument("--about", required=True)
+    p.add_argument("--to", nargs="+")
+    p.add_argument("--all", action="store_true")
+    p.add_argument("--root")
+    p.add_argument("--data-dir")
+    p = sub.add_parser("update")
+    p.add_argument("--dir", required=True)
+    p.add_argument("--token", required=True)
+    p.add_argument("--urgency", required=True, choices=updatenote.URGENCIES)
+    p.add_argument("--about")
     p.add_argument("--to", nargs="+")
     p.add_argument("--all", action="store_true")
     p.add_argument("--root")
@@ -90,6 +112,11 @@ def run(args):
         explicit = cliargs.given_dir(args.data_dir, "--data-dir") if args.data_dir is not None else None
         return notify.send(args.dir, args.token, args.about, args.to, args.all, args.root, os.environ, emit,
                            data_dir=pointer.data_dir_for(explicit, os.environ, os.path.realpath(__file__)))
+    if args.cmd == "update":
+        explicit = cliargs.given_dir(args.data_dir, "--data-dir") if args.data_dir is not None else None
+        return notify.update(args.dir, args.token, args.urgency, args.about, args.to, args.all, args.root,
+                             os.environ, emit, ROOT,
+                             data_dir=pointer.data_dir_for(explicit, os.environ, os.path.realpath(__file__)))
     if args.cmd == "match":
         return notify.match(args.dir, args.words, args.root, os.environ, emit)
     if args.check:

@@ -11,6 +11,12 @@ yourself.
   entry in `installed_plugins.json`. Silence means the versions match or could not be read (a checkout, a missing
   file); it never proves no update. The status line's "Update installed" notice never reaches a session's tool output,
   so do not wait for it. The line is advisory: act on it at the next boundary, not mid-stretch.
+- **A peer's plugin-update notice maps onto the same outcomes.** `orch-notify update` (the orchestrator that
+  installed the update runs it, `--urgency` being what your partner asked for) writes a peer item that `orch-boot` and
+  `orch-inbox list` answer with a `->` hint, re-derived from your own install record. `soon` means finish the item you
+  are on, then re-seat yourself (with `reseat-self`) or ask your partner to clear you; `convenience` means re-seat at
+  your next seam or boundary. The hint says "already runs" when you are current: claim, reply, done. It changes only
+  when you re-seat, never which of your seats need it: that is the judgement below.
 - **Tell a seat's version** from its start time against the plugin cache's version folders (each is named by its
   source commit), or from its status line.
 - **Judge the diff:** both versions sit in the cache. Run `orch-skill-diff --from <the base directory your loaded

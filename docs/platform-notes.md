@@ -655,7 +655,7 @@ that logs its own arguments, so "ran" is what the program did. A headless run de
 | `Bash(gh pr view *)`, `Bash(superset workspaces list *)` | allowed |
 
 A prefix rule therefore allows every flag of its command. `orc-settings` lists no git rule, and splits a plugin command
-by subcommand where a flag or subcommand runs a program or acts on another session (`lane run`, `notify send`). The
+by subcommand where a flag or subcommand runs a program or acts on another session (`lane run`, `notify send`, `notify update`). The
 rules were probed on a headless run; an interactive prompt was not.
 
 ## Shell forms that ask (probed on 2.1.346)

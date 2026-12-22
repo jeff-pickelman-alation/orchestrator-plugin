@@ -10,7 +10,7 @@ import re
 import shlex
 import time
 
-from orchlib import address, inbox, questioncount, scope, sessionstate
+from orchlib import address, inbox, questioncount, scope, sessionstate, updatenote
 
 PEER_PREFIX = "peer-"
 MATCH_NOW_CHARS = 60
@@ -85,7 +85,7 @@ def _why(exc):
     return " ".join(str(exc).split()) or exc.__class__.__name__
 
 
-def _header(own_name, own_dir, own_scanned, addr):
+def _header(own_name, own_dir, own_scanned, addr, title="Peer finding", kind_lines=()):
     sender = addr["name"] + (" [%s]" % addr["ref"] if addr["ref"] else "")
     where = own_name if own_scanned else own_dir
     if own_scanned:
@@ -95,8 +95,8 @@ def _header(own_name, own_dir, own_scanned, addr):
         reply = "Reply: orch-inbox write --dir %s --from %s --file <a file in that folder, or - for stdin>" % (
             own_dir, peer_label(own_name))
     sent = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
-    return "\n".join(["# Peer finding from effort %s" % own_name, "Sender: %s (records %s)" % (sender, where),
-                      "Sent: %s" % sent, reply, SENDER_NOTE, "", ""])
+    return "\n".join(["# %s from effort %s" % (title, own_name), "Sender: %s (records %s)" % (sender, where),
+                      "Sent: %s" % sent] + list(kind_lines) + [reply, SENDER_NOTE, "", ""])
 
 
 # What a `check:` line asks of the sender. Not "find the name in ListAgents": it can still show a pre-clear name
@@ -150,7 +150,7 @@ def _stale_target(dom, addr, data_dir):
         return None
 
 
-def _doorbell(path, dom, own_name, data_dir=None, clock=time.time):
+def _doorbell(path, dom, own_name, data_dir=None, clock=time.time, bell_what="peer finding"):
     """(line_suffix, lines, since) for a receiver just written: the outcome of its address on its row, and the lines
     to print after the row in order: a stalled hand-over's `stalled:` line, or the doorbell with any `check:` line on
     it first (a name that may be from before a restart is read before the line it qualifies)."""
@@ -170,21 +170,11 @@ def _doorbell(path, dom, own_name, data_dir=None, clock=time.time):
                  "that effort's hand-over (the item waits in its inbox for the next holder)" % _shown(dom.name)], since)
     target = addr["name"] + (" [%s]" % addr["ref"] if addr["ref"] else "")
     stale = _stale_target(dom, addr, data_dir)
-    bell = 'SendMessage to "%s": "%s (peer finding from %s)"' % (target, path, own_name)
+    bell = 'SendMessage to "%s": "%s (%s from %s)"' % (target, path, bell_what, own_name)
     return "", ([stale] if stale else []) + [bell], since
 
 
-def send(own_dir, token, about, to, all_, root_arg, env, out, data_dir=None):
-    """Write the `about` file as a finding into each chosen effort's inbox. `out(line)` prints one row at a time.
-    `data_dir` (the plugin's) holds the session-state files a doorbell's target is checked against.
-    Returns the exit code (the table is in `bin/orch-notify`); raises address.BadInput (exit 2) or address.Refused
-    (exit 3) before any write."""
-    root = resolve_root(root_arg, env)
-    own_dir = _own_dir(own_dir)
-    domains = questioncount.scan(root)
-    out("root: %s, %d efforts found" % (root, len(domains)))
-    if bool(to) == bool(all_):
-        raise address.BadInput("pass --to <domain>... or --all, not both and not neither")
+def _read_about(about):
     try:
         with open(about, "rb") as fh:
             finding = fh.read()
@@ -192,6 +182,46 @@ def send(own_dir, token, about, to, all_, root_arg, env, out, data_dir=None):
         raise address.BadInput("--about is unreadable: %s" % _why(exc))
     if not finding.strip():
         raise address.BadInput("--about is empty: %s" % about)
+    return finding
+
+
+def send(own_dir, token, about, to, all_, root_arg, env, out, data_dir=None):
+    """Write the `about` file as a finding into each chosen effort's inbox. `out(line)` prints one row at a time.
+    `data_dir` (the plugin's) holds the session-state files a doorbell's target is checked against.
+    Returns the exit code (the table is in `bin/orch-notify`); raises address.BadInput (exit 2) or address.Refused
+    (exit 3) before any write."""
+    return _deliver(own_dir, token, lambda: (_read_about(about), ()), to, all_, root_arg, env, out, data_dir,
+                    retry_cmd="orch-notify send", retry_about=about)
+
+
+def update(own_dir, token, urgency, about, to, all_, root_arg, env, out, plugin_root, data_dir=None):
+    """Write a plugin-update notice into each chosen effort's inbox: `send`'s receivers, delivery, doorbell rows and
+    exit codes. The plugin, marketplace and version are read from the plugin record, never typed; `about` (optional)
+    is the text of the what-changed section. The urgency is the sender's human's word, relayed."""
+    if urgency not in updatenote.URGENCIES:
+        raise address.BadInput("--urgency is one of: %s" % ", ".join(updatenote.URGENCIES))
+
+    def note():
+        plugin, marketplace, version = updatenote.plugin_facts(plugin_root, env)
+        text = _read_about(about).decode("utf-8", "replace") if about else ""
+        data = updatenote.body(plugin, version, urgency, text).encode("utf-8")
+        return data, updatenote.header_lines(plugin, marketplace, version, urgency)
+    return _deliver(own_dir, token, note, to, all_, root_arg, env, out, data_dir, title=updatenote.TITLE,
+                    bell_what=updatenote.BELL, retry_cmd="orch-notify update --urgency %s" % urgency,
+                    retry_about=about)
+
+
+def _deliver(own_dir, token, make_finding, to, all_, root_arg, env, out, data_dir, title="Peer finding",
+             bell_what="peer finding", retry_cmd="orch-notify send", retry_about=None):
+    """The delivery `send` and `update` share. `make_finding()` returns (body bytes, header kind lines) and raises
+    BadInput; it runs after the to/all check and before the first write, as `send`'s `--about` read always has."""
+    root = resolve_root(root_arg, env)
+    own_dir = _own_dir(own_dir)
+    domains = questioncount.scan(root)
+    out("root: %s, %d efforts found" % (root, len(domains)))
+    if bool(to) == bool(all_):
+        raise address.BadInput("pass --to <domain>... or --all, not both and not neither")
+    finding, kind_lines = make_finding()
     own = find_own(domains, own_dir)
     own_name = own.name if own else os.path.basename(own_dir.rstrip(os.sep))
     if own is None:
@@ -218,7 +248,7 @@ def send(own_dir, token, about, to, all_, root_arg, env, out, data_dir=None):
     except (address.BadInput, ValueError) as exc:  # an unreadable address (not UTF-8, say) is bad input, not a crash
         raise address.BadInput("the sender's own address is unreadable: %s" % _why(exc))
     address.require_holder(own_addr, token)  # read-only; refuses before any write
-    body_head = _header(own_name, own_dir, own is not None, own_addr).encode("utf-8")
+    body_head = _header(own_name, own_dir, own is not None, own_addr, title, kind_lines).encode("utf-8")
     data = body_head + finding
     label = peer_label(own_name)
     skipped, failed = 0, []
@@ -245,15 +275,15 @@ def send(own_dir, token, about, to, all_, root_arg, env, out, data_dir=None):
             out("failed %s: %s" % (dom.name, _why(exc)))
             failed.append(dom.name)
             continue
-        suffix, lines, since = _doorbell(path, dom, own_name, data_dir)
+        suffix, lines, since = _doorbell(path, dom, own_name, data_dir, bell_what=bell_what)
         extra = " (since %s)" % since if all_ and since else ""
         out("wrote %s to %s%s%s" % (path, dom.name, extra, suffix))
         for line in lines:
             out(line)
     if failed:
-        out("retry: orch-notify send --dir %s --token <yours> --about %s%s --to %s" % (
-            shlex.quote(own_dir), shlex.quote(about), " --root %s" % shlex.quote(root_arg) if root_arg else "",
-            " ".join(shlex.quote(f) for f in failed)))
+        out("retry: %s --dir %s --token <yours>%s%s --to %s" % (
+            retry_cmd, shlex.quote(own_dir), " --about %s" % shlex.quote(retry_about) if retry_about else "",
+            " --root %s" % shlex.quote(root_arg) if root_arg else "", " ".join(shlex.quote(f) for f in failed)))
         return EXIT_FAILED
     return EXIT_SKIPPED if skipped else EXIT_OK
 

@@ -8,7 +8,7 @@ another effort or answer a migration notice, and `general`, a fixed list of read
 command, while a command chained after it (`&&`, `;`, `|`, `$(...)`) still asks on its own, and the `orc-` symlink
 needs its own rule (docs/platform-notes.md § Bash allow rules). Because a rule allows every flag, a command that can run
 a program or act on another session is split by subcommand (`lane run` executes whatever follows `--`; `notify send`
-reaches another session), and no git rule is listed: `git diff *`
+and `notify update` reach another session), and no git rule is listed: `git diff *`
 would allow `--output=<any path>`, which the built-in read-only check refuses, and that check already lets read-only
 git run in the working folders.
 
@@ -54,7 +54,7 @@ PLUGIN_SAFE = (
 )
 PLUGIN_RISKY = ("boot", "cache-ttl", "close", "reseat", "seat-reseat", "lane run", "nx-lane run", "nx-lane filter", "settings-merge apply",
                 "inbox token", "inbox address set", "inbox waiting hook-sync", "questions withdraw", "questions mode",
-                "questions hook-sync", "notify send", "resume-pointer", "migrate keep", "migrate unkeep", "unmark",
+                "questions hook-sync", "notify send", "notify update", "resume-pointer", "migrate keep", "migrate unkeep", "unmark",
                 "roster locate", *ROSTER_WRITES)
 # `unmark` switches a session's hooks off (the context-seam notice, the question hooks, the Paradev close guard), so it
 # asks. It is its own command, not a flag of the allowed `mark`: a rule cannot fence one flag, since the shell hands
