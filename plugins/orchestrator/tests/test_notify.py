@@ -155,7 +155,8 @@ class Send(NotifyCase):
         self.assertIn("note:", proc.stdout)
         body = self.read(os.path.join(self.c, "inbox", self.items(self.c)[0]))
         self.assertIn("(records %s)" % outside, body)
-        self.assertIn("Reply: orch-inbox write --dir %s --from peer-elsewhere --file <file>" % outside, body)
+        self.assertIn("Reply: orch-inbox write --dir %s --from peer-elsewhere --file <a file in that folder, or - for "
+                      "stdin>" % outside, body)
 
     def test_doorbell_four_outcomes(self):
         self.domain("d_ref", addr_text("ref-orch", ref="r1"))

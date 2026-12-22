@@ -83,11 +83,11 @@ def write_replace(path, data, stage_dir=None):
         raise
 
 
-def _link_refused(path, flags, mode):
+def _link_refused(path, flags, mode, dir_fd=None):
     """`os.open` with `NOFOLLOW`; a symlink at `path` is one `OSError(ELOOP, "a symlink is refused", path)`, so a caller's
     one-line `OSError` report names the path and the reason on every platform."""
     try:
-        return os.open(path, flags | NOFOLLOW, mode)
+        return os.open(path, flags | NOFOLLOW, mode, dir_fd=dir_fd)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise OSError(errno.ELOOP, "a symlink is refused", path) from None
@@ -148,9 +148,70 @@ def open_own_dir(path, root=None, create=False):
     return fd
 
 
-def open_append(path):
-    """An fd for appending to `path`, created 0600 when absent; an existing file keeps its mode. A symlink is refused."""
-    return _link_refused(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+def open_to_others(info):
+    """Whether the mode in the `os.stat_result` `info` lets anyone but the owner in."""
+    return bool(info.st_mode & 0o077)
+
+
+def tighten_own_dir(path):
+    """Make the folder `path` owner-only (0700) when its mode lets anyone else in; True when it changed the mode. The
+    mode is set on an fd from `open_own_dir`, never by path, so a symlink or another user's folder is refused (the
+    `OSError` `open_own_dir` raises) and a name swapped for a link after the check is not followed."""
+    fd = open_own_dir(path)
+    try:
+        if not open_to_others(os.fstat(fd)):
+            return False
+        os.fchmod(fd, 0o700)
+        return True
+    finally:
+        os.close(fd)
+
+
+def read_regular(path, root=None, own_only=False):
+    """The bytes of the regular file `path`, read through an fd. `path` itself is never followed when it is a symlink
+    (`OSError(ELOOP, "a symlink is refused")`), and anything but a regular file is `OSError(EINVAL, "not a regular
+    file")`; `O_NONBLOCK` keeps a FIFO from holding the open.
+
+    With `root` (a resolved folder that `path`, also resolved, lies below), every folder from `root` down is opened by
+    `open_own_dir`, so a folder swapped for a link after the caller resolved the path is refused too. With `own_only`
+    the file must also be this user's with one link (`OSError(EPERM, ...)`): a hard link is the same file under a
+    second name, so a file elsewhere linked into an allowed folder would pass every other check."""
+    folder, name = os.path.split(path)
+    if root is None:
+        dir_fd = None
+    elif folder == root:
+        dir_fd = os.open(root, os.O_RDONLY | DIRECTORY)
+    else:
+        dir_fd = open_own_dir(folder, root=root)
+    try:
+        try:
+            fd = os.open(name if dir_fd is not None else path, os.O_RDONLY | os.O_NONBLOCK | NOFOLLOW, dir_fd=dir_fd)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP or (exc.errno == errno.ENOTDIR and os.path.islink(path)):
+                raise OSError(errno.ELOOP, "a symlink is refused", path) from None
+            raise OSError(exc.errno, exc.strerror, path) from None
+    finally:
+        if dir_fd is not None:
+            os.close(dir_fd)
+    try:  # checked on the fd before it is wrapped: `os.fdopen` on a folder fails with its own EISDIR first
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", path)
+        if own_only and info.st_uid != os.getuid():
+            raise OSError(errno.EPERM, "another user's file is refused", path)
+        if own_only and info.st_nlink != 1:
+            raise OSError(errno.EPERM, "a file with another hard link is refused", path)
+    except BaseException:
+        os.close(fd)
+        raise
+    with os.fdopen(fd, "rb") as fh:
+        return fh.read()
+
+
+def open_append(path, dir_fd=None):
+    """An fd for appending to `path` (a name in the folder `dir_fd` when given), created 0600 when absent; an existing
+    file keeps its mode. A symlink is refused."""
+    return _link_refused(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600, dir_fd)
 
 
 def open_lock(path):

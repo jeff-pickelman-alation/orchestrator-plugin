@@ -136,9 +136,14 @@ Tell the person why it is shaped this way:
   `--data-dir` (pr-watch; mark and check-in only in the plugin's own data dir when they can find it, else they write
   but remove nothing in the folder named, `docs/reference.md` § Which sessions the hooks run in), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope), and
   `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given.
-- `inbox write --file <path>` copies any file the account can read into the records folder's inbox, which step 1 lets
-  every session read without asking, so a file a session would be asked about before reading can reach a folder it is
-  not asked about, and the orchestrator's session reads it.
+- `inbox write --file <path>` and `questions add --file <path>` copy a file into the records folder, which step 1 lets
+  every session read without asking. They read only a regular file of the account's own, with one link, in the `--dir`
+  folder or under the records root once symlinks are resolved (never `/`, `$HOME` or the config dir), so a file a
+  session would be asked about before reading cannot reach a folder it is not asked about; a report written elsewhere
+  is refused, and `--file -` pipes it in. `--dir` is taken as given: naming another folder reads a file there, or
+  one under the records root, and writes the copy to that folder's `inbox/` or `questions/`, whoever can read it.
+- `skill-diff` prints the skills of two plugin folders it is given, and reads nothing through a symlink, so a link
+  planted in a version folder prints nothing from outside it, only a `skipped` line.
 - `prereqs --profile` runs `claude mcp list`, which starts the MCP servers already approved for that folder to check
   them; a repo's `.mcp.json` server that was never approved is not started (`docs/platform-notes.md` § MCP list).
 - A rule names the command as typed, so the `orc-` short name needs its own rule; both are written.

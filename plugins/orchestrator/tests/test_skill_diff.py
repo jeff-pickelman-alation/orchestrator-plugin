@@ -195,6 +195,148 @@ class DefaultOutputTests(Case):
         self.assertIn("also changed outside skills/: 1 bin, 2 lib, 0 hooks", out)
 
 
+class LinkTests(Case):
+    """Nothing is read through a link, and a FIFO is skipped: `orch-skill-diff` runs with no prompt and prints what it
+    reads, so a link planted in a version folder would otherwise print a file from anywhere."""
+
+    def setUp(self):
+        super().setUp()
+        self.secret = os.path.join(self.tmp, "outside", "secret.md")
+        put(self.tmp, "outside/secret.md", "## Secret\n\nsecret line\n")
+
+    def statuses(self):
+        return {r.path: r.status for r in skilldiff.compare(self.old, self.new)}
+
+    def test_a_linked_md_file_is_skipped(self):
+        os.symlink(self.secret, os.path.join(self.new, "skills", "one", "link.md"))
+        put(self.new, "skills/one/real.md", "## Real\n\nreal line\n")  # control: a real file beside it is read
+        self.assertEqual(self.statuses()["skills/one/real.md"], "added")
+        self.assertEqual(self.statuses()["skills/one/link.md"], "skipped")
+        proc = self.run_cli("--skill", "one", self.old, self.new)  # prints the text of an added file
+        self.assertNotIn("secret line", proc.stdout + proc.stderr)
+        self.assertIn("real line", proc.stdout)
+        self.assertIn("or anything below it, was compared): skills/one/link.md", proc.stdout)  # said whatever the options
+
+    def test_a_skill_that_became_a_link_is_not_called_removed(self):
+        path = os.path.join(self.new, "skills", "one", "SKILL.md")
+        os.remove(path)
+        os.symlink(self.secret, path)
+        self.assertEqual(self.statuses()["skills/one/SKILL.md"], "skipped")
+        self.assertNotIn("removed file", self.run_cli(self.old, self.new).stdout)
+
+    def test_a_linked_folder_and_a_linked_skills_folder_are_not_walked(self):
+        os.symlink(os.path.dirname(self.secret), os.path.join(self.new, "skills", "linked"))
+        self.assertNotIn("skills/linked/secret.md", self.statuses())
+        self.assertEqual(self.statuses()["skills/linked"], "skipped")
+        shutil.rmtree(os.path.join(self.new, "skills"))
+        os.makedirs(os.path.join(self.tmp, "elsewhere", "two"))
+        shutil.copy(self.secret, os.path.join(self.tmp, "elsewhere", "two", "SKILL.md"))
+        os.symlink(os.path.join(self.tmp, "elsewhere"), os.path.join(self.new, "skills"))
+        self.assertEqual(skilldiff._md_files(self.new), {"skills": None})
+        self.assertIn("or anything below it, was compared): skills\n", self.run_cli(self.old, self.new).stdout)
+
+    def test_a_folder_that_is_a_link_on_one_side_is_one_skipped_line(self):
+        """The files below it on the other side were compared with nothing, so none reads as removed or added."""
+        put(self.old, "skills/two/SKILL.md", BASE)  # control: a skill that is really gone is still called removed
+        folder = os.path.join(self.new, "skills", "one")
+        shutil.rmtree(folder)
+        os.symlink(os.path.dirname(self.secret), folder)
+        self.assertEqual(self.statuses(), {"skills/one": "skipped", "skills/two/SKILL.md": "removed"})
+        self.assertEqual({r.path: r.status for r in skilldiff.compare(self.new, self.old)},
+                         {"skills/one": "skipped", "skills/two/SKILL.md": "added"})
+        shutil.rmtree(os.path.join(self.new, "skills"))
+        os.symlink(os.path.dirname(self.secret), os.path.join(self.new, "skills"))
+        self.assertEqual(self.statuses(), {"skills": "skipped"})
+
+    def test_a_skill_folder_that_became_a_link_to_no_folder_is_skipped(self):
+        """`os.walk` lists a link that leads to no folder among the files: it is reported all the same."""
+        folder = os.path.join(self.new, "skills", "one")
+        shutil.rmtree(folder)
+        for target in (os.path.join(self.tmp, "nowhere"), self.secret):
+            with self.subTest(target=target):
+                os.symlink(target, folder)
+                self.assertEqual(self.statuses(), {"skills/one": "skipped"})
+                os.remove(folder)
+
+    def test_a_name_that_does_not_print_is_escaped(self):
+        """A newline in a name would otherwise print a line of its own, such as a forged `unchanged:` one."""
+        for root, name in ((self.new, "x\nunchanged: link"), (self.new, "one/y\nunchanged: added.md"),
+                           (self.old, "one/z\nunchanged: removed.md")):
+            path = os.path.join(root, "skills", name)
+            if name.endswith(".md"):
+                put(root, "skills/" + name, "text\n")
+            else:
+                os.symlink(self.secret, path)
+        for root, text in ((self.old, "old\n"), (self.new, "new\n")):
+            put(root, "skills/one/same\nunchanged: a.md", "text\n")
+            put(root, "skills/one/edited\nunchanged: b.md", text)
+        out = self.run_cli(self.old, self.new).stdout
+        self.assertEqual(sorted(l for l in out.split("\n") if l.startswith("unchanged:")),
+                         ["unchanged: 'skills/one/same\\nunchanged: a.md'", "unchanged: skills/one/SKILL.md"])
+        for kind, name in (("was compared)", "x\\nunchanged: link"), ("added file", "one/y\\nunchanged: added.md"),
+                           ("removed file", "one/z\\nunchanged: removed.md"), ("\nchanged", "one/edited\\nunchanged: b.md")):
+            self.assertIn("%s: 'skills/%s'" % (kind, name), out)
+        self.assertEqual(skilldiff.shown("skills/a\udc80.md"), "'skills/a\\udc80.md'")  # a byte that is not UTF-8
+        for name in ("skills/one/a b.md", "skills/\u65e5\u672c.md"):  # control: a name that prints is left alone
+            self.assertEqual(skilldiff.shown(name), name)
+
+    def test_a_selector_naming_something_skipped_is_not_called_unmatched(self):
+        path = os.path.join(self.new, "skills", "one", "SKILL.md")
+        os.remove(path)
+        os.symlink(self.secret, path)
+        for args in (("--section", "one:Alpha"), ("--skill", "one")):
+            with self.subTest(args=args):
+                proc = self.run_cli(self.old, self.new, *args)
+                self.assertEqual(proc.returncode, 0, proc.stdout)
+                self.assertIn("or anything below it, was compared): skills/one/SKILL.md", proc.stdout)
+                self.assertNotIn("no changed section matches", proc.stdout)
+        for args in (("--section", "two:Alpha"), ("--skill", "on")):  # control: names nothing on either side
+            with self.subTest(args=args):
+                proc = self.run_cli(self.old, self.new, *args)
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn("no changed section matches: %s" % args[1], proc.stdout)
+
+    def test_names_skipped(self):
+        for path, name, whole_skill, want in (
+                ("skills/one/SKILL.md", "one", False, True), ("skills/one", "one", False, True),
+                ("skills", "one", False, True), ("skills/one/references", "one/references/x.md", False, True),
+                ("skills/one/link.md", "one", False, False), ("skills/one/link.md", "one", True, True),
+                ("skills/one", "one", True, True), ("skills", "one", True, True),
+                ("skills/one", "one2", False, False), ("skills/one2", "one", True, False)):
+            with self.subTest(path=path, name=name, whole_skill=whole_skill):
+                self.assertIs(skilldiff.names_skipped(path, name, whole_skill), want)
+
+    def test_a_fifo_is_skipped_without_waiting(self):
+        os.mkfifo(os.path.join(self.new, "skills", "one", "pipe.md"))
+        proc = self.run_cli(self.old, self.new)  # run_cli's timeout fails the test if the read waits for a writer
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("or anything below it, was compared): skills/one/pipe.md", proc.stdout)
+
+    def test_outside_counts_compare_a_link_by_its_target_text(self):
+        for root in (self.old, self.new):
+            os.makedirs(os.path.join(root, "lib"))
+            os.symlink(self.secret, os.path.join(root, "lib", "x"))
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new)["lib"], 0)
+        os.remove(os.path.join(self.new, "lib", "x"))
+        os.symlink(self.secret + ".other", os.path.join(self.new, "lib", "x"))  # same name, another target
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new)["lib"], 1)
+        os.mkfifo(os.path.join(self.new, "lib", "pipe"))
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new)["lib"], 1)  # a FIFO is neither read nor counted
+
+    def test_outside_counts_compare_a_linked_folder_by_its_target_text(self):
+        """`os.walk` lists a linked folder among the folders and walks a linked top folder: neither is read here."""
+        folder = os.path.dirname(self.secret)
+        for root in (self.old, self.new):
+            os.makedirs(os.path.join(root, "lib"))
+            os.symlink(folder, os.path.join(root, "lib", "vendor"))
+            os.symlink(folder, os.path.join(root, "bin"))
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new), {"bin": 0, "lib": 0, "hooks": 0})
+        for path in (os.path.join(self.new, "lib", "vendor"), os.path.join(self.new, "bin")):
+            os.remove(path)
+            os.symlink(folder + "/", path)  # the same files under another target text
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new), {"bin": 1, "lib": 1, "hooks": 0})
+
+
 class ExitCodeTests(Case):
     def test_unmatched_selector_exits_1(self):
         put(self.new, "skills/one/SKILL.md", BASE.replace("beta line one", "beta NEW"))

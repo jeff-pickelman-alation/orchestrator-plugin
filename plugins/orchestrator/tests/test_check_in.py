@@ -365,6 +365,48 @@ class World(unittest.TestCase):
 
 
 # ----------------------------------------------------------------------------------------------------------------
+class SaveLinkTests(unittest.TestCase):
+    """`_save` writes `check-in/last.json` and `check-in/log` through an fd on the folder: a `check-in` that is a link,
+    or a link at `log`, is one line back, and nothing is written where the link points."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.records = os.path.join(self.tmp, "rec")
+        self.elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(self.records)
+        os.makedirs(self.elsewhere)
+
+    def save(self):
+        return checkin._save(self.records, NOW, [], {}, ["one line"])
+
+    def test_a_plain_folder_is_written(self):
+        self.assertIsNone(self.save())
+        folder = os.path.join(self.records, "check-in")
+        self.assertEqual(sorted(os.listdir(folder)), ["last.json", "log"])
+        for name in ("last.json", "log"):
+            self.assertEqual(os.stat(os.path.join(folder, name)).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
+
+    def test_a_linked_check_in_folder_is_refused(self):
+        os.symlink(self.elsewhere, os.path.join(self.records, "check-in"))
+        error = self.save()
+        self.assertTrue(error and error.startswith("check-in: could not save its state"), error)
+        self.assertEqual(len(error.splitlines()), 1)
+        self.assertEqual(os.listdir(self.elsewhere), [])
+
+    def test_a_link_at_log_is_refused(self):
+        target = os.path.join(self.elsewhere, "target")
+        with open(target, "w") as fh:
+            fh.write("untouched")
+        os.makedirs(os.path.join(self.records, "check-in"), mode=0o700)
+        os.symlink(target, os.path.join(self.records, "check-in", "log"))
+        error = self.save()
+        self.assertTrue(error and error.startswith("check-in: could not save its state"), error)
+        with open(target) as fh:
+            self.assertEqual(fh.read(), "untouched")
+
+
 class SessionChoiceTests(World):
     def test_newest_interactive_file_wins_after_clear(self):
         self.seat("a")

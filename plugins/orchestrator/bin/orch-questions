@@ -6,7 +6,9 @@
                                             multiSelect true only for a pick list); prints the path, and on stderr its next steps (the
                                             notify step when it blocks or the footer is not seen). The holder only.
                                             Exit 2 when the text names an absolute path that is not found, one that
-                                            runs straight into the closing `?`, or a `~` or `$VAR` path
+                                            runs straight into the closing `?`, or a `~` or `$VAR` path, and when
+                                            the file is not a regular file of yours, with one link, in the --dir
+                                            folder or under the records root once symlinks are resolved
   list --dir <records>                      open questions oldest first, then `answered` rows (act on them, then
                                             `acted`) and `orphan-withdrawn` rows (say what was taken, then `acted`)
   list --dir <records> --count              one integer: how many open questions, by the footer's own name scan (an
@@ -80,7 +82,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import address, bootrows, cliargs, questioncount, questions
+from orchlib import address, bootrows, cliargs, inbox, questioncount, questions
 
 EXIT_BAD = 2
 EXIT_REFUSED = 3
@@ -88,16 +90,15 @@ EXIT_REFUSED = 3
 
 def cmd_add(args):
     import json
+    records = cliargs.records_dir(args.dir)
     if args.file == "-":
         text = sys.stdin.read()
     else:
-        with open(args.file, encoding="utf-8") as fh:
-            text = fh.read()
+        text = inbox.read_report(args.file, records, os.environ)  # bytes: json.loads decodes them, ValueError if not
     try:
         question = json.loads(text)
     except ValueError as exc:
         raise address.BadInput("the question file is not JSON: %s" % exc)
-    records = cliargs.records_dir(args.dir)
     path = questions.add(records, args.token, question, blocking=args.blocking, context=args.context)
     print(path)
     reaches, why = questions.footer_reaches(records)

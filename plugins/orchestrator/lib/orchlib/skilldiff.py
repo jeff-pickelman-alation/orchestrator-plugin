@@ -5,14 +5,21 @@ Sections are matched by heading text. A removed and an added section in one file
 (`difflib.SequenceMatcher` ratio of at least RENAME_RATIO) are one `renamed` section. Sections that only changed
 position, with equal bodies, are not reported. Every `*.md` under `skills/` is compared, keyed by its path under
 `skills/` (`<skill>/SKILL.md`, `<skill>/references/x.md`).
+
+`orch-skill-diff` runs with no prompt and prints what it reads, so nothing is read through a symlink: a `skills` folder
+that is a link, any link below it and a `*.md` that is not a regular file are each one `skipped` result, so a skill
+that is a link never reads as removed or unchanged. The `bin`, `lib` and `hooks` counts compare a link, to a file or a
+folder, by its target text, never by what it points at.
 """
 from __future__ import annotations
 
 import difflib
+import errno
 import os
 
-from . import config
+from . import config, private
 
+SKIPPED = (errno.ELOOP, errno.EINVAL)  # `private.read_regular`: a symlink, or not a regular file
 RENAME_RATIO = 0.6
 PREAMBLE = "(preamble)"
 OUTSIDE = ("bin", "lib", "hooks")
@@ -36,7 +43,7 @@ class Section(object):
 class FileResult(object):
     def __init__(self, path, status, size=0, sections=(), unchanged=0, text=""):
         self.path = path  # relative to the version folder, e.g. skills/orchestrator/SKILL.md
-        self.status = status  # unchanged, changed, added, removed
+        self.status = status  # unchanged, changed, added, removed, skipped (not read, on either side)
         self.size = size
         self.sections = list(sections)
         self.unchanged = unchanged
@@ -47,6 +54,13 @@ class FileResult(object):
         """The skill name for a SKILL.md, else the path under the skill's folder's parent (`<skill>/references/x.md`)."""
         rel = self.path[len("skills/"):]
         return rel[:-len("/SKILL.md")] if rel.endswith("/SKILL.md") else rel
+
+
+def shown(path):
+    """`path` for one printed line: as it is, or escaped (`ascii`) when it holds a character that does not print. A file
+    name may hold a newline, which would read as a line of its own, or a byte that is not UTF-8, which `print` cannot
+    encode."""
+    return path if path.isprintable() else ascii(path)
 
 
 def split_sections(text):
@@ -120,24 +134,57 @@ def compare_text(old, new):
 
 
 def _md_files(root):
+    """{path under `root`: text} for every `*.md` under `skills/`; None in place of the text for one that is not a regular
+    file, and for `skills` itself or anything below it that is a link, whatever its name: a link that leads to no
+    folder is listed among the files, and may stand where the other side has a skill."""
     base = os.path.join(root, "skills")
     found = {}
-    for dirpath, dirnames, filenames in os.walk(base):
+    if os.path.islink(base):
+        return {"skills": None}
+    for dirpath, dirnames, filenames in os.walk(base):  # never follows a linked folder
         dirnames.sort()
+        for name in dirnames:
+            if os.path.islink(os.path.join(dirpath, name)):
+                found[os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/")] = None
         for name in sorted(filenames):
-            if name.endswith(".md"):
-                full = os.path.join(dirpath, name)
-                with open(full, "rb") as fh:
-                    found["skills/" + os.path.relpath(full, base).replace(os.sep, "/")] = fh.read().decode("utf-8", "replace")
+            full = os.path.join(dirpath, name)
+            if name.endswith(".md") or os.path.islink(full):
+                key = "skills/" + os.path.relpath(full, base).replace(os.sep, "/")
+                try:
+                    found[key] = private.read_regular(full).decode("utf-8", "replace")
+                except OSError as exc:
+                    if exc.errno not in SKIPPED:
+                        raise
+                    found[key] = None
     return found
 
 
+def _bytes_of(full):
+    """A file's bytes for the outside counts: a link's target text, never what it points at; None for anything that
+    is not a regular file."""
+    if os.path.islink(full):
+        return b"link:" + os.fsencode(os.readlink(full))
+    try:
+        return private.read_regular(full)
+    except OSError as exc:
+        if exc.errno in SKIPPED:
+            return None
+        raise
+
+
 def compare(old_root, new_root):
-    """A FileResult per `*.md` under `skills/` on either side, sorted by path."""
+    """A FileResult per `*.md` under `skills/` on either side, and per link there, sorted by path. A folder that is a link
+    on one side is one `skipped` result: what the other side holds below it was compared with nothing, so it is left
+    out rather than called removed or added."""
     old, new = _md_files(old_root), _md_files(new_root)
+    skipped = {path for side in (old, new) for path, text in side.items() if text is None}
     results = []
     for path in sorted(set(old) | set(new)):
-        if path not in old:
+        if path in skipped:
+            results.append(FileResult(path, "skipped"))
+        elif any(path.startswith(folder + "/") for folder in skipped):
+            continue
+        elif path not in old:
             results.append(FileResult(path, "added", size=len(new[path].encode("utf-8")), text=new[path]))
         elif path not in new:
             results.append(FileResult(path, "removed"))
@@ -149,19 +196,43 @@ def compare(old_root, new_root):
     return results
 
 
+def skill_hit(result, name):
+    """Whether `--skill <name>` picks `result`: the skill's SKILL.md or another `*.md` in its folder."""
+    return result.key == name or result.key.startswith(name + "/")
+
+
+def section_hit(result, section, selector):
+    """Whether `--section "<skill>:<heading>"` picks `section` of `result`."""
+    key, _, heading = selector.partition(":")
+    names = {section.heading.lower(), (section.new_heading or "").lower()}
+    return result.key == key and heading.strip().lower() in names
+
+
+def names_skipped(path, name, whole_skill):
+    """Whether the skipped `path` hides what a selector names: the file of `name` (a skill, or `<skill>/<path>.md`), or
+    with `whole_skill` anything in that skill's folder. A folder hides every file below it."""
+    folder = "skills/" + name
+    wanted = folder if whole_skill or name.endswith(".md") else folder + "/SKILL.md"
+    return (wanted == path or wanted.startswith(path + "/") or
+            (whole_skill and path.startswith(folder + "/")))
+
+
 def outside_counts(old_root, new_root):
     """{folder: number of files that differ, were added or were removed} for bin, lib and hooks."""
     counts = {}
     for name in OUTSIDE:
         def tree(root):
             files = {}
-            for dirpath, dirnames, filenames in os.walk(os.path.join(root, name)):  # noqa: B023  tree() runs in the iteration that defines it
+            top = os.path.join(root, name)  # noqa: B023  tree() runs in the iteration that defines it
+            if os.path.islink(top):  # `os.walk` follows a link it is given
+                return {name: _bytes_of(top)}  # noqa: B023  tree() runs in the iteration that defines it
+            for dirpath, dirnames, filenames in os.walk(top):
                 dirnames[:] = [d for d in dirnames if d != "__pycache__"]
-                for f in filenames:
+                linked = [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]
+                for f in filenames + linked:
                     if not f.endswith(".pyc"):
                         full = os.path.join(dirpath, f)
-                        with open(full, "rb") as fh:
-                            files[os.path.relpath(full, root)] = fh.read()
+                        files[os.path.relpath(full, root)] = _bytes_of(full)
             return files
         a, b = tree(old_root), tree(new_root)
         counts[name] = sum(1 for k in set(a) | set(b) if a.get(k) != b.get(k))

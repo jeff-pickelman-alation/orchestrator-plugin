@@ -125,6 +125,17 @@ def sync(env, payload, data_dir=None, now=None):
     return seatwait.apply(found, payload, seathook.cron_hashes(payload, data_dir), now) if found else []
 
 
+def waiting_session(what, seat, env):
+    """The session an `orch-inbox waiting on|off` acts for ($CLAUDE_CODE_SESSION_ID); address.BadInput without a
+    usable `--from` or outside a session."""
+    if not seat or not seatwait.valid(seat):
+        raise address.BadInput("waiting %s needs --from <seat> (a roster `from`)" % what)
+    session = env.get("CLAUDE_CODE_SESSION_ID")
+    if not session:
+        raise address.BadInput("waiting %s runs inside the seat's session: no $CLAUDE_CODE_SESSION_ID" % what)
+    return session
+
+
 def set_state(records, seat, session, state, now=None):
     """`orch-inbox waiting on|off`: move `seat`'s entry to `state` (`waiting` or `idle`), only when `session` is the
     one registered for it. Raises Refused (one line, with the registration to run) otherwise."""

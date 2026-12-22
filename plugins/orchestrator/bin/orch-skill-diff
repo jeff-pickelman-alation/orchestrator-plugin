@@ -11,6 +11,10 @@ whose skills you read.
 
 By default it prints names only: per file `changed: <path>` with one line per changed, added, removed or renamed
 section (and its changed-line count or size), `(N unchanged sections)`, then a line counting changes outside skills/.
+Nothing is read through a symlink: a link under skills/, and a `*.md` that is not a regular file, is one `skipped (a link
+or not a regular file; neither it, nor anything below it, was compared): <path>` line, whatever the options. What the
+other version holds below it is not listed, and a selector that names something skipped counts as matched. A file name
+that does not print (a newline in it, say) is shown escaped, in quotes.
 To read text:
   --section "<skill>:<heading>"   one section (repeatable); <skill> is the skill's folder name, or
                                   <skill>/<path> for another .md under it (references/)
@@ -34,16 +38,6 @@ def version_folder(path):
     if not os.path.isdir(os.path.join(path, "skills")) and os.path.basename(os.path.dirname(path)) == "skills":
         return os.path.dirname(os.path.dirname(path))
     return path
-
-
-def skill_hit(result, sel):
-    return result.key == sel or result.key.startswith(sel + "/")
-
-
-def section_hit(result, section, sel):
-    key, _, heading = sel.partition(":")
-    names = {section.heading.lower(), (section.new_heading or "").lower()}
-    return result.key == key and heading.strip().lower() in names
 
 
 def name_line(section):
@@ -105,30 +99,36 @@ def main(argv):
         if args.all:
             hit = True
         for sel in args.skill:
-            if skill_hit(result, sel):
+            if skilldiff.skill_hit(result, sel):
                 matched.add(sel)
                 hit = True
         if section is not None:
             for sel in args.section:
-                if section_hit(result, section, sel):
+                if skilldiff.section_hit(result, section, sel):
                     matched.add(sel)
                     hit = True
         return hit
 
     for result in results:
-        if result.status == "unchanged":
+        path = skilldiff.shown(result.path)
+        if result.status == "skipped":
+            print("skipped (a link or not a regular file; neither it, nor anything below it, was compared): %s" % path)
+            matched.update(sel for sel in args.skill if skilldiff.names_skipped(result.path, sel, True))
+            matched.update(sel for sel in args.section
+                           if skilldiff.names_skipped(result.path, sel.partition(":")[0], False))
+        elif result.status == "unchanged":
             if not texts:
-                print("unchanged: %s" % result.path)
+                print("unchanged: %s" % path)
         elif result.status == "added":
             if not texts:
-                print("added file: %s (%d bytes)" % (result.path, result.size))
+                print("added file: %s (%d bytes)" % (path, result.size))
             elif wanted(result):
-                print("added file: %s (%d bytes)" % (result.path, result.size))
+                print("added file: %s (%d bytes)" % (path, result.size))
                 for line in result.text.split("\n"):
                     print("    +" + line)
         elif result.status == "removed":
             if not texts or wanted(result):
-                print("removed file: %s" % result.path)
+                print("removed file: %s" % path)
         else:
             lines = []
             for section in result.sections:
@@ -138,7 +138,7 @@ def main(argv):
                 if texts:
                     lines.extend("    " + l for l in section.diff)
             if lines or not texts:
-                print("changed: %s" % result.path)
+                print("changed: %s" % path)
                 for line in lines:
                     print(line)
                 if not texts:

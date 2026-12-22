@@ -2,8 +2,11 @@
 six gates. The fixtures are generic paraphrases; no real sentence is tracked."""
 import json
 import os
+import random
+import re
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -249,6 +252,44 @@ class ConfigCase(unittest.TestCase):
         self.assertIsNone(sessionstate.prompt_at(self.tmp.name, "s-2"))
         self.assertIsNone(sessionstate.prompt_at(self.tmp.name, "../s-1"))
         self.assertIsNone(sessionstate.prompt_at(self.tmp.name, None))
+
+
+class LinearCase(unittest.TestCase):
+    """The conditional-clause test and the any-question pattern run in linear time and match what their regexes
+    match. The regexes are compiled here, so the equivalence is against the patterns themselves."""
+    COND_RX = re.compile(r"\b(?:if|when|after|once)\b.*\bI(?:'ll| will)\b", re.I)
+    ANYQ_RX = re.compile(r"\?\W*$", re.I | re.M)
+    TOKENS = ("if", "If", "IF", "when", "after", "once", "I'll", "I will", "i'll", "I", "ifI'll", "notif", "xif",
+              " ", " ", "\n", "\r", "\u2028", "\t", "?", "?", "!", "x", "-", "'", ".", "_", "9", "\u00e9")
+
+    def corpus(self, n=20000):
+        rng = random.Random(20261221)
+        out = ["", "if I'll", "I'll if", "if\nI'll", "if \r I'll", "if \u2028 I'll", "ifI'll", "notif I'll",
+               "once I will", "when I willow", "?", "? ", "?\n", "? x\n", "x?!", "?!?\nx", "?_", "?\u2028", "a?\r"]
+        for _ in range(n):
+            out.append("".join(rng.choice(self.TOKENS) for _ in range(rng.randint(1, 14))))
+        return out
+
+    def test_conditional_matches_its_regex(self):
+        for text in self.corpus():
+            self.assertEqual(proseask.conditional(text), bool(self.COND_RX.search(text)), repr(text))
+
+    def test_any_question_matches_its_regex(self):
+        rx = proseask.RX[("anyq", "any_question")]
+        for text in self.corpus():
+            want, got = self.ANYQ_RX.search(text), rx.search(text)
+            self.assertEqual(got and got.start(), want and want.start(), repr(text))
+
+    def test_long_runs_finish_quickly(self):
+        """The regexes are quadratic and take 4 to 10 s on each of these; the Stop hook has a timeout. The conditional test
+        runs only on a clause that holds an ask, so its runs carry one; a run of `?` is slow only when a word after it
+        makes every try fail."""
+        for text in ("Let me know " + "if " * 6600, "when " * 3900 + "let me know which",
+                     "? " * 9999 + "x", "?!" * 9999 + " x"):
+            with self.subTest(start=text[:16], end=text[-16:]):
+                start = time.monotonic()
+                proseask.detect(text, proseask.WITH_ANYQ)
+                self.assertLess(time.monotonic() - start, 2.0)
 
 
 if __name__ == "__main__":

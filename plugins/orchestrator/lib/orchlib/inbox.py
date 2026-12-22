@@ -152,13 +152,43 @@ def publish_data(tmp_dir, final_dir, data, make_name, tag, attempts=None):
         raise
 
 
+def check_seat(seat):
+    """address.BadInput unless `seat` is a usable `--from` name."""
+    if not SEAT_RE.fullmatch(seat or ""):
+        raise address.BadInput("--from must be letters, digits, '.', '_' or '-' (at most 64): %r" % seat)
+
+
+def report_roots(records, env):
+    """The resolved folders a report file may be read from: the records folder `records` and the records root, none of
+    them too broad (`config.allow_roots`). `records` is the caller's `--dir`, wherever it points, and the copy is
+    written to its `inbox/`. A temp folder is not a root (it holds other sessions' and other programs' files)."""
+    from orchlib import config, questioncount
+    return config.allow_roots((records, questioncount.records_root(env)), env)
+
+
+def read_report(path, records, env):
+    """The bytes of a report `orch-inbox write --file` publishes. `orch-inbox write` runs with no prompt, and the inbox
+    is read with no prompt, so a file is read only when it resolves below one of `report_roots` and is a regular file
+    of this user's with one link, read by `private.read_regular` through the folders below that root: any other file
+    (`~/.ssh/...`, a symlink or hard link to it, a FIFO) is address.BadInput naming the rule."""
+    from orchlib import config
+    real = os.path.realpath(path)
+    for root in report_roots(records, env):
+        if real != root and config.resolved_inside(real, root):
+            try:
+                return private.read_regular(real, root=root, own_only=True)
+            except OSError as exc:
+                raise address.BadInput("--file %s: %s" % (path, exc.strerror or exc.__class__.__name__))
+    raise address.BadInput("--file must lie in the records folder or under the records root (a file of yours, not a "
+                           "link): %s; write the report there, or pipe it in with --file -" % path)
+
+
 def write_item(records, seat, data, log=None):
     """Stage `data` (bytes), publish it under a fresh name in inbox/, and return the absolute path.
 
     The address is read and the item published inside one shared lock. A parsed `closed` raises Refused (cause
     `closed`) and publishes nothing; an unreadable address publishes, with one line to `log`."""
-    if not SEAT_RE.fullmatch(seat or ""):
-        raise address.BadInput("--from must be letters, digits, '.', '_' or '-' (at most 64): %r" % seat)
+    check_seat(seat)
     root, tmp_dir, _, _ = _dirs(records)
     with address.locked(records, shared=True):
         try:

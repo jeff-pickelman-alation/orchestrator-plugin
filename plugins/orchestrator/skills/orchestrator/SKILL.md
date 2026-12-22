@@ -223,7 +223,8 @@ for that way, and what each note on the `footer:` or `mode:` line asks you to te
   no `recorded` line after it, nothing was recorded: `orch-questions list`, then record each reply with `answer`.
 - `disk`: seats are running and the partner may be away, or the mode is `footer` and the footer is showing. Record
   each question with `orch-questions add --dir <records> --token <yours> --file <question.json> [--blocking] --context
-  "<what each answer unblocks, with pointers>"`. The file holds the form's own shape, one question per file: a
+  "<what each answer unblocks, with pointers>"`. Write the file in the records folder or elsewhere under the records
+  root (`--file` reads nothing outside them, exit 2; `--file -` reads stdin). It holds the form's own shape, one question per file: a
   `question` ending in `?`, a `header` of 1-12 characters, 2-4 `options` each with a `label` and a `description`, no
   label repeated and no comma or edge space in a label of a pick list. `add` prints any refusal (exit 2) and, on
   success, the steps after it: keep the prose mirror and **end the turn**. Never sit waiting for the answer.
