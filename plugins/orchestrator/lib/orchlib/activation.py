@@ -693,15 +693,15 @@ def matches_now(ident, row, now):
 
 
 def decide(env, payload, data_dir, now, pointer_record=None):
-    """First match wins: marked; an online address names the session; the pointer this `/clear` consumed was set by a
-    marked session; seat candidacy (a watch); else nothing."""
+    """First match wins: marked; the pointer this `/clear` consumed was set by a marked session; seat candidacy (a
+    watch); else nothing. An address naming the session is not a rule: any session that can write the records folder
+    can write one naming another session, so the orchestrator's own session is marked by `orch-boot` instead, whose
+    marker `prune` keeps while an address names it."""
     session = payload.get("session_id")
     if not _valid(session):
         return Decision("none", "bad session id", [])
     if is_marked(data_dir, session):
         return Decision("marked", "marker exists", [])
-    if questioncount.here_records(env, session) is not None:
-        return Decision("named", "an online address names the session", [])
     if payload.get("source") == "clear" and isinstance(pointer_record, dict) and pointer_record.get("marked") is True:
         return Decision("pointer", "the consumed pointer was set by a marked session", [])
     ident = identity(env, payload, sessionstate.load(data_dir, session))
@@ -822,7 +822,7 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
     recorded = False
     if decision is not None and clock() - t0 <= ENTRY_DEADLINE:
         try:
-            if decision.kind in ("named", "pointer"):
+            if decision.kind == "pointer":
                 activation_mark = mark(data_dir, session)
                 if activation_mark is not None:
                     decision = Decision("none", activation_mark, [])

@@ -66,6 +66,25 @@ directories). A write there asks as a write in the working folder does, and an i
 separately. Say this, so the person knows what they are agreeing to; the key widens every future session's working
 scope to that folder.
 
+Say also what the key lets a write do, since it sits in the user `settings.json` and so reaches every session in every
+project. In accept-edits mode a Write, an Edit, a shell redirect and `mkdir` into a listed folder run with no prompt
+(`docs/platform-notes.md` § Shell forms that ask); auto mode was not probed. So a session in accept-edits mode
+anywhere on the machine, one a prompt injection steers included, can create or rewrite any effort's records unasked; `rm`, `mv` and `sed` were not probed and may run unasked there too.
+Name what the plugin does not check there:
+
+- dispatches and continuations, which seats and resumed sessions are told to read and follow;
+- roster rows, which the session-start hook and `orch-check-in` act on (a planted row can get a session watched at its
+  start, and the pre-allowed `orch-check-in` then marks it);
+- inbox items and `waiting/` entries, which the orchestrator is told to claim and act on and which drive the footer and a seat's marks;
+- question and answer files, which the question hooks report into the orchestrator's session;
+- the address file, whose `session:` line points an orchestrator's question hooks and footer at a folder, and whose
+  `token:` line is a hash kept in that same file, so whoever rewrites it holds the address. An address naming a
+  session does not mark it: only `orch-boot` marks an orchestrator.
+
+A session started in `$HOME`, or in any folder that holds the records root, has the root inside its working folder
+whether or not it is listed, so the same holds there without the key. On default permissions every such write asks;
+with permissions bypassed nothing asks anyway.
+
 Resolve the root: the `records-root` answer setup just collected, when setup runs this, else the `records-root` line in
 the policy file, else `$HOME/orch-records`, as an absolute path (expand `$HOME`; never write a variable or `~`; symlinks
 are not resolved, and whether a listed symlink covers its target was not probed). Then

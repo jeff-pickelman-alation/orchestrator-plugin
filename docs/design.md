@@ -170,8 +170,8 @@ orchestrator's nor a seat's. The hooks therefore start their Python only where t
   war-chief as a `systemMessage`, which the partner sees and the model is not sent (docs/platform-notes.md § Hook
   messages on screen). A seat's `orch-mark` never arms it, and the theme stays out of the skills and rules.
 - **The marker** is `active/<session id>`. The orchestrator's own session is marked by `orch-boot`. A seat's session
-  is marked when it is recognised at its start (an `online` address names it, or the resume pointer it consumed was
-  set by a marked session), when `orch-check-in` matches it to a roster row, or by `orch-mark`, the seat's own backup.
+  is marked when it is recognised at its start (the resume pointer it consumed was set by a marked session), when `orch-check-in` matches it to a roster row, or by `orch-mark`, the seat's own backup. An `online` address
+  naming a session does not mark it: any session that can write the records folder can write that line.
   A seat's `orch-mark --dir --from` also registers it, only where its row places it (the row's terminal, workspace,
   worktree or branch; any session for a row naming none) and past a holder that still runs only from the row's
   terminal or workspace (a re-seat's successor; a worktree or branch match comes from the current directory), so the session-state and question-form hooks keep its

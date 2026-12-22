@@ -529,16 +529,23 @@ class RuleTests(DispatcherCase):
         self.assertIsNotNone(self.state())
         self.assertGreater(os.path.getmtime(marker), 1000)
 
-    def test_online_address_names_session_marks(self):
+    def test_online_address_naming_the_session_does_not_mark(self):
+        """Any session that can write the records folder can write an address naming another session, so an address
+        alone marks nothing: `orch-boot` marks the orchestrator's own session."""
         self.effort("a", session=SID)
         self.start()
-        self.assertTrue(activation.is_marked(self.data, SID))
+        self.assertFalse(activation.is_marked(self.data, SID))
+        self.assertEqual(self.files(), [])
+        activation.mark(self.data, SID)  # control: the marker orch-boot writes is what the hook acts on
+        self.start()
         self.assertIsNotNone(self.state())
 
-    def test_reseating_address_does_not_name(self):
-        self.effort("a", state="reseating", session=SID)
-        self.start()
+    def test_online_address_naming_the_session_still_reaches_seat_candidacy(self):
+        """The address no longer ends the rules early: a roster row that could be the session's seat still watches."""
+        self.effort("a", session=SID, rows=[("s", {"terminal": "T1"})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T1"))
         self.assertFalse(activation.is_marked(self.data, SID))
+        self.assertTrue(activation.watched(self.data, SID))
 
     def pointer(self, marked):
         proj = os.path.join(self.tmp, "proj")
@@ -1249,10 +1256,13 @@ class SubprocessTests(DispatcherCase):
         subprocess.run(argv, input="{}", capture_output=True, text=True, env=env, timeout=30)
         return os.path.exists(sentinel)
 
-    def test_rb_address_naming_the_session_turns_every_gated_hook_on(self):
+    def test_rb_address_naming_the_session_turns_no_gated_hook_on_but_the_boot_marker_does(self):
         self.effort("a", session=SID)
         self.run_hook({"hook_event_name": "SessionStart", "source": "startup", "session_id": SID, "cwd": self.tmp},
                       self.env())
+        for key, hook in self.gated_entries():
+            self.assertFalse(self.entry_runs(hook, SID), key)
+        activation.mark(self.data, SID)  # control: the marker `orch-boot` writes turns every gated hook on
         for key, hook in self.gated_entries():
             self.assertTrue(self.entry_runs(hook, SID), key)
 
