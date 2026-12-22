@@ -70,6 +70,7 @@ class LibTests(unittest.TestCase):
             self.assertIsNotNone(sessiontitle.hook_output(submit(prompt, transcript_path=transcript)))  # control: none yet
             with open(transcript, "w") as fh:  # only bookkeeping rows so far: still the first prompt
                 fh.write(json.dumps({"type": "permission-mode"}) + "\nnot json\n")
+                fh.write("null\n[]\n7\n\"text\"\n")  # valid JSON that is not an object: skipped, not a failure
                 fh.write(json.dumps({"type": "api-request-blob", "message": {"role": "user", "content": []}}) + "\n")
             self.assertIsNotNone(sessiontitle.hook_output(submit(prompt, transcript_path=transcript)))
             with open(transcript, "a") as fh:
@@ -117,7 +118,7 @@ class HookTests(unittest.TestCase):
                               capture_output=True, text=True, timeout=30, env={"PATH": os.environ["PATH"], "HOME": "/nonexistent"})
         self.assertIn('"sessionTitle": "[orc] d"', proc.stdout)
 
-    def test_a_title_that_was_never_printed_is_not_recorded(self):
+    def test_asking_for_a_title_records_nothing_and_only_claim_does(self):
         payload = submit("go " + marker("[orc] d"), session_id="never")
         self.assertIsNotNone(sessiontitle.hook_output(payload, self.data))
         self.assertIsNotNone(sessiontitle.hook_output(payload, self.data))  # asking records nothing: only `claim` does

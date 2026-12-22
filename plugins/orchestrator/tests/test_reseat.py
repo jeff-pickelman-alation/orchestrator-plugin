@@ -182,6 +182,10 @@ class SuccessorTitleTests(unittest.TestCase):
             accepted = selfreseat.session_title(domain)[0]
             self.assertEqual(sessiontitle.clean(accepted), accepted, domain)  # control: it is accepted at all
             self.assertEqual(sessiontitle.title_from_prompt(selfreseat.successor_prompt("/x", accepted)), accepted)
+        # The name parts of the two checks are one shape under the label; these samples catch a widening on one side.
+        for bad in ("a+b", "a/b", "a\u0664b", "-x", "a[b]"):
+            self.assertIsNone(selfreseat.session_title(bad)[0], repr(bad))
+            self.assertIsNone(sessiontitle.clean("[orc] " + bad), repr(bad))
 
     def test_a_domain_the_marker_cannot_carry_gets_no_title_and_a_warning(self):
         for bad in ("a(b", "a)b", "x" * 80, " d", "d ", "d\n", "a\x07b", "it's", 'a"b', "a`b", "a$b", "caf\u00e9", "-x",

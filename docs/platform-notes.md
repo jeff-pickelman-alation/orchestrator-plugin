@@ -320,9 +320,10 @@ Probed on Claude Code 2.1.350 (the hook) and 2.1.354 (the launcher), with scratc
 - The marker is not authenticated, and the owner accepted that (no secret, no new command). Its reach is three limits:
   only a session's first prompt counts (a cron fire, a paste or a peer message on a later turn does not), the title is a
   plain name (`orchlib.sessiontitle.clean`: an optional `[label] ` then letters, digits, `.`, `-`, `_` and inner spaces,
-  at most 48 characters, the shape `orch-reseat --domain` produces), and the hook records the session before it names
+  at most 48 characters: a superset of what `orch-reseat --domain` produces, since the hook also takes a name with no
+  label and any label of 1 to 16 letters, digits or `-`), and the hook records the session before it names
   it, so a title whose record cannot be written is not printed. With no plugin data directory there is no record to
-  write, so the title is printed, and the first-prompt limit is the only one left. Whoever can launch a session can still
+  write, so the title is printed, and the first-prompt and plain-name limits remain. Whoever can launch a session can still
   pick its name, so a session can share a name with a real orchestrator; senders send as `orch-notify` prints the
   address, never to a name picked from `ListAgents`.
 
