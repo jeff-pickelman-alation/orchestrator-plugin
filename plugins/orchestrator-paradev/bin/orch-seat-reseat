@@ -49,7 +49,9 @@ stopping at the first refusal:
      `terminal=` carries `pane=-` too).
   8. Shows the successor (focus its pane, else `panes new-tab` then focus). When `new-tab` reports no pane layout
      it then runs `workspaces open` (which raises the app), lists the panes and retries `new-tab`, up to 5 times, 1 s
-     apart, focusing a pane that now shows the successor instead; two panes on it are reported, never closed.
+     apart, focusing a pane that now shows the successor instead; two panes on it are reported, never closed. A `new-tab` that
+     fails any other way (a timeout, or no `paneId`) lists the panes once more and focuses one that shows the
+     successor, and stops (exit 7) only when none does.
      A row that keeps `pane=` then gets that pane (a row without one gets none).
 
 --accept-turn "<why>" is the orchestrator's assertion, after reading the screen, that the seat's last turn is its stop
@@ -82,7 +84,7 @@ left (a cut noun, a segment beside another counted one) still refuses. It is ref
 printed on the `gate:` line and saved with the prompt row.
 
 Output: verdict lines on stdout (`gate:`, `redraw:` (only when the gate had the seat's terminal draw its screen again), `restored:` (only when the seat's session was resumed by a restart; a second wording ("restarted during the re-seat"), before `closed:`, when the line first shows after the gate), `lint:`, `model check:`, `launched:`, `banner:`, `model read-back:`, `effort read-back:`, `landed:`, `prompt row
-saved:`, `closed:`, `dead pane`, `shown:`, `re-seated:`); a refusal or failure is one line on stderr,
+saved:`, `closed:`, `dead pane`, `shown:`, `note:` (only when two panes show the successor after the open), `re-seated:`); a refusal or failure is one line on stderr,
 `orch-seat-reseat: <why>`.
 
 Exit codes:

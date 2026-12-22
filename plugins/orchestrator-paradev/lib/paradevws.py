@@ -235,7 +235,7 @@ def new_tab_cmd(workspace, tid):
 
 # The retry after `workspaces open`: the app may act after the command returns. The tries are a guess, not a measured
 # app start time. Every call in it has a short timeout, and OPEN_ALLOWANCE sums them with the sleeps, so a run's
-# timeout budget (`launcher.budget`) counts the whole fallback.
+# timeout budget (`launcher.budget`) counts the whole fallback, the list after a `new-tab` that failed included.
 OPEN_TRIES = 5  # new-tab tries after the open
 OPEN_WAIT = 1  # seconds between tries
 OPEN_CALL_TIMEOUT = 10  # seconds one call in the fallback may take

@@ -217,6 +217,7 @@ A session launched from the CLI runs in a terminal that no pane shows (`attached
    workspaces created from the CLI that the desktop app had never opened. Run the open when that error appears, not
    before it: `workspaces open` is a deep link, and it brings the Paradev app to the front over whatever the human is
    working in (`open -g` on the link does not stop it), so an open you did not need costs them their focus.
-   `orch-seat-reseat` does this in code with two differences: it retries only after the no-layout error, and it lists the
-   panes once more after a `new-tab` that worked, focusing the first pane shown and noting when two show the terminal.
+   `orch-seat-reseat` does this in code with three differences: it lists the panes once more after a `new-tab` that
+   worked, focusing the first pane shown and noting when two show the terminal; a list that fails uses up a try; and
+   where a person may run a second `new-tab` when no pane shows, it stops (exit 7) and says what to run.
    Each call in it has a 10 s limit.
