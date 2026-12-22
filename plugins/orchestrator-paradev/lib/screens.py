@@ -196,17 +196,32 @@ def is_harness_line(line):
 # check holding, may drop it before FOOTER_BUSY reads the footer (`footer_reason`). Any other text on the line (a
 # count, a shell) keeps the footer busy everywhere.
 TASKS_HINT = re.compile(r"^\s*/tasks to see subagents\s*$")
-FOOTER_BUSY = re.compile(r"\bshells?\b|\btasks?\b|\bmonitors?\b|to manage", re.IGNORECASE)
+# A normal or a non-breaking space: the harness draws non-breaking spaces in places in the footer.
+_SP = "[ \u00a0]"
+FOOTER_BUSY = re.compile(r"\bshells?\b|\btasks?\b|\bmonitors?\b|to" + _SP + "+manage", re.IGNORECASE)
+# The head of the agents tail `↓ to manage`. A pane that cuts or wraps the row can leave `↓` alone (`↓ to man…`, or `↓ to`
+# with `manage` on the next row), which FOOTER_BUSY cannot read, so the glyph refuses by itself (`footer_reason`). Only a
+# digit directly after it is let through: a status line's commits-behind count (`↓2`), a shape no cut of the tail leaves.
+FOOTER_ARROW = re.compile("↓(?![0-9])")
 # The status line's branch segment, `⎇ <branch>`: a branch name holds no space, and its words (`fix/shell-prompts`) are the
 # branch's, not a shell's. It and FOOTER_STALLED below are the only text dropped before FOOTER_BUSY reads a line, so
 # every other word, in any segment or order, still keeps the footer busy; a repo or PR-title segment is not dropped and
 # refuses.
-FOOTER_BRANCH = re.compile(r"⎇[ \u00a0]+\S+")
-# The core's questions footer segment for other efforts' stalled hand-overs, `hand-over stalled: <domain> <age> (bound
-# <N>m)`, several joined by `, `: the names are other efforts' folder names, not this session's shells. It runs to the
-# next `·` or the end of the line: the footer prints no `·` inside a name, so text after a separator is still read, and
-# the core prints the segment last on its row, so a row the pane cuts mid-segment is still dropped whole.
-FOOTER_STALLED = re.compile(r"hand-overs?[ \u00a0]+stalled:[^·]*")
+FOOTER_BRANCH = re.compile("⎇" + _SP + r"+\S+")
+# The core's questions footer segment for other efforts' stalled hand-overs, in its own grammar
+# (`orchlib.questioncount.stalled_text`): `hand-over stalled: ` or `hand-overs stalled: `, then one to three items
+# `<name> <age> (bound <N>m)` joined by `, `, then an optional `, +<N> more`. A name is a folder name the core caps at 40
+# characters and in which it turns every `·` into `?` (`printable_name`), so it holds no `·`; an age is one number and a
+# unit (`format_age`). The segment starts its line or follows a `·`, and ends the line or a `·` follows it. A name may not
+# hold an item's own `<age> (bound` tail, so a busy word cannot ride inside it between two such tails. Only a whole
+# segment is dropped: a row the pane cut, or any text the grammar does not cover after the segment, leaves the line to
+# FOOTER_BUSY, which refuses a shell, task or monitor word in it (an effort named for one included).
+_AGE_BOUND = _SP + r"\d+[smhd]" + _SP + r"\(bound" + _SP
+_STALLED_ITEM = "(?:(?!" + _AGE_BOUND + ")[^·]){1,40}" + _AGE_BOUND + r"\d+m\)"
+FOOTER_STALLED = re.compile(
+    "(?:^|(?<=·))" + _SP + "*hand-overs?" + _SP + "+stalled:" + _SP + "+" + _STALLED_ITEM
+    + "(?:," + _SP + _STALLED_ITEM + "){0,2}" + "(?:," + _SP + r"\+\d+" + _SP + "more)?"
+    + "(?=" + _SP + "*(?:·|$))")
 
 
 def footer_busy(line):
@@ -229,7 +244,7 @@ BOX_ROWS_MAX = 10
 # focuses the seat's current pane after it.
 RULES_GONE = "input box rules missing from the read"
 RULES_LOST = RULES_GONE + ": the buffer may be stale"
-RULES_MISSING = RULES_LOST + "; focus the pane and run again"
+RULES_MISSING = RULES_LOST + "; show the workspace in the app with the pane in view and run again"
 NO_BOX = "no input box (two rules around a `❯` row) at the end of the screen"
 PROMPT_NUMBERED = re.compile(r"^❯\s*\d+\.")
 SURVEY_QUESTION = re.compile(r"^\s*⏺ How is Claude doing this session\?(?: \(optional\))?\s*$")
@@ -337,16 +352,24 @@ def hint_in_footer(lines):
     return r is not None and any(TASKS_HINT.match(line) for line in lines[r + 1:])
 
 
-# The footer's agents segment (`← <n> agent[s] · ↓ to manage`, REPORTED by a peer, not captured): a subagent exists, running or
-# stopped, and the footer cannot say which. Only `orch-seat-reseat --accept-stopped-agents` (the orchestrator's vouch that the
-# list holds stopped or done rows) drops it, and only when it is the one counted segment on its line.
-AGENTS_SEGMENT = re.compile(r"(?:^|(?<=\s))←[ \u00a0]\d+[ \u00a0]agents?(?:[ \u00a0]·[ \u00a0]↓[ \u00a0]to[ \u00a0]manage)?(?=\s*$|\s+·)")
-COUNTED_SEGMENT = re.compile(r"\b\d+[ \u00a0][A-Za-z]")
+# The footer's agents segment, `← <n> agent[s]` with or without a ` · ↓ to manage` tail. What each part shows, from real
+# reads on Claude Code 2.1.354: `↓ to manage` drew while a background subagent of the session ran (it can give way to
+# `/tasks to see subagents` before that subagent ends, so its absence proves nothing); the `←` part drew as
+# `← 1 done · ↓ to manage` beside one finished `claude --bg` session and as `← for agents` in a fresh session, so its count
+# is inferred to be the agent view's background sessions, machine-wide, not this session's subagents (`← <n> agent` with
+# a count is the form a peer reported, not captured here). A bare `← <n> agent` holds no busy word, so `footer_reason`
+# passes it on a read with rules, while the tail refuses on every read (FOOTER_BUSY, FOOTER_ARROW).
+# `orch-seat-reseat --accept-stopped-agents` (the orchestrator's vouch, from the seat's own agents list, that no subagent
+# of the seat runs) drops the `← <n> agent` part alone, and only when it is the one counted segment on its line. A showing
+# tail contradicts that vouch, so it is never dropped and the footer refuses.
+AGENTS_SEGMENT = re.compile(r"(?:^|(?<=\s))←" + _SP + r"\d+" + _SP + r"agents?(?=\s*$|\s+·)")
+COUNTED_SEGMENT = re.compile(r"\b\d+" + _SP + "[A-Za-z]")
 
 
 def strip_agents(line):
-    """(the line without its agents segments, the segments dropped). A counted segment of any other noun on the line
-    (`2 workflows · ← 1 agent · ↓ to manage`) keeps the line whole, so its `to manage` still refuses it."""
+    """(the line without its agents segments, the segments dropped). A `· ↓ to manage` tail stays on the line and refuses
+    it. A counted segment of any other noun on the line (`2 workflows · ← 1 agent`) keeps the line whole, so a caller that
+    refuses any trace of the segment (`agents_trace`) still sees it."""
     rest = AGENTS_SEGMENT.sub("", line)
     if COUNTED_SEGMENT.search(rest):
         return line, []
@@ -379,6 +402,9 @@ def footer_reason(lines, hint_ok=False, agents_ok=False):
         return "the footer names a shell, task or monitor"
     if any(FOOTER_SELECTION.search(line) for line in footer):
         return "the footer is a selection's, not the input box's"
+    if any(FOOTER_ARROW.search(FOOTER_BRANCH.sub("", line)) for line in footer):
+        return ("the footer holds a `↓`, the head of the agents tail `↓ to manage` (whole, cut or wrapped): a subagent "
+                "may be running")
     return None
 
 
@@ -407,6 +433,14 @@ def rules_missing(lines):
     holds text (a numbered choice, a draft) is not this shape."""
     rows = [line for line in lines if line.startswith("❯")]
     return last_rule(lines) is None and bool(rows) and is_blank(rows[-1][1:])
+
+
+def box_lost(lines):
+    """True for a screen with no rule line at all, unless its last `❯` row is a numbered choice (a dialog draws no box):
+    wider than `rules_missing`, since the `❯` row may hold text or be gone too. It says only that a full redraw is worth
+    asking for. Nothing may pass on it, and `above_box` must not cut on it: a row with text may have a turn under it."""
+    rows = [line for line in lines if line.startswith("❯")]
+    return last_rule(lines) is None and not (rows and PROMPT_NUMBERED.match(rows[-1]))
 
 
 def row_seen(line, edge):
@@ -456,10 +490,12 @@ def box_rows_seen(lines):
         row_seen(lines[k + 1] if k + 1 < len(lines) else None, "the end of the read"))
 
 
-# Any trace of the footer's agents segment. A read that lost the input box's rules can lose cells too, so a segment
-# whose `↓ to manage` tail is gone reads as a bare `← 1 agent`, which `footer_reason` passes: a path that judges such a
-# read (`orch-seat-reseat --accept-rules-missing`) refuses any of it, save, under `--accept-stopped-agents`, the whole
-# segments `strip_agents` drops.
+# Any trace of the footer's agents segment. A read that lost the input box's rules loses cells inside rows too (the real
+# capture `finished-degraded-box.txt` blanks a mode row down to `← 1 agent`), so a segment whose `↓ to manage` tail is
+# gone reads as a bare `← 1 agent`, which `footer_reason` passes: the bare form and the cut one cannot be told apart from
+# such a read. A path that judges one (`orch-seat-reseat --accept-rules-missing`) refuses any trace, the bare form
+# included, save, under `--accept-stopped-agents`, the whole segments `strip_agents` drops. `← 1 done` and `← for agents`
+# are traces `strip_agents` never drops, so they refuse such a read under both flags.
 AGENTS_TRACE = re.compile(r"←|\bagents?\b", re.IGNORECASE)
 
 
@@ -536,7 +572,7 @@ def skip_harness(lines, i, end):
 # line. Matched by the fixed prefixes only, never the wording after them. The bullet is `⎿` then two characters, each a
 # normal or a non-breaking space (the harness draws the latter). The strings come from a peer's report of an idle
 # seat's screen, not a capture held here.
-COMPACT_BULLET = re.compile(r"^ {2}⎿[ \u00a0]{2}(?P<what>Referenced file\b|Skills restored\b)")
+COMPACT_BULLET = re.compile(r"^ {2}⎿" + _SP + r"{2}(?P<what>Referenced file\b|Skills restored\b)")
 COMPACT_NOTICE = re.compile(r"^\s*∷ Compacted while idle\b")
 # Where a bullet's text starts (`  ⎿`, then the two-character separator) and where its wrap lines do.
 COMPACT_TEXT_COLUMN = 5

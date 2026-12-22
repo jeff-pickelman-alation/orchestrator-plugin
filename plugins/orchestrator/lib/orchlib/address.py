@@ -127,6 +127,29 @@ def address_path(records):
     return os.path.join(records, FILE_NAME)
 
 
+def launch_nonce(flag, wanted, env):
+    """The nonce `--launching`/`--reclaim` read from the environment (never argv), or None when the flag is absent.
+    BadInput when the flag is given and the variable is unset: the flags are orch-reseat's own."""
+    if not wanted:
+        return None
+    nonce = env.get(LAUNCH_NONCE_VAR)
+    if not nonce:
+        raise BadInput("%s reads its nonce from $%s, which is unset: it is orch-reseat's own flag, never a by-hand step"
+                       % (flag, LAUNCH_NONCE_VAR))
+    return nonce
+
+
+def check_set_flags(state, human_clear, flags):
+    """BadInput for an `address set` whose flags don't go with its state: `--human-clear` without `reseating`, and
+    `closed` with anything beside `--token` and `--epoch`. `flags` is `(flag, value)` pairs, None for an absent one."""
+    if human_clear and state != "reseating":
+        raise BadInput("--human-clear goes with --state reseating only")
+    if state == "closed":
+        given = [flag for flag, value in flags if value is not None]
+        if given:
+            raise BadInput("--state closed takes only --token and --epoch (not %s)" % ", ".join(given))
+
+
 @contextmanager
 def locked(records, shared=False):
     """Hold the records lock. Readers that need a consistent view with the inbox take it shared."""

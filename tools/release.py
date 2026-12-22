@@ -5,7 +5,8 @@ plugins/orchestrator/tests/test_release.py. Python 3.9, standard library only.
 Commands:
   check-title --title T [--body-file F]   print major|minor|patch|nothing for a PR title and body; exit 1 when the
                                           title is not a conventional-commit subject with a known type, or holds a
-                                          backtick, $, double quote, backslash or control character
+                                          backtick, $, double quote, backslash or control character, or markup that
+                                          renders in release notes (a link, an image, an HTML tag, a bare URL)
   plan --root D --range R --repo-url U --date YYYY-MM-DD
                                           print the release plan for the commits in R as JSON
   apply --root D --range R --repo-url U --date YYYY-MM-DD --version V
@@ -165,6 +166,30 @@ def defuse_mentions(text):
     return _TOKEN.sub(sub, text)
 
 
+# Markup a release body would render from a commit subject: a link or image (`](`), an HTML tag or autolink (`<` before
+# a letter, `/`, `!` or `?`), a bare http, https or ftp URL, a `www.` address. A `<` before a space or digit (`x < 3`)
+# renders as text and stays allowed, and so does a scheme GitHub does not link (`ssh://`). Markup already inside a code
+# span is not markup.
+ACTIVE_MARKUP = re.compile(r"\]\(|<[A-Za-z/!?]|(?:https?|ftp)://|(?<![A-Za-z0-9])www\.", re.I)
+MARKUP_NOTE = ("the title holds markup that a release note would render (a link, an image, an HTML tag or a bare "
+               "URL): retitle it in plain words")
+
+
+def as_inline_code(text):
+    """`text` as one inline code span, which a release body shows as it is: the fence is one backtick longer than the
+    longest run inside, and a space pads the text when it starts or ends with a backtick."""
+    fence = "`" * (max([len(r) for r in re.findall(r"`+", text)] or [0]) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return "%s%s%s%s%s" % (fence, pad, text, pad, fence)
+
+
+def note_text(description):
+    """The description as a release body gets it: markup that would render is shown as code, mentions are defused."""
+    if ACTIVE_MARKUP.search(re.sub(r"(`+).+?\1", "", description)):
+        return as_inline_code(description)
+    return defuse_mentions(description)
+
+
 def render_notes(version, prev, commits, repo_url):
     """The notes for one release. `commits` is a list of (Commit, full sha); a Commit whose breaking flag is set (the
     `!`, or the body token the caller found) is listed under Breaking changes. One compare line per release, none
@@ -179,7 +204,7 @@ def render_notes(version, prev, commits, repo_url):
             key = "### Fixes"
         else:
             continue
-        groups[key].append("- %s ([%s](%s/commit/%s))" % (defuse_mentions(c.description), sha[:7], repo_url, sha))
+        groups[key].append("- %s ([%s](%s/commit/%s))" % (note_text(c.description), sha[:7], repo_url, sha))
     out = []
     for heading, lines in groups.items():
         if lines:
@@ -353,6 +378,8 @@ def check_title(title, body):
                            % (", ".join(TYPES), title, hint))
     if SHELL_CHARS.search(title):
         raise ReleaseError("%s: %r" % (SHELL_NOTE, title))
+    if ACTIVE_MARKUP.search(title):
+        raise ReleaseError("%s: %r" % (MARKUP_NOTE, title))
     c = parse_subject(title)
     if c.type == "chore" and (c.scope or "").lower() == "release":
         raise ReleaseError("`chore(release)` is reserved for the release workflow's own commits and blocks every later "

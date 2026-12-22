@@ -120,12 +120,17 @@ def address_fields(text):
 
 def read_text(workspace, tid, timeout=60):
     """The `text` of one `superset terminals read` of `tid`."""
+    return read_screen(workspace, tid, timeout)[0]
+
+
+def read_screen(workspace, tid, timeout=60):
+    """(text, rows, cols) of one `superset terminals read` of `tid`; a size the host did not give is None."""
     data = json_of(["superset", "terminals", "read", "--workspace", workspace, "--local", "--terminal", tid, "--json"],
                    "superset terminals read", timeout=timeout)
     text = data.get("text") if isinstance(data, dict) else None
     if not isinstance(text, str):
         raise Stop(EXIT_FAILED, "superset terminals read printed no text")
-    return text
+    return text, data.get("rows"), data.get("cols")
 
 
 def terminals_list(workspace):

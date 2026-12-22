@@ -1,10 +1,12 @@
 """The row formats `orch-inbox list`, `orch-questions list` and `orch-boot` share, so a row is written in one place,
-and the one standalone `->` line `orch-boot` prints for the workspace backend's own-workspace step."""
+the one standalone `->` line `orch-boot` prints for the workspace backend's own-workspace step, and `orch-boot`'s
+other lines (`previous:`, the records folder's mode)."""
 import calendar
 import datetime
 import os
+import re
 
-from orchlib import pluginskills, questioncount, questions
+from orchlib import config, pluginskills, private, questioncount, questions
 
 # The backend adapter skill whose § Boot holds the own-workspace step. `orch-prereqs` names the same plugin; it tests
 # the plugin only, and this lookup needs the skill too.
@@ -47,6 +49,62 @@ OTHER_FOLDER = ("WARNING another records folder names this session: %s (state=%s
                 "folder drives the ? mark, the footer's here-part and the form (the one whose address was set last; "
                 "a tie, or a missing since, drives none); tell your partner, and run one session per records folder or close the effort "
                 "that is over")
+
+
+def stem(name):
+    """A session name without its last `-<hex>` suffix."""
+    return re.sub(r"-[0-9a-fA-F]+$", "", name or "")
+
+
+def previous_lines(before, name, ref=None, session=None):
+    """`orch-boot`'s `previous:` line for the address it replaced, and the warnings under it."""
+    if before is None:
+        return ["previous: none (no address file)"]
+    who = before["name"] + (" [%s]" % before["ref"] if before.get("ref") else "")
+    line = "previous: %s%s state=%s since=%s" % (
+        who, " session=%s" % before["session"] if before.get("session") else "", before["state"] or "unknown",
+        before.get("since") or "?")
+    out = [line]
+    if before["state"] == "online":
+        out.append("WARNING the address was online: if this is not a restart or a cleared session of that "
+                   "orchestrator, tell your partner now, two orchestrators may be acting")
+        if stem(before["name"]) != stem(name):
+            out.append("WARNING the previous holder's name has a different stem (%s vs %s): this may be the wrong "
+                       "records folder; tell your partner before acting" % (stem(before["name"]), stem(name)))
+    hint = stale_name_line(before, name, ref, session)
+    if hint:
+        out.append(hint)
+    return out
+
+
+def tighten_lines(records, env):
+    """Make the records folder owner-only, and the records root when the folder sits directly in it; one line per
+    folder whose mode changed, or that could not be checked. Only a folder under the records root is touched: one
+    elsewhere may be shared or synced on purpose. A root that is `/`, `$HOME`, the config dir or a folder above one is no
+    root here (`config.allow_roots`): any project may lie below it, so nothing is touched, and one line says so when
+    other users can enter the folder. Files a session writes with its own tools take the umask's mode (0644); a 0700
+    folder keeps them from other users without rewriting each one."""
+    root = questioncount.records_root(env)
+    real = os.path.realpath(records)
+    if root is None or real == root or not config.resolved_inside(real, root):
+        return []
+    if not config.allow_roots((root,), env):
+        try:
+            if not private.open_to_others(os.stat(real)):
+                return []
+        except OSError as exc:
+            return ["-> could not read the mode of %s: %s" % (real, exc.strerror or exc.__class__.__name__)]
+        return ["-> %s keeps its mode, which lets other users in: the records root (%s) is too broad for orch-boot to "
+                "change folders below it; tell your partner, who can run chmod 700 on that folder" % (real, root)]
+    folders = [real] + ([root] if os.path.dirname(real) == root else [])
+    out = []
+    for folder in folders:
+        try:
+            if private.tighten_own_dir(folder):
+                out.append("records: %s made owner-only (0700)" % folder)
+        except OSError as exc:
+            out.append("-> could not make %s owner-only: %s" % (folder, exc.strerror or exc.__class__.__name__))
+    return out
 
 
 def _same_folder(a, b):

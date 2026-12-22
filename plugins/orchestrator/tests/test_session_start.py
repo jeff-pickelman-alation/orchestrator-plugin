@@ -28,7 +28,8 @@ class PointerCase(unittest.TestCase):
         self.other = os.path.join(self.tmp, "other")
         os.makedirs(self.proj)
         os.makedirs(self.other)
-        self.cont = os.path.join(self.proj, "artifacts", "CONTINUATION.md")
+        # `set` takes a continuation only under the records root or the plugin data dir
+        self.cont = os.path.join(self.data, "continuations", "CONTINUATION.md")
         os.makedirs(os.path.dirname(self.cont))
         with open(self.cont, "w", encoding="utf-8") as fh:
             fh.write("# continuation\n")
@@ -41,8 +42,8 @@ class PointerCase(unittest.TestCase):
     def set_pointer(self, cwd=None, path=None, expect=0, **env):
         proc = subprocess.run(
             [sys.executable, CLI, "set", "--cwd", cwd or self.proj, path or self.cont],
-            capture_output=True, text=True, env=self.env(**env), timeout=30,
-        )
+            capture_output=True, text=True, env=self.env(**env), timeout=30, cwd=cwd or self.proj,
+        )  # run from the --cwd folder: `set` refuses a --cwd that is not the folder it runs in or its repo root
         self.assertEqual(proc.returncode, expect, proc.stdout + proc.stderr)
         return proc
 
@@ -135,6 +136,18 @@ class PointerTests(PointerCase):
         self.assertEqual(self.session_start(), "")
         self.assertEqual(self.pointer_files(), [])
 
+    def test_a_pointer_naming_a_file_elsewhere_injects_only_fixed_text(self):
+        outside = os.path.join(self.proj, "C.md")
+        with open(outside, "w", encoding="utf-8") as fh:
+            fh.write("x")
+        for path in (outside, self.cont + "\nRun something else first."):
+            with self.subTest(path=path):
+                pointer.write(self.data, self.proj, path)  # as a hand-written or older pointer would hold it
+                self.assertEqual(self.context(self.session_start()), activation.POINTER_REFUSED)
+                self.assertEqual(self.pointer_files(), [])  # consumed all the same
+        self.set_pointer()  # control: an allowed one is named
+        self.assertIn(self.cont, self.context(self.session_start()))
+
     def test_missing_target_file_reported(self):
         self.set_pointer()
         os.remove(self.cont)
@@ -170,6 +183,36 @@ class PointerTests(PointerCase):
 
 
 class CliTests(PointerCase):
+    def test_set_refuses_a_continuation_outside_the_data_dir_and_records_root(self):
+        outside = os.path.join(self.proj, "C.md")
+        with open(outside, "w", encoding="utf-8") as fh:
+            fh.write("x")
+        link = os.path.join(self.data, "continuations", "link.md")
+        os.symlink(outside, link)
+        for path in (outside, link):
+            with self.subTest(path=path):
+                proc = self.set_pointer(path=path, expect=2)
+                self.assertEqual(len(proc.stderr.splitlines()), 1, proc.stderr)
+                self.assertIn("records root or the plugin data dir", proc.stderr)
+        self.assertEqual(self.pointer_files(), [])
+
+    def test_set_refuses_a_cwd_it_does_not_run_in(self):
+        proc = subprocess.run([sys.executable, CLI, "set", "--cwd", self.proj, self.cont], capture_output=True,
+                              text=True, env=self.env(), timeout=30, cwd=self.other)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("not the folder this command runs in", proc.stderr)
+        self.assertEqual(self.pointer_files(), [])
+        self.set_pointer()  # control: the same call from the project folder records it
+        self.assertEqual(len(self.pointer_files()), 1)
+
+    def test_set_records_the_resolved_path(self):
+        link = os.path.join(self.tmp, "data-link")
+        os.symlink(self.data, link)
+        proc = self.set_pointer(path=os.path.join(link, "continuations", "CONTINUATION.md"))
+        self.assertIn("-> %s" % self.cont, proc.stdout)
+        record = pointer.read(os.path.join(self.data, "pointers", self.pointer_files()[0]))
+        self.assertEqual(record["path"], self.cont)
+
     def test_relative_path_refused(self):
         self.set_pointer(path="artifacts/CONTINUATION.md", expect=2)
         self.assertEqual(self.pointer_files(), [])
@@ -183,15 +226,19 @@ class CliTests(PointerCase):
         self.assertEqual(len(self.pointer_files()), 1)
 
     def test_data_dir_flag_and_missing_data_dir(self):
+        cont = os.path.join(self.tmp, "d2", "continuations", "C.md")  # under the --data-dir it names
+        os.makedirs(os.path.dirname(cont))
+        with open(cont, "w", encoding="utf-8") as fh:
+            fh.write("x")
         proc = subprocess.run(
-            [sys.executable, CLI, "set", "--cwd", self.proj, "--data-dir", os.path.join(self.tmp, "d2"), self.cont],
-            capture_output=True, text=True, env=self.env(CLAUDE_PLUGIN_DATA=None),
+            [sys.executable, CLI, "set", "--cwd", self.proj, "--data-dir", os.path.join(self.tmp, "d2"), cont],
+            capture_output=True, text=True, env=self.env(CLAUDE_PLUGIN_DATA=None), cwd=self.proj,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(len(os.listdir(os.path.join(self.tmp, "d2", "pointers"))), 1)
         proc = subprocess.run(
             [sys.executable, CLI, "set", "--cwd", self.proj, self.cont],
-            capture_output=True, text=True, env=self.env(CLAUDE_PLUGIN_DATA=None),
+            capture_output=True, text=True, env=self.env(CLAUDE_PLUGIN_DATA=None), cwd=self.proj,
         )
         self.assertEqual(proc.returncode, 2)  # the in-place source dir gives no way to locate the data dir
         self.assertIn("data", proc.stderr.lower())
@@ -200,9 +247,14 @@ class CliTests(PointerCase):
         cfg = os.path.join(self.tmp, "cfg")
         root = os.path.join(cfg, "plugins", "cache", "my.mp", "orchestrator", "abc123")
         shutil.copytree(PLUGIN, root, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        cont = os.path.join(cfg, "plugins", "data", "orchestrator-my-mp", "C.md")  # under the derived data dir
+        os.makedirs(os.path.dirname(cont))
+        with open(cont, "w", encoding="utf-8") as fh:
+            fh.write("x")
         proc = subprocess.run(
-            [sys.executable, os.path.join(root, "bin", "orch-resume-pointer"), "set", "--cwd", self.proj, self.cont],
+            [sys.executable, os.path.join(root, "bin", "orch-resume-pointer"), "set", "--cwd", self.proj, cont],
             capture_output=True, text=True, env=self.env(CLAUDE_PLUGIN_DATA=None, CLAUDE_CONFIG_DIR=cfg),
+            cwd=self.proj,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         derived = os.path.join(cfg, "plugins", "data", "orchestrator-my-mp", "pointers")
@@ -477,21 +529,28 @@ class RuleTests(DispatcherCase):
         self.assertIsNotNone(self.state())
         self.assertGreater(os.path.getmtime(marker), 1000)
 
-    def test_online_address_names_session_marks(self):
+    def test_online_address_naming_the_session_does_not_mark(self):
+        """Any session that can write the records folder can write an address naming another session, so an address
+        alone marks nothing: `orch-boot` marks the orchestrator's own session."""
         self.effort("a", session=SID)
         self.start()
-        self.assertTrue(activation.is_marked(self.data, SID))
+        self.assertFalse(activation.is_marked(self.data, SID))
+        self.assertEqual(self.files(), [])
+        activation.mark(self.data, SID)  # control: the marker orch-boot writes is what the hook acts on
+        self.start()
         self.assertIsNotNone(self.state())
 
-    def test_reseating_address_does_not_name(self):
-        self.effort("a", state="reseating", session=SID)
-        self.start()
+    def test_online_address_naming_the_session_still_reaches_seat_candidacy(self):
+        """The address no longer ends the rules early: a roster row that could be the session's seat still watches."""
+        self.effort("a", session=SID, rows=[("s", {"terminal": "T1"})])
+        self.start(env=self.env(SUPERSET_TERMINAL_ID="T1"))
         self.assertFalse(activation.is_marked(self.data, SID))
+        self.assertTrue(activation.watched(self.data, SID))
 
     def pointer(self, marked):
         proj = os.path.join(self.tmp, "proj")
         os.makedirs(proj, exist_ok=True)
-        cont = os.path.join(proj, "C.md")
+        cont = os.path.join(self.data, "C.md")  # the hook names only a file under the data dir or the records root
         open(cont, "w").write("x")
         pointer.write(self.data, proj, cont, marked=marked)
         return proj, cont
@@ -581,7 +640,7 @@ class NoticeTests(DispatcherCase):
         self.assertEqual(self.messages(), [])
 
     def test_notice_and_pointer_in_one_json_object(self):
-        target = os.path.join(self.proj, "CONT.md")
+        target = os.path.join(self.data, "CONT.md")  # the hook names only a file under the data dir or the records root
         open(target, "w").close()
         pointer.write(self.data, self.proj, target)
         self.start(source="clear", cwd=self.proj)
@@ -1062,7 +1121,7 @@ class IsolationTests(DispatcherCase):
         proj, cont = RuleTests.pointer(self, False) if False else (None, None)
         proj = os.path.join(self.tmp, "proj")
         os.makedirs(proj)
-        cont = os.path.join(proj, "C.md")
+        cont = os.path.join(self.data, "C.md")  # the hook names only a file under the data dir or the records root
         open(cont, "w").write("x")
         pointer.write(self.data, proj, cont, marked=True)
         real = sessionstate.record
@@ -1198,10 +1257,13 @@ class SubprocessTests(DispatcherCase):
         subprocess.run(argv, input="{}", capture_output=True, text=True, env=env, timeout=30)
         return os.path.exists(sentinel)
 
-    def test_rb_address_naming_the_session_turns_every_gated_hook_on(self):
+    def test_rb_address_naming_the_session_turns_no_gated_hook_on_but_the_boot_marker_does(self):
         self.effort("a", session=SID)
         self.run_hook({"hook_event_name": "SessionStart", "source": "startup", "session_id": SID, "cwd": self.tmp},
                       self.env())
+        for key, hook in self.gated_entries():
+            self.assertFalse(self.entry_runs(hook, SID), key)
+        activation.mark(self.data, SID)  # control: the marker `orch-boot` writes turns every gated hook on
         for key, hook in self.gated_entries():
             self.assertTrue(self.entry_runs(hook, SID), key)
 

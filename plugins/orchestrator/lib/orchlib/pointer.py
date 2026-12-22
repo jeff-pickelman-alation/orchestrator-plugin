@@ -16,6 +16,14 @@ import time
 from orchlib import config, private
 
 MAX_AGE_SECONDS = 24 * 3600
+# What a path put into a session as text may not hold, since its reader would not see it: C0 and C1 controls, line and
+# paragraph separators, bidi controls, every code point Unicode calls default-ignorable (a closed set: no glyph, and the
+# variation selectors and tags in it can spell a whole sentence), annotation marks, and a byte that is not UTF-8
+# (a surrogate). `sessionstate._CONTROL` is narrower on purpose: it rewrites names and folders that are compared later.
+_HIDDEN = re.compile(
+    "[\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u2028-\\u202e"
+    "\\u2060-\\u206f\\u3164\\ud800-\\udfff\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb"
+    "\\U0001bca0-\\U0001bca3\\U0001d173-\\U0001d17a\\U000e0000-\\U000e0fff]")
 
 
 def key(cwd):
@@ -91,6 +99,77 @@ def own_data_dir(explicit, env, script):
             raise ValueError("--data-dir %s is not the hooks' own data dir (%s)" % (explicit, found))
         return found, True
     return explicit or None, False
+
+
+def check_cwd(cwd):
+    """ValueError unless `--cwd` is a directory (both `set` and `clear`)."""
+    if not os.path.isdir(cwd):
+        raise ValueError("--cwd is not a directory: %s" % cwd)
+
+
+def target_roots(env, data_dir):
+    """The resolved folders a continuation a pointer names may lie under: the records root and the plugin data dir,
+    neither of them too broad (`config.allow_roots`)."""
+    from orchlib import questioncount
+    return config.allow_roots((questioncount.records_root(env), data_dir), env)
+
+
+def _control_path(target):
+    """`target` as given or resolved, whichever first holds a control, line-separator or hidden character
+    (`_HIDDEN`), else None. The resolved path is what a session is shown, and a link with a clean name can resolve to a
+    name that holds a line of its own."""
+    if _HIDDEN.search(target):
+        return target
+    real = os.path.realpath(target)
+    return real if _HIDDEN.search(real) else None
+
+
+def allowed_target(target, env, data_dir):
+    """The resolved path a pointer naming `target` may send a session to, else None: `target` is absolute, neither it nor
+    its resolved path holds a control, line-separator or hidden character (`_HIDDEN`; the resolved path goes into a
+    session's context as text), and it resolves below one of `target_roots`. A caller names the path returned, never
+    one it resolves again. It keeps a pointer from naming a file outside the folders the plugin and its records use, such as
+    another project's file or a secret; it says nothing of what a file inside them holds."""
+    if not isinstance(target, str) or not os.path.isabs(target) or _HIDDEN.search(target):
+        return None
+    real = os.path.realpath(target)
+    if _HIDDEN.search(real):
+        return None
+    return real if any(real != root and config.resolved_inside(real, root)
+                       for root in target_roots(env, data_dir)) else None
+
+
+def check_set(cwd, target, env, data_dir, here):
+    """The resolved continuation path `orch-resume-pointer set --cwd <cwd> <target>` records; ValueError (one line)
+    when the pointer would reach a session it should not or name a file it should not:
+
+    - `cwd` covers every project below it (`config.too_broad`: `/`, `$HOME` or above);
+    - `cwd` is neither `here` (the folder the command runs in) nor the repo root above it, compared resolved: the
+      pointer reaches only the project the command runs in, the same two folders the hook reads (`find`). A `cd` in
+      the same command moves `here`; `set` is not pre-allowed, so that form asks outside bypass;
+    - `target` is not an absolute path, is not an existing regular file, or is not `allowed_target`."""
+    check_cwd(cwd)
+    if config.too_broad(cwd, [config.home_dir(env)]):
+        raise ValueError("--cwd covers every project below it (/, $HOME or a folder above $HOME): pass the project "
+                         "root: %s" % cwd)
+    real_cwd = os.path.realpath(cwd)
+    if real_cwd not in (os.path.realpath(here), config.checkout_root(here)):
+        raise ValueError("--cwd %s is not the folder this command runs in (%s) or its repo root: run it from the "
+                         "project folder (cd <project root> first)" % (real_cwd, os.path.realpath(here)))
+    if not isinstance(target, str) or not os.path.isabs(target):
+        raise ValueError("the continuation path must be absolute: %s" % target)
+    held = _control_path(target)
+    if held is not None:
+        raise ValueError("the continuation path holds a control, line-separator or hidden character: %s"
+                         % ascii(held))
+    if not os.path.isfile(target):
+        raise ValueError("no such file: %s" % target)
+    real = allowed_target(target, env, data_dir)
+    if real is None:
+        raise ValueError("the continuation must lie under the records root or the plugin data dir (%s): %s; record "
+                         "no pointer and give your human the path" % (", ".join(target_roots(env, data_dir)) or "none",
+                                                                       target))
+    return real
 
 
 def write(data_dir, cwd, target, now=None, marked=False):

@@ -11,6 +11,8 @@ mkdir -p "$FAKES"
 export ORCH_LANE_DIR="$TMP/locks"
 export ORCH_LANE_POLL=0.2
 export PATH="$HERE/../bin:$HERE/../../orchestrator-nx/bin:$PATH"
+# The lane's own settings, as a session's environment may set them: a check that wants one sets it for its own call.
+unset ORCH_NX_LANE_TARGETS ORCH_NX_LANE_SLOTS
 FAILS=0
 CASES=0
 SKIPS=0

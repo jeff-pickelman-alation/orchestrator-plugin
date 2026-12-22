@@ -121,7 +121,9 @@ launcher's own list lacks, is refused with exit 2 and nothing written, and the e
 A launcher that takes any model (Paradev CLI 2.0.20 and later, read from `superset --version`) has no list to read
 and would start a session for the probe, so none runs. The check moves after the launch: the successor's banner shows
 a model Claude Code recognises by its display name and one it does not as given, with an `isn't recognized` notice.
-That notice, or the name as given, on two reads in a row closes the successor and exits 4 (`reseating` stands). A
+That notice, or the name as given, on two reads in a row closes the successor and exits 4 (`reseating` stands), unless
+the address shows the successor online by then: it is not closed, and the run exits 7 (§ After `reseating`: you only read back). One that goes
+online between that read and the close can still be closed; the exit 4 line then says so. A
 recognised name that shares no word with `--model` (`default` reads `Opus 5.5`) is printed for you to judge, and the
 hand-over goes on; so does a banner whose model row cannot be read within 20 s, said in a `model read-back: not read`
 line. This read-back proves only that Claude Code knows the name, never which version runs.
@@ -161,6 +163,7 @@ That read-back is your last act. From the moment `reseating` is written:
 | 4 | Launched, but the read-back failed (no banner; the banner said Claude Code does not recognise the model, and the command closed the successor; or no new epoch in time: the successor's `orch-boot` waiting at its permission prompt is one cause, since it asks unless permissions are bypassed); or the `reseating` write timed out and its outcome could not be read, or another session now holds the address (nothing was launched) | Leave `reseating` standing. Tell your partner in your own reply (not a message to a seat): the successor's terminal id (none if nothing was launched; say when the command closed it), the item paths anyone is waiting on, and that the bound runs out at `since + bound_minutes`. Print your continuation's path last. Then stop |
 | 5 | The launch command failed, or hung past `--launch-timeout` (default 120 s) | As for 4: leave `reseating`, tell your partner, stop |
 | 6 | The banner said Claude Code does not recognise the model; the command closed the successor and took the address back `online` at the next epoch, with your token | You hold the address again, at a new epoch, and no boot read the inbox for you: run `orch-inbox list --dir <records>` and act on every row, `pending` (reports seats wrote while the address read `reseating`) and `reconcile` (an item you claimed before the run is under the old epoch now: claim it again before its `done`). Re-arm, with a deadline, any recorded watch you stopped for the gate (your continuation's *In flight* names it). Then go on with your stretch. Tell your partner the model name was not recognised, and re-seat later with one the policy names |
+| 7 | Handed over, the model unconfirmed: the successor went online while the banner's `isn't recognized` read stood (one read or two, with no recognised read since), so the command closed nothing and reclaimed nothing | The successor holds the address: act on nothing, as for 0. Tell your partner in your reply which model you asked for (`--model`) and what the `model read-back:` line said the banner showed, so they can check the successor's model. **Your reply's LAST line is your continuation's absolute path,** as for 0: the successor closes your terminal by it |
 | none: the shell call reports it is still running in the background | The call outlived its limit | Do nothing else. Treat its eventual exit by this table, and never start a second `orch-reseat` |
 
 **A seat asking you a question during the hand-over gets no answer from you,** however easy it is. Its question is
@@ -205,8 +208,8 @@ needs no `paradev-adapter` text for it:
    listing reports the predecessor's agent `idle` before the first read and again after the second, two reads match, the
    continuation path and its `done` line are on the screen with nothing after it but a resumed session's `Background shell command didn't finish before the previous session ended` line (this path prints no `restored:` line), an idle-compaction block, a survey pair, the `Copied to` line and the right-aligned harness lines above (a
    recap block reads `other`), and the footer names no shell, task or monitor and never says `esc to interrupt`;
-   otherwise its `hand-over:` line says `input box rules missing from the read`, and one run after the pane is focused
-   may close it. An exit 4 or 5 predecessor is closed this way once you are online, which is what it was waiting
+   otherwise its `hand-over:` line says `input box rules missing from the read`, and one run after the workspace is shown in the app
+   with the pane in view may close it. An exit 4 or 5 predecessor is closed this way once you are online, which is what it was waiting
    for; a predecessor that wrote no `reseating`, or whose session is not located, still needs the screen path. What neither path closes reads `other` (its `reason:` and `hand-over:` lines say why) and goes to your
    partner to close. Accepted risk: an owner who resumes the predecessor and leaves it idle at the prompt within the
    hour of the hand-over (`handover_since`, which no later write moves) has it closed. By `older orchestrator`: an

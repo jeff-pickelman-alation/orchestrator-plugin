@@ -8,6 +8,10 @@ project root as --cwd, not the shell's current directory. The data dir is --data
 skill passes "${CLAUDE_PLUGIN_DATA}"), else the one implied by a cached install layout. `set` refuses a --cwd of `/`,
 $HOME or a folder above $HOME, however spelled (`config.too_broad`): the pointer would reach a /clear in every project
 below it, and the SessionStart hook never reads one there. `clear` accepts them, so such a pointer can still be removed.
+`set` also refuses a --cwd that is neither the folder it runs in nor that folder's repo root (run it from the
+project), and a continuation that is not a regular file under the records root or the plugin data dir once symlinks
+are resolved, or whose path holds a control, line-separator or hidden character; it records the resolved path. The
+SessionStart hook applies the same test to the path before it names it (`pointer.check_set`, `allowed_target`).
 The hook reads the pointer of the session's own folder, else of the repo root above it, and no other, so a
 --cwd that holds no .git prints a `note:` line saying only a session started in that folder reads it.
 
@@ -19,7 +23,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "lib"))
 
-from orchlib import activation, cliargs, config, pointer
+from orchlib import activation, cliargs, pointer
 
 
 def data_dir_for(args):
@@ -43,26 +47,19 @@ def main(argv):
             p.add_argument("path")
     args = parser.parse_args(argv)
     data_dir = data_dir_for(args)
-    if not os.path.isdir(args.cwd):
-        sys.stderr.write("orch-resume-pointer: --cwd is not a directory: %s\n" % args.cwd)
-        return 2
-    if args.cmd == "clear":
-        pointer.remove(pointer.pointer_path(data_dir, args.cwd))
-        print("pointer cleared for %s" % os.path.realpath(args.cwd))
-        return 0
-    if config.too_broad(args.cwd, [config.home_dir(os.environ)]):
-        sys.stderr.write("orch-resume-pointer: --cwd covers every project below it (/, $HOME or a folder above $HOME): "
-                         "pass the project root: %s\n" % args.cwd)
-        return 2
-    if not os.path.isabs(args.path):
-        sys.stderr.write("orch-resume-pointer: the continuation path must be absolute: %s\n" % args.path)
-        return 2
-    if not os.path.isfile(args.path):
-        sys.stderr.write("orch-resume-pointer: no such file: %s\n" % args.path)
+    try:
+        if args.cmd == "clear":
+            pointer.check_cwd(args.cwd)
+            pointer.remove(pointer.pointer_path(data_dir, args.cwd))
+            print("pointer cleared for %s" % os.path.realpath(args.cwd))
+            return 0
+        target = pointer.check_set(args.cwd, args.path, os.environ, data_dir, os.getcwd())
+    except (ValueError, OSError) as exc:  # OSError: the folder it runs in is gone
+        sys.stderr.write("orch-resume-pointer: %s\n" % exc)
         return 2
     marked = activation.is_marked(data_dir, os.environ.get("CLAUDE_CODE_SESSION_ID"))
-    pointer.write(data_dir, args.cwd, args.path, marked=marked)
-    print("pointer set for %s -> %s" % (os.path.realpath(args.cwd), args.path))
+    pointer.write(data_dir, args.cwd, target, marked=marked)
+    print("pointer set for %s -> %s" % (os.path.realpath(args.cwd), target))
     if not os.path.exists(os.path.join(args.cwd, ".git")):
         # Above a session's folder the hook reads only a repo root's pointer (`pointer.find`).
         print("note: %s holds no .git, so only a session started in that folder itself reads this pointer"

@@ -11,6 +11,11 @@ operations fail (`<op>` from the first call, `<op>@<n>` from the n-th); `panes-<
 `orch-roster` sits behind a wrapper that fails a write naming a field in `STUB_ROSTER_FAIL` (an entry holding `=`: a
 field that starts with it).
 
+`ps` and `lsof` are stubs too, so no test can find, or resize, a real terminal: `ps` fails unless the test wrote
+`ps.txt` (`ps-<n>.txt`: the n-th call only; `@@OWN@@` is the command's pid), `lsof` answers from `cwds.json` and
+`holders.json`. A test of the redraw names a pty it owns (`ptyfix`), and `terminals read` serves `whole.json` once the
+session on that pty has seen its size change.
+
 Screens come from `fixtures/screens/` (see `test_own_workspace.py` for their provenance), with `@@CONTINUATION@@`
 replaced by the test's continuation path. The successor's screens (`booting`, `landed`, `not landed`) are synthetic:
 the banner and the input box as the A0 captures draw them, with the prompt above the box or in it.
@@ -25,6 +30,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CORE = os.path.dirname(HERE)
@@ -32,10 +38,13 @@ CORE_BIN = os.path.join(CORE, "bin")
 PARADEV = os.path.join(os.path.dirname(CORE), "orchestrator-paradev")
 SEAT_RESEAT = os.environ.get("ORCH_SEAT_RESEAT_UNDER_TEST") or os.path.join(PARADEV, "bin", "orch-seat-reseat")
 SCREENS = os.path.join(HERE, "fixtures", "screens")
+sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(PARADEV, "lib"))
 
+import ptyfix
 import paradevws
 import screens
+import seatreseat
 
 WS = "11111111-aaaa-4aaa-8aaa-000000000001"
 PRED = "bbbbbbbb-0000-4000-8000-000000000001"
@@ -127,10 +136,16 @@ STUB = textwrap.dedent(r'''
             fail(op)
         print(json.dumps(load("terminals.json")))
         sys.exit(0)
+    if op == "workspaces list":
+        if fails(op):
+            fail(op)
+        print(json.dumps([{"id": os.environ["STUB_WS"], "worktreePath": os.environ["STUB_WORKTREE"]}]))
+        sys.exit(0)
     if op == "terminals read":
         tid = opt("--terminal")
-        reads = load("reads.json")
-        n = count("read-" + tid)
+        whole = os.path.exists(os.path.join(d, "resized")) and os.path.exists(os.path.join(d, "whole.json"))
+        reads = load("whole.json" if whole else "reads.json")
+        n = count(("whole-" if whole else "read-") + tid)
         if tid not in reads or fails(op):
             fail(op)
         screen = reads[tid][min(n, len(reads[tid])) - 1]
@@ -190,6 +205,36 @@ STUB = textwrap.dedent(r'''
         sys.exit(0)
     sys.stderr.write("stub: unexpected call %r\n" % args)
     sys.exit(99)
+''').lstrip()
+
+PS_STUB = textwrap.dedent(r'''
+    #!/usr/bin/env python3
+    import os, sys
+    d = os.environ["STUB_DIR"]
+    count = os.path.join(d, "count-ps")
+    n = int(open(count).read()) + 1 if os.path.exists(count) else 1
+    open(count, "w").write(str(n))
+    for name in ("ps-%d.txt" % n, "ps.txt"):
+        if os.path.exists(os.path.join(d, name)):
+            sys.stdout.write(open(os.path.join(d, name)).read().replace("@@OWN@@", str(os.getppid())))
+            sys.exit(0)
+    sys.stderr.write("ps: refused (test)\n")
+    sys.exit(1)
+''').lstrip()
+
+LSOF_STUB = textwrap.dedent(r'''
+    #!/usr/bin/env python3
+    import json, os, sys
+    args = sys.argv[1:]
+    def load(name):
+        path = os.path.join(os.environ["STUB_DIR"], name)
+        return json.load(open(path)) if os.path.exists(path) else {}
+    if "-p" in args:
+        for pid in args[args.index("-p") + 1].split(","):
+            if pid in load("cwds.json"):
+                print("p%s\nfcwd\nn%s" % (pid, load("cwds.json")[pid]))
+    else:
+        print("\n".join(str(pid) for pid in load("holders.json").get(args[-1], [])))
 ''').lstrip()
 
 # A wrapper in front of the real `orch-roster`: a `set` naming a field in STUB_ROSTER_FAIL fails, and every call is
@@ -270,7 +315,7 @@ class SeatReseatCase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.stub = os.path.join(self.tmp, "stub")
         os.mkdir(self.stub)
-        for name, text in (("superset", STUB), ("orch-roster", ROSTER_WRAPPER)):
+        for name, text in (("superset", STUB), ("orch-roster", ROSTER_WRAPPER), ("ps", PS_STUB), ("lsof", LSOF_STUB)):
             path = os.path.join(self.stub, name)
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(text.replace("/usr/bin/env python3", sys.executable, 1))
@@ -286,7 +331,7 @@ class SeatReseatCase(unittest.TestCase):
             "PATH": os.pathsep.join([self.stub, CORE_BIN] + [
                 d for d in os.environ.get("PATH", "").split(os.pathsep)
                 if d and not os.path.exists(os.path.join(d, "superset"))]),
-            "STUB_DIR": self.stub, "STUB_SUCC": SUCC, "REAL_ROSTER": os.path.join(CORE_BIN, "orch-roster"),
+            "STUB_DIR": self.stub, "STUB_SUCC": SUCC, "STUB_WS": WS, "STUB_WORKTREE": self.tmp, "REAL_ROSTER": os.path.join(CORE_BIN, "orch-roster"),
             "HOME": self.tmp, "CLAUDE_CONFIG_DIR": os.path.join(self.tmp, "cfg"),
         })
         self.cli("orch-inbox", "address", "set", "--dir", self.records, "--token", TOKEN, "--epoch", "0", "--state",
@@ -486,6 +531,19 @@ class GateTests(SeatReseatCase):
         proc = self.run_cmd("--ignore-terminal", OTHER)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_the_planted_violation_a_setup_terminal_passes_no_other_terminal(self):
+        # a fence that passes every terminal once the row names a setup terminal, or that passes an unrecorded one,
+        # fails this
+        setup = "bbbbbbbb-0000-4000-8000-000000000005"
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "setup_terminal=%s" % setup)
+        self.world(sessions=[session(PRED), session(setup), session(OTHER, title="zsh")])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, OTHER, "title=zsh")
+        self.assertNotIn(setup, proc.stderr)
+        self.world(sessions=[session(PRED), session(OTHER, title="zsh")])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, OTHER, "title=zsh")
+
     def test_fence_ignores_exited_terminal(self):
         self.world(sessions=[session(PRED), session(OTHER, exited=True)])
         proc = self.run_cmd()
@@ -615,10 +673,11 @@ class GateTests(SeatReseatCase):
         self.assert_refused(proc, EXIT_REFUSED, "(above the `❯` row: a titled rule, 120 columns; below it: blank)")
         self.assertNotIn("MarkerTitleSeven", proc.stderr)
 
-    def test_rules_missing_says_what_to_do_when_focusing_does_not_help(self):
+    def test_rules_missing_names_the_change_of_size_as_the_remedy_and_what_is_left_after_it(self):
         proc = self.dry(self.screen("finished-degraded-box.txt"))
-        self.assert_refused(proc, EXIT_REFUSED, "if a focused run still refuses", "--accept-rules-missing",
-                            "else hold and tell your partner")
+        self.assert_refused(proc, EXIT_REFUSED, "the gate could not make the terminal draw its screen again: ",
+                            "show the workspace in the app, with that pane in view: the terminal then changes size",
+                            "if that run still refuses", "--accept-rules-missing", "else hold and tell your partner")
         self.assertNotIn("by hand", proc.stderr)
 
     def test_rules_missing_with_a_stale_row_pane_and_the_listing_failing_never_names_it(self):
@@ -783,6 +842,220 @@ class GateTests(SeatReseatCase):
         self.assertEqual(len(self.launches()), 1)
         self.assertIn("gate: ok (prompt row empty; the last turn ended on the continuation path; two reads match)",
                       proc.stdout)
+
+
+SETUP = "bbbbbbbb-0000-4000-8000-000000000005"
+BORN = 1765000000  # the second every listed terminal was created in (`session`)
+
+
+def ps_row(pid, ppid, tty, comm, stat="Ss+", group=None, cpu="0:00.12", start=BORN):
+    """One `ps` row in the shape of a real macOS one; `group`: the process group and its tty's foreground group."""
+    group = group or pid
+    return "%s %s %s %s %s %s %s %s %s\n" % (pid, ppid, group, group, stat, tty, cpu,
+                                             time.strftime("%a %b %d %H:%M:%S %Y", time.gmtime(start)), comm)
+
+
+OWN_ROW = ps_row("@@OWN@@", 1, "ttys900", "/usr/bin/python3", stat="S+")
+
+
+class SetupShellTests(SeatReseatCase):
+    """The row's `setup_terminal=` passes the fence only as what the create left: an idle shell with no session in it. Its
+    shell and the seat's own start in the same second and folder, as after a real `workspaces create --agent`. Each test
+    but the first and the last plants one thing that must refuse."""
+
+    SEAT_SHELL = ps_row(999902, 1, "ttys902", "-/bin/zsh") + ps_row(999903, 999902, "ttys902", "claude", stat="S+")
+
+    def setUp(self):
+        SeatReseatCase.setUp(self)
+        # a real process, since Linux reads a cwd from /proc and not from `lsof`
+        holder = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  cwd=self.tmp)
+        self.addCleanup(holder.communicate)
+        self.shell = holder.pid
+        self.put("cwds.json", {self.shell: self.tmp})
+        self.put("holders.json", {"/dev/ttys901": [self.shell]})
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "setup_terminal=%s" % SETUP)
+        self.world(sessions=[session(PRED), session(SETUP, title="zsh")])
+        self.ps("ps.txt")
+
+    def ps(self, name, *extra, cpu="0:00.12"):
+        with open(os.path.join(self.stub, name), "w") as fh:
+            fh.write(OWN_ROW + ps_row(self.shell, 1, "ttys901", "-/bin/zsh", cpu=cpu) + self.SEAT_SHELL + "".join(extra))
+
+    def refused(self, *words, env=None):
+        proc = self.run_cmd("--dry-run", env=env)
+        self.assert_refused(proc, EXIT_REFUSED, SETUP, "not proven idle", "--ignore-terminal %s" % SETUP, *words)
+
+    def test_an_idle_setup_shell_passes_beside_the_seats_own_shell(self):
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        with open(os.path.join(self.stub, "count-ps")) as fh:
+            self.assertEqual(fh.read(), "2")
+
+    def test_a_claude_session_in_the_setup_shell_refuses(self):
+        self.ps("ps.txt", ps_row(999904, self.shell, "ttys901", "claude", stat="S+"))
+        self.refused("0 session-leading processes")
+
+    def test_a_claude_session_started_there_while_the_gate_ran_refuses(self):
+        self.ps("ps-2.txt", ps_row(999904, self.shell, "ttys901", "claude", stat="S+"))
+        self.refused("0 session-leading processes")
+
+    def test_a_command_run_there_while_the_gate_ran_refuses(self):
+        self.ps("ps-2.txt", cpu="0:00.13")
+        self.refused("used CPU between the two samples")
+
+    def test_a_child_of_the_setup_shell_refuses(self):
+        self.ps("ps.txt", ps_row(999904, self.shell, "ttys901", "node", stat="S+"))
+        self.refused("has child processes")
+
+    def test_an_agent_on_its_pane_refuses(self):
+        self.put("panes.json", layout([[(PANE_PRED, PRED)], [(PANE_OTHER, SETUP, {"id": "claude", "state": "idle"})]]))
+        self.refused("lists an agent")
+
+    def test_a_failed_process_table_or_listing_refuses(self):
+        self.refused("workspaces list failed", env={"STUB_FAIL": "workspaces list"})
+        self.refused("panes list failed", env={"STUB_FAIL": "panes list"})
+        os.remove(os.path.join(self.stub, "ps.txt"))
+        self.refused("the process table could not be read")
+
+    def test_ignore_terminal_passes_it_unsampled(self):
+        os.remove(os.path.join(self.stub, "ps.txt"))
+        proc = self.run_cmd("--ignore-terminal", SETUP)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.stub, "count-ps")))
+
+
+class RedrawTests(SeatReseatCase):
+    """A read that lost the input box: the gate has the terminal draw its screen again by a change of size on the seat's
+    tty, here a pty the test owns, and judges the read that follows. `terminals read` serves the whole screens only once
+    the session on that pty was told of the change, so a gate that only polls never sees them."""
+
+    DRAFT = "a draft the partner typed"
+
+    def setUp(self):
+        SeatReseatCase.setUp(self)
+        self.seat_on(32, 120)
+
+    def seat_on(self, rows, cols):
+        folder = tempfile.mkdtemp(dir=self.tmp)
+        self.pty = ptyfix.PtySession(folder, rows, cols, self.tmp)
+        self.addCleanup(self.pty.close)
+        os.symlink(os.path.join(folder, "resized"), os.path.join(self.stub, "resized"))  # dangling until the change
+        with open(os.path.join(self.stub, "ps.txt"), "w") as fh:
+            fh.write(OWN_ROW + ps_row(self.pty.pid, 1, self.pty.tty, "claude", stat="S+"))
+        self.put("cwds.json", {self.pty.pid: self.tmp})
+
+    def lost(self, text=DRAFT):
+        """A read with no rule line whose prompt row holds `text`; None: with no prompt row either."""
+        lines = [l for l in self.screen("finished-degraded-box.txt").split("\n") if "← 1 agent" not in l]
+        k = lines.index("❯\u00a0")
+        lines[k] = "" if text is None else "❯\u00a0" + text
+        return "\n".join(lines)
+
+    def whole(self, text=DRAFT):
+        lines = self.screen("finished.txt").split("\n")
+        k = max(i for i, l in enumerate(lines) if l.startswith("❯"))
+        lines[k] = "❯\u00a0" + text
+        return "\n".join(lines)
+
+    def gate(self, whole, *extra, lost=None, **kw):
+        self.world(pred=[lost or self.lost()], **kw)
+        self.put("whole.json", {PRED: whole, SUCC: [successor_screen(self.cont, "landed")]})
+        return self.run_cmd(*extra)
+
+    def assert_redrawn_once(self):
+        self.assertEqual(self.pty.told(2), [(31, 119), (32, 120)])
+        self.assertEqual(self.pty.size()[:2], (32, 120))
+
+    def test_a_lost_read_with_text_in_the_row_is_redrawn_judged_and_its_text_saved(self):
+        proc = self.gate([self.whole()])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = proc.stdout.splitlines()
+        self.assertIn('prompt row has text "%s"' % self.DRAFT, out[0])
+        self.assertEqual(out[1], "redraw: a read held no input box; the gate changed the terminal's size and back, and "
+                                 "the input box came back")
+        saved = [l for l in out if l.startswith("prompt row saved: ")]
+        with open(saved[0].split(": ", 1)[1], encoding="utf-8") as fh:
+            self.assertIn("prompt row: %s" % self.DRAFT, fh.read())
+        self.assert_redrawn_once()
+        self.assertEqual(self.pty.typed(), b"")
+
+    def test_every_lost_shape_is_redrawn_and_a_whole_read_is_not(self):
+        for text in ("", None):
+            with self.subTest(text):
+                self.assertEqual(self.gate([self.whole("")], "--dry-run", lost=self.lost(text)).returncode, 0)
+                os.remove(os.path.realpath(os.path.join(self.stub, "resized")))
+        proc = self.gate([self.whole()], "--dry-run", lost=self.whole())
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("redraw:", proc.stdout)
+        self.assertEqual(self.pty.told(), [])
+
+    def test_a_dialog_is_not_redrawn(self):
+        """Its choice row says so even on a read that lost the dialog's own rules."""
+        for text in (self.screen("dialog.txt"), self.screen("dialog.txt").replace("─", "")):
+            with self.subTest(rules="─" in text):
+                self.assert_refused(self.gate([self.whole()], lost=text), EXIT_REFUSED, "first read")
+                self.assertEqual(self.pty.told(), [])
+
+    def test_the_planted_violations_a_redrawn_read_passes_nothing_the_gate_refuses(self):
+        queued = self.whole().replace(DONE, "❯ later\n  ⎿  Queued · press up to edit\n" + DONE)
+        for name, text, word in (("running", self.screen("running.txt"), "a turn is running"),
+                                 ("queued", queued, "a queued message"),
+                                 ("off the path", self.whole().replace(self.cont, "somewhere else"), "did not end on")):
+            with self.subTest(name):
+                self.assert_refused(self.gate([text], "--dry-run"), EXIT_REFUSED, word)
+
+    def test_a_screen_that_moves_after_the_redraw_refuses(self):
+        proc = self.gate([self.whole(), self.whole(), self.whole("another draft")], "--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED, "changed between two reads")
+
+    def test_a_terminal_that_stays_lost_is_redrawn_once_and_refuses_without_its_text(self):
+        proc = self.gate([self.lost()], "--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED, "row holds text", "the read still holds no input box",
+                            "show the workspace in the app")
+        self.assertNotIn(self.DRAFT, proc.stdout + proc.stderr)
+        self.assert_redrawn_once()
+
+    def test_the_second_lost_read_is_not_redrawn_again(self):
+        proc = self.gate([self.lost("")], "--dry-run", "--accept-rules-missing", WHY, lost=self.lost(""),
+                         panes=focused(layout([[(PANE_PRED, PRED, IDLE)]]), PANE_PRED))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("redraw:", proc.stdout)
+        self.assert_redrawn_once()
+
+    def test_a_read_lost_again_before_the_close_keeps_both_and_is_not_redrawn(self):
+        proc = self.gate([self.whole()] * 3 + [self.lost()])
+        self.assertEqual(proc.returncode, EXIT_NOT_CLOSED, proc.stderr)
+        self.assertIn("row holds text", proc.stderr)
+        self.assert_redrawn_once()
+
+    def test_a_tty_of_another_size_than_the_read_is_left_alone(self):
+        os.remove(os.path.join(self.stub, "resized"))
+        self.seat_on(40, 100)
+        self.assert_refused(self.gate([self.whole()], "--dry-run"), EXIT_REFUSED, "is 40 x 100, not the 32 x 120")
+        self.assertEqual(self.pty.told(), [])
+
+    def test_a_lost_read_that_looks_running_still_names_the_remedy(self):
+        """With no rule a pull request row in the footer reads as a spinner."""
+        os.remove(os.path.join(self.stub, "ps.txt"))
+        proc = self.gate([self.whole()], "--dry-run", lost=self.lost() + "\n  ⎇ feat/demo · %s12 A title that is cut…" % chr(35))
+        self.assert_refused(proc, EXIT_REFUSED, "a turn is running", "show the workspace in the app")
+
+    def test_the_read_gap_counts_from_the_read_that_was_judged(self):
+        """The redraw takes seconds: counted from before it, the gate's second read would follow the judged one at once."""
+        class Run(object):
+            predecessor, redraw = PRED, None
+        ended = []
+
+        def redrawn(ctx, read):
+            time.sleep(0.05)  # a real, short redraw: the gap under test is measured on the monotonic clock
+            ended.append(time.monotonic())
+            return "whole"
+        with mock.patch.object(seatreseat, "full_read", redrawn), \
+                mock.patch.object(seatreseat, "judge", lambda ctx, text, where: text):
+            judged, at = seatreseat.gate_judge(Run(), lambda tid: self.lost(), "first read")
+        self.assertEqual(judged, "whole")
+        self.assertGreaterEqual(at, ended[0])
 
 
 class RunTests(SeatReseatCase):
@@ -1145,7 +1418,8 @@ HINT_PCT = " " * 55 + "6% until auto-compact"      # REAL layout (2.1.340, 80 co
 HINT_NEXT = " " * 61 + "auto-compact next"        # REAL layout: 61 spaces
 IDLE_DASH = "∷ A process claiming the address uds:/x… asked to be told when this session is next idle —"
 IDLE_WRAP = "  it will get one automated status notice; it replies on its own"  # REPORTED (2.1.346), never captured
-AGENTS_FOOTER = "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent · ↓ to manage"
+AGENTS_BARE = "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 1 agent"
+AGENTS_FOOTER = AGENTS_BARE + " · ↓ to manage"
 
 
 class EffortTests(SeatReseatCase):
@@ -1365,12 +1639,21 @@ class HintGateTests(SeatReseatCase):
                       (IDLE_DASH, IDLE_WRAP, "  a", "  b", "  too many wrapped lines")):
             self.assert_refused(self.gate(self.after_done(*lines)), EXIT_REFUSED)
 
-    def test_agents_footer_refuses_without_the_flag_and_passes_with_it(self):
-        text = self.footer(self.screen("finished.txt"))
-        self.assert_refused(self.dry(text), EXIT_REFUSED, "shell, task or monitor")
+    def test_a_showing_agents_tail_refuses_with_and_without_the_flag(self):
+        """Planted: the flag given and the tail showing. `↓ to manage` draws while a subagent runs, so it contradicts
+        the flag's reason, whole, cut or wrapped."""
+        for row in (AGENTS_FOOTER, AGENTS_FOOTER.replace("1 agent", "2 agents"), "  ← 1 agent · ↓ to manage",
+                    "  ← 1\u00a0agent\u00a0·\u00a0↓\u00a0to\u00a0manage", "  ← 1 agent · ↓ to man…", "  ← 1 agent · ↓"):
+            text = self.footer(self.screen("finished.txt"), row)
+            for args in ((), ("--accept-stopped-agents", "list shows one stopped row")):
+                with self.subTest(row=row, args=args):
+                    self.assert_refused(self.gate(text, *args), EXIT_REFUSED)
+
+    def test_a_bare_agents_footer_with_the_flag_passes_and_saves_the_reason(self):
+        text = self.footer(self.screen("finished.txt"), AGENTS_BARE)
         proc = self.gate(text, "--accept-stopped-agents", "list shows one stopped row")
         self.assert_passes(proc)
-        self.assertIn("--accept-stopped-agents: list shows one stopped row; ← 1 agent · ↓ to manage", proc.stdout)
+        self.assertIn("--accept-stopped-agents: list shows one stopped row; ← 1 agent)", proc.stdout)
         saved = [f for f in os.listdir(os.path.join(self.records, "seat-reseat"))]
         self.assertEqual(len(saved), 1, saved)
         with open(os.path.join(self.records, "seat-reseat", saved[0])) as fh:
@@ -1394,8 +1677,8 @@ class HintGateTests(SeatReseatCase):
                             EXIT_BAD, "takes a reason")
 
     def test_agents_segment_changing_between_reads_refuses(self):
-        first = self.footer(self.screen("finished.txt"))
-        second = self.footer(self.screen("finished.txt"), AGENTS_FOOTER.replace("1 agent", "2 agents"))
+        first = self.footer(self.screen("finished.txt"), AGENTS_BARE)
+        second = self.footer(self.screen("finished.txt"), AGENTS_BARE.replace("1 agent", "2 agents"))
         self.world(pred=[first, second])
         self.assert_refused(self.run_cmd("--accept-stopped-agents", "why"), EXIT_REFUSED, "changed between two reads")
 
@@ -1414,7 +1697,12 @@ BUSY_TAILS = ("  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage", "  �
               "  ⏵⏵ bypass permissions on · 1 local shell · ↓ to manage",
               "  ⏵⏵ bypass permissions on · 2 background tasks", "  ⏵⏵ bypass permissions on · 1 running shell",
               "  ⏵⏵ bypass permissions on\u00a0·\u00a01 shell", "  ⏵⏵ bypass permissions on | 1 shell",
-              "  ctrl+t to show tasks", "  ⏵⏵ bypass permissions on · PR 1 shell")
+              "  ctrl+t to show tasks", "  ⏵⏵ bypass permissions on · PR 1 shell",
+              "  ⏵⏵ bypass permissions on · ← 1 agent · ↓ to\u00a0manage",
+              "  ⏵⏵ bypass permissions on · ← 1 agent\u00a0·\u00a0↓\u00a0to\u00a0manage",
+              "  ⏵⏵ bypass permissions on · ← 1 agent · ↓ to  manage", "  ⏵⏵ bypass permissions on · ↓ To Manage")
+MODE_ROW = "  ⏵⏵ bypass permissions on (shift+tab to cycle)"
+STALLED = "hand-over stalled: a 2h (bound 20m)"
 
 
 class ScreensFooterTests(unittest.TestCase):
@@ -1442,6 +1730,20 @@ class ScreensFooterTests(unittest.TestCase):
             with self.subTest(row):
                 self.assertIn("shell, task or monitor", screens.footer_reason([row]))
 
+    def test_the_bare_agents_segment_passes_and_its_tail_refuses(self):
+        """On a read with rules the bare `← <n> agent` (or `← 1 done`) names nothing busy, and the `↓ to manage` tail,
+        which drew while a subagent ran, refuses: when the tail is drawn whole, and when only its `↓` head is left."""
+        for seg in ("← 1 agent", "← 2 agents", "← 1 done", "← for agents"):
+            with self.subTest(seg):
+                self.assertIsNone(screens.footer_reason([MODE_ROW + " · " + seg]))
+                self.assertIn("shell, task or monitor", screens.footer_reason([MODE_ROW + " · " + seg + " · ↓ to manage"]))
+        for tail in ("← 1 agent · ↓ to man…", "← 1 agent · ↓ to", "← 1 agent · ↓", "↓ to…"):
+            with self.subTest(tail):
+                self.assertIn("head of the agents tail", screens.footer_reason([MODE_ROW + " · " + tail]))
+        wrapped = [MODE_ROW + " · ← 1 agent · ↓ to", "  manage"]
+        self.assertIn("head of the agents tail", screens.footer_reason(wrapped))
+        self.assertIsNone(screens.footer_reason(["  ⎇ fix/↓-arrow · 1k/1M (1%)"]))  # a branch's own `↓` is its name
+
     def test_a_stalled_hand_over_named_for_a_busy_word_is_idle(self):
         """The questions footer names other efforts' stalled hand-overs: their folder names are not this session's."""
         for seg in ("hand-over stalled: task-runner 2h (bound 20m)",
@@ -1453,9 +1755,24 @@ class ScreensFooterTests(unittest.TestCase):
         last = "  ask:auto (/orch-ask-mode) · questions: 1 across 1 · hand-overs stalled: a 1d (bound 20m), " \
                "shell 1d (bound 20m), tasks 1d (bound 20m), +2 more"  # where the core prints it: last, capped
         self.assertIsNone(screens.footer_reason([last]))
+        self.assertIsNone(screens.footer_reason([last.replace("hand-overs stalled", "hand-overs\u00a0stalled")]))
+        self.assertIsNone(screens.footer_reason(["  " + STALLED.replace("a 2h", "x" * 34 + " shell 2h")]))  # 40 chars
+
+    def test_a_stalled_segment_is_dropped_only_when_whole(self):
+        """Text the segment's grammar does not cover is read: a row the pane cut, a foreign separator, another row's
+        busy segment joined on, a busy word riding in a name slot between two `<age> (bound` tails, a name past the
+        core's 40 characters."""
         cut = "  ask:auto (/orch-ask-mode) · questions: 1 across 1 · hand-overs stalled: a 1d (bound 20m), task-runner 1d (bou"
-        self.assertIsNone(screens.footer_reason([cut]))  # a row the pane cut mid-segment
-        self.assertIsNone(screens.footer_reason([cut.replace("hand-overs stalled", "hand-overs\u00a0stalled")]))
+        rows = [cut, cut.replace("hand-overs stalled", "hand-overs\u00a0stalled"),
+                STALLED + " | 1 shell", STALLED + "   1 shell still running", STALLED + " │ 2 tasks",
+                STALLED + " ‧ 1 shell", STALLED + " ・ 1 shell",
+                STALLED + " · fix hand-over stalled: retry tasks | 1 shell",
+                STALLED + " | 1 shell 5m (bound 3m)", "hand-overs stalled: a 2h (bound 20m), b 3h (bound 20m) 1 shell 1s (bound 1m)",
+                STALLED + " ⎇ x· 1 shell 1s (bound 1m)", "hand-over stalled: " + "x" * 36 + " shell 2h (bound 20m)",
+                MODE_ROW + " · 1 shell, " + STALLED, STALLED + " ↓ to manage 1s (bound 1m)"]
+        for row in rows:
+            with self.subTest(row):
+                self.assertIsNotNone(screens.footer_reason(["  " + row]))
 
     def test_the_bare_tasks_hint_keeps_the_footer_busy_unless_the_caller_vouches(self):
         hint = ["  ⎇ fix/shell-prompts", "  /tasks to see subagents"]
@@ -1526,11 +1843,23 @@ class ScreensParseGateTests(SeatReseatCase):
 class ScreensHintTests(unittest.TestCase):
     def test_agents_segments_and_footer_reason(self):
         self.assertIsNotNone(screens.footer_reason([AGENTS_FOOTER]))
-        self.assertIsNone(screens.footer_reason([AGENTS_FOOTER], agents_ok=True))
-        self.assertEqual(screens.agents_segments([AGENTS_FOOTER]), ["← 1 agent · ↓ to manage"])
+        self.assertIsNotNone(screens.footer_reason([AGENTS_FOOTER], agents_ok=True))
+        self.assertIsNone(screens.footer_reason([AGENTS_BARE], agents_ok=True))
+        self.assertEqual(screens.agents_segments([AGENTS_BARE]), ["← 1 agent"])
         self.assertEqual(screens.agents_segments(["  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"]), [])
         self.assertIsNone(screens.footer_reason(["  ← for agents"], agents_ok=True))
-        self.assertEqual(screens.agents_segments(["  ← 1\u00a0agent · ↓ to manage"]), ["← 1\u00a0agent · ↓ to manage"])
+        self.assertEqual(screens.agents_segments(["  ← 1\u00a0agent"]), ["← 1\u00a0agent"])
+
+    def test_a_down_arrow_with_a_count_is_not_the_agents_tail(self):
+        """A status line's commits-behind count (`↓2`) is idle; an arrow with anything else after it is read as the
+        tail, a subagent row's token count (a real read) included."""
+        for row in ("  ⎇ main · ↑1 ↓2 · 191k/1M (19%)", "  ⎇ main ↓12", "  ↓1"):
+            with self.subTest(row):
+                self.assertIsNone(screens.footer_reason([row]))
+        for row in ("  ↓", "  x · ↓", "  x · ↓ to", "  x · ↓\u00a0to man…", "  x · ↓…", "  ↑1 ↓2 · ↓ to",
+                    "  ◯ general-purpose  Count files 19s · ↓ 37.8k tokens"):
+            with self.subTest(row):
+                self.assertIn("agents tail", screens.footer_reason([row]) or "")
 
     def test_hint_is_a_whole_line_after_a_wide_margin(self):
         for line in (HINT_PCT, HINT_NEXT, " " * 20 + "0% until auto-compact"):
@@ -2399,7 +2728,9 @@ class AcceptRulesMissingTests(SeatReseatCase):
 
     def test_a_draft_in_the_prompt_row_refuses(self):
         text = self.degraded().replace("\u276f\u00a0", "\u276f\u00a0a draft the partner typed")
-        self.assert_refused(self.flagged([text], "--dry-run"), EXIT_REFUSED, "does not end idle")
+        proc = self.flagged([text], "--dry-run")
+        self.assert_refused(proc, EXIT_REFUSED, "row holds text", "--accept-rules-missing does not pass such a read")
+        self.assertNotIn("a draft the partner typed", proc.stderr)
 
     def test_no_blank_row_around_the_prompt_row_refuses(self):
         lines = self.degraded().split("\n")
@@ -2415,7 +2746,8 @@ class AcceptRulesMissingTests(SeatReseatCase):
 
     def test_a_bare_agents_row_refuses_by_the_agents_check(self):
         """Planted: `footer_reason` passes a bare `← 1 agent` row, so only the agents check refuses it."""
-        self.assert_refused(self.flagged([self.degraded(agents=True)], "--dry-run"), EXIT_REFUSED, "agents row")
+        self.assert_refused(self.flagged([self.degraded(agents=True)], "--dry-run"), EXIT_REFUSED, "agents row",
+                            "a bare `\u2190 <n> agent` is refused too", "with its tail blanked")
 
     def test_a_shell_in_the_footer_refuses(self):
         text = self.degraded().replace("questions: 5 acro s 4", "questions: 5 \u00b7 1 shell")
@@ -2634,11 +2966,13 @@ class AcceptRulesMissingAndStoppedAgentsTests(AcceptRulesMissingTests):
                 self.assert_refused(self.run_cmd("--dry-run", *args), EXIT_BAD)
 
     def test_an_agents_row_refuses_bare_or_with_its_tail(self):
-        """Here both forms pass: the bare segment and the whole one are each dropped as the strict path drops them."""
-        for text in (self.degraded(), self.degraded().replace("\u2190 1 agent", "\u2190 1 agent \u00b7 \u2193 to manage")):
-            with self.subTest(text[-40:]):
-                proc = self.flagged([text], "--dry-run")
-                self.assertEqual(proc.returncode, 0, proc.stderr)
+        """Here only the bare form passes. Planted: both flags given and the tail showing, whole or cut, refuses."""
+        proc = self.flagged([self.degraded()], "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for tail in ("\u2193 to manage", "\u2193 to man", "\u2193", "to manage"):
+            with self.subTest(tail):
+                text = self.degraded().replace("\u2190 1 agent", "\u2190 1 agent \u00b7 " + tail)
+                self.assert_refused(self.flagged([text], "--dry-run"), EXIT_REFUSED, "--accept-rules-missing")
 
     def test_a_bare_agents_row_refuses_by_the_agents_check(self):
         """Planted: a trace that is not a whole agents segment (its noun cut, or beside another counted segment) is

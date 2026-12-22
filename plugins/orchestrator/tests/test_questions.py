@@ -225,9 +225,26 @@ class AddTests(QuestionsCase):
         questions.add(self.records, "tok", question())  # control: the same call without the fault publishes
         self.assertEqual(len(self.names("open")), 1)
 
+    def test_add_reads_a_file_only_below_the_folder_or_the_records_root(self):
+        outside = os.path.join(self.tmp, "q.json")
+        with open(outside, "w") as fh:
+            json.dump(question(), fh)
+        link = os.path.join(self.records, "link.json")
+        os.symlink(outside, link)
+        for path in (outside, link):
+            with self.subTest(path=path):
+                proc = self.cli("add", "--token", "tok", "--file", path, expect=EXIT_BAD)
+                self.assertEqual(len(proc.stderr.splitlines()), 1, proc.stderr)
+                self.assertIn("records folder or under the records root", proc.stderr)
+        self.assertEqual(self.names("open"), [])
+        inside = os.path.join(self.root, "q.json")  # control: under the records root, beside the folder
+        shutil.copy(outside, inside)
+        self.cli("add", "--token", "tok", "--file", inside, expect=0)
+        self.assertEqual(len(self.names("open")), 1)
+
     def test_add_takes_the_lock(self):
         proc, release = self.hold_lock(20)
-        qfile = os.path.join(self.tmp, "q.json")
+        qfile = os.path.join(self.records, "q.json")  # `add --file` reads only below --dir or the records root
         with open(qfile, "w") as fh:
             json.dump(question(), fh)
         run = subprocess.Popen([sys.executable, CLI, "add", "--dir", self.records, "--token", "tok", "--file", qfile],

@@ -557,6 +557,17 @@ class CliTests(Records):
         row = [x for x in r.retired if x["name"] == "a"][0]
         self.assertEqual((row["workspace"], row["terminal"]), ("Wa", "Ta"))
         self.assertNotIn("worktree", row)
+        self.assertNotIn("setup_terminal", row)  # none on the seat row, none on the retired one
+
+    def test_retire_keeps_the_setup_terminal(self):
+        """A retired row still names the setup terminal, so no other effort's archive closes it while the workspace
+        it belongs to may still exist."""
+        self.put(BASE.replace("terminal=Ta ", "terminal=Ta setup_terminal=Tsa "))
+        res = self.run_cli("retire", "a")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        row = [x for x in roster.read(self.dir).retired if x["name"] == "a"][0]
+        self.assertEqual((row["terminal"], row["setup_terminal"]), ("Ta", "Tsa"))
+        self.assertEqual(self.run_cli("check").returncode, 0)
 
     def test_retire_drops_the_seats_waiting_entry_by_from(self):
         self.put(BASE + "seat name=c from=../x\n")

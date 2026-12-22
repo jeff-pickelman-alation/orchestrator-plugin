@@ -28,6 +28,9 @@ A seat row: `<name> activity=<..> proc=<..> session=<..> report=<age> running=<.
 - `session=`: the backend's own answer (`alive agent=<state>`, `alive-unshown`, `no-session <why>`, `unknown <why>`) or
   `n/a` with no backend command.
 - `report=`: age of the newest inbox item from the row's `from`, `none`, or `unknown`.
+- `mode=<seat> orchestrator=<yours>`: the last permission mode each session's transcript records, printed only when the
+  two differ or one could not be read (`unknown`: no record near the transcript's end, no address, or no state file for
+  the session the address names). Not printed for a seat whose session ended or was not found.
 - `partner=waiting <age>`: the seat waits on your partner in its own pane (a form, a prose question it marked, or a
   brainstorm seat's finished turn), shown only then. A text field, not a flag: it never reprints a quiet row. The
   check-in also clears the entry of a seat whose session ended or whose process is gone (not on the states of a data
@@ -56,6 +59,10 @@ What to do on each flag:
 - **`quiet` / `quiet-unknown`:** an open turn, or `working?`, with no transcript movement for longer than
   `--quiet-minutes` (default 20). The process may be alive and stuck on a prompt, or killed. Read its screen.
 - **`agent-idle`:** the backend shows the agent idle while the turn reads open.
+- **`mode-differs`:** the seat and you are in different permission modes, so messages between you, both ways, may be held
+  for a human's approval and can expire unread. The plugin never sets a mode: tell your partner which pane shows which
+  mode, and that Shift+Tab in the pane that changed, until its footer shows the other's mode, ends the holds. Read the
+  inbox for that seat meanwhile: an item on disk is never held. `mode=unknown` is not a flag and not a difference.
 - **`proc=gone`:** the Claude process is dead. Re-seat the seat from its continuation.
 - **`ended`:** the session closed (`SessionEnd`, with its reason). A `clear` reason means a new session id in the same
   terminal should follow; anything else, treat as `proc=gone`.

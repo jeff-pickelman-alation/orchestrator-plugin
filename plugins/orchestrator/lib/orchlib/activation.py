@@ -695,15 +695,15 @@ def matches_now(ident, row, now):
 
 
 def decide(env, payload, data_dir, now, pointer_record=None):
-    """First match wins: marked; an online address names the session; the pointer this `/clear` consumed was set by a
-    marked session; seat candidacy (a watch); else nothing."""
+    """First match wins: marked; the pointer this `/clear` consumed was set by a marked session; seat candidacy (a
+    watch); else nothing. An address naming the session is not a rule: any session that can write the records folder
+    can write one naming another session, so the orchestrator's own session is marked by `orch-boot` instead, whose
+    marker `prune` keeps while an address names it."""
     session = payload.get("session_id")
     if not _valid(session):
         return Decision("none", "bad session id", [])
     if is_marked(data_dir, session):
         return Decision("marked", "marker exists", [])
-    if questioncount.here_records(env, session) is not None:
-        return Decision("named", "an online address names the session", [])
     if payload.get("source") == "clear" and isinstance(pointer_record, dict) and pointer_record.get("marked") is True:
         return Decision("pointer", "the consumed pointer was set by a marked session", [])
     ident = identity(env, payload, sessionstate.load(data_dir, session))
@@ -716,12 +716,22 @@ def decide(env, payload, data_dir, now, pointer_record=None):
 
 # ---- the SessionStart flow -------------------------------------------------------------------------------------
 
-def pointer_text(record):
-    target = record["path"]
-    if os.path.isfile(target):
-        return "Read %s and continue from it. If this session is an orchestrator's seat, run orch-mark first." % target
+POINTER_REFUSED = ("A resume pointer for this project was not followed: its file is outside the records root and the "
+                   "plugin data dir, or its path holds a control or hidden character. Ask your human for the current "
+                   "continuation path.")
+
+
+def pointer_text(record, env, data_dir):
+    """The SessionStart text for a consumed pointer. Its path is tested by `pointer.allowed_target` first, so a pointer
+    written by hand or by an older version that names a file elsewhere, or whose path carries text of its own, puts
+    only fixed text into the session; a path that passes is named resolved."""
+    real = pointer.allowed_target(record["path"], env, data_dir)
+    if real is None:
+        return POINTER_REFUSED
+    if os.path.isfile(real):
+        return "Read %s and continue from it. If this session is an orchestrator's seat, run orch-mark first." % real
     return ("The continuation recorded for this project (%s) no longer exists. Ask your human for the current "
-            "continuation path." % target)
+            "continuation path." % real)
 
 
 def is_seat(payload, env, decider):
@@ -778,7 +788,7 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
             if path:
                 pointer.remove(path)  # an unreadable leftover is dropped too
             if record is not None:
-                text = pointer_text(record)
+                text = pointer_text(record, env, data_dir)
         except Exception:
             record = None
     decided = []
@@ -814,7 +824,7 @@ def session_start(payload, env, data_dir, clock=time.time, ps=sessionstate.defau
     recorded = False
     if decision is not None and clock() - t0 <= ENTRY_DEADLINE:
         try:
-            if decision.kind in ("named", "pointer"):
+            if decision.kind == "pointer":
                 activation_mark = mark(data_dir, session)
                 if activation_mark is not None:
                     decision = Decision("none", activation_mark, [])

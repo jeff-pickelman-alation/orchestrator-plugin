@@ -17,8 +17,11 @@ fresh session (`references/reseat.md` § *Re-seat a seat*, under the same author
 For each `seat` row of the roster file, re-run it until a pass changes nothing:
 
 1. `superset panes list --workspace <id> --json` and `superset terminals list --workspace <id> --local --json`.
-2. Sort every terminal into one of three:
+2. Sort every terminal into one of four:
    - **The roster terminal** of that workspace's live seat: keep it. Check `exited: false`.
+   - **The setup terminal** a `seat` or `retired` row of that workspace records as `setup_terminal=`: leave it for the
+     workspace's archive, which closes it once it is idle and the only live terminal (`references/archive.md`
+     condition 5). `orch-close --terminal` refuses it.
    - **A terminal whose id you recorded as a retired seat's** (a `retired` / `retired-terminal` row, not a guess from its title):
      read its screen (`terminals read`). If it runs a retired session, or is that seat's idle shell, close it with
      `orch-close` (§ *Close through the pane* in `SKILL.md`). Never send to it first.

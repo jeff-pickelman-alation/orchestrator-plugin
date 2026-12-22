@@ -532,7 +532,8 @@ def how_steps(records, lines, blocking, env=None):
                    "first (do what it prints, except ending the turn and any notify step), then put up the form with the same question "
                    "object and a one-line prose mirror; record each reply with orch-questions answer" % reason)
     else:
-        way = ("-> write the question file (the form's own shape; one question per file), then run orch-questions add "
+        way = ("-> write the question file (the form's own shape; one question per file) in the records folder, since "
+               "--file reads nothing outside it and the records root, then run orch-questions add "
                "--dir %s --token <yours> --file <question.json>%s --context \"<what each answer unblocks>\" and do "
                "what `add` prints" % (records, " --blocking" if blocking else ""))
     return [way] + [text for _kind, text in how_notes(lines)]

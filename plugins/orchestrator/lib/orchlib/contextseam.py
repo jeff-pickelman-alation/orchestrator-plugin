@@ -32,7 +32,7 @@ TIER_TOKENS = 20_000
 TAIL_BYTES = 1 << 20
 
 
-def _tail_lines(path, nbytes):
+def tail_lines(path, nbytes):
     with open(path, "rb") as fh:
         fh.seek(0, os.SEEK_END)
         size = fh.tell()
@@ -74,7 +74,7 @@ def _scan(lines):
 def context_tokens(transcript_path):
     """Sum the newest assistant entry's input-side usage. None if unknowable."""
     try:
-        found = _scan(_tail_lines(transcript_path, TAIL_BYTES))
+        found = _scan(tail_lines(transcript_path, TAIL_BYTES))
         if found is not None:
             return found
         with open(transcript_path, "r", encoding="utf-8", errors="replace") as fh:

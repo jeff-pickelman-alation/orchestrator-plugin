@@ -28,6 +28,14 @@ MIXED_CLASSIC="aB3x9Zq"
 TOK_FINE="github""_pat_${FILL36}${FILL36}_aaaaaaaaaa"
 FINE82="${FILL36}${FILL36}aaaaaaaaaa"
 
+# Other credential shapes, assembled at runtime (this file is scanned too).
+CRED_KEY="-----BEGIN OPENSSH PRIV""ATE KEY-----"
+CRED_PGP="-----BEGIN PGP PRIV""ATE KEY BLOCK-----"
+CRED_ANT="sk""-ant-api03-aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+CRED_AWS="AK""IAAAAAAAAAAAAAAAAA"
+CRED_SLACK="xo""xb-1234567890-abcdefghij"
+CRED_SLACK_APP="xa""pp-1-A0123-1234567890-abcdef"
+
 ok() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
 
@@ -117,7 +125,9 @@ for pair in "macOS home path|$MAC_HOME" "Linux home path|$LIN_HOME" "email|$MAIL
     "classic token glued to an underscore word|GH_TOKEN_gh""p_$FILL36" \
     "classic token glued to a letter|token""gh""p_$FILL36" \
     "fine-grained token, exactly 82 characters|github""_pat_$FINE82" \
-    "fine-grained token, mixed body with underscore|github""_pat_$(printf '%s' "$FINE82" | cut -c9-)${MIXED}"; do
+    "fine-grained token, mixed body with underscore|github""_pat_$(printf '%s' "$FINE82" | cut -c9-)${MIXED}" \
+    "private key header|$CRED_KEY" "PGP private key block header|$CRED_PGP" "Anthropic key|$CRED_ANT" \
+    "AWS access key id|$CRED_AWS" "Slack bot token|$CRED_SLACK" "Slack app token|$CRED_SLACK_APP"; do
     label=${pair%%|*}
     text=${pair#*|}
     new_repo shape
@@ -133,6 +143,7 @@ new_repo placeholders
     printf '%s\n' "path: /Use""rs/<partner>/x and /ho""me/\$USER/y and ~/.claude"
     printf '%s\n' "enc UTF""-8 and SHA""-256 and a shell \$1 \$0 and PORT=8080"
     printf '%s\n' "prefixes only: gh""p_ and gh""o_... and github""_pat_<token> and github""_pat_..."
+    printf '%s\n' "prose: PRIVATE KEY alone, BEGIN PUBLIC KEY, sk""-ant- and AK""IA and xo""xb- and xa""pp- bare"
     printf '%s\n' "short bodies: gh""p_${FILL36%a} and github""_pat_${FINE82%a} and gh""p_${FILL36%aaaa}"
 } > "$TMP/placeholders/f.txt"
 run "$TMP/placeholders"
@@ -982,13 +993,58 @@ run "$TMP/gen"
 expect "control: a generic hit still prints its pattern" 1 "$EMAILPAT"
 unset LEAK_PATTERNS_PRIVATE
 
+# --- 11g. other credential shapes reach every mode, not only the tree scan -----------------------------
+new_repo cred
+for c in "$CRED_KEY" "$CRED_PGP" "$CRED_ANT" "$CRED_AWS" "$CRED_SLACK" "$CRED_SLACK_APP"; do
+    printf 'fix: do it\n\n%s\n' "$c" > "$TMP/cred.msg"
+    run "$TMP/cred" --message "$TMP/cred.msg"
+    expect "--message catches a credential shape" 1
+done
+(cd "$TMP/cred" && git commit -q --allow-empty -m "fix: do it" -m "$CRED_ANT")
+run "$TMP/cred" --history
+expect "--history catches a credential shape in a commit message" 1
+new_repo cred_diff
+printf '%s\n' "$CRED_AWS" > "$TMP/cred_diff/k.txt"
+commit_all "$TMP/cred_diff" "chore: add"
+run "$TMP/cred_diff" --history
+expect "--history catches a credential shape added in a diff" 1
+
+# --- 11f. the allowlist drops generic hits only; a blanket entry is refused --------------------------------
+new_repo allow_priv
+printf '%s\n' "$PRIV_WORD" > "$TMP/allow_priv.patterns"
+printf 'x %s y\n' "$PRIV_WORD" > "$TMP/allow_priv/notes.md"
+printf '%s\n' "$PRIV_WORD" >> "$TMP/allow_priv/tools/leak-allowlist.txt"
+printf 'fix: do it\n\nx %s y\n' "$PRIV_WORD" > "$TMP/allow_priv.msg"
+LEAK_PATTERNS_PRIVATE="$TMP/allow_priv.patterns"
+export LEAK_PATTERNS_PRIVATE
+run "$TMP/allow_priv"
+expect "an allowlist entry matching a private word does not silence the tree scan" 1 "notes.md:private"
+run "$TMP/allow_priv" --message "$TMP/allow_priv.msg"
+expect "an allowlist entry matching a private word does not silence --message" 1
+commit_all "$TMP/allow_priv" "chore: note"
+run "$TMP/allow_priv" --history
+expect "an allowlist entry matching a private word does not silence --history" 1
+unset LEAK_PATTERNS_PRIVATE
+new_repo allow_mail
+printf 'k %s\n' "$MAIL" > "$TMP/allow_mail/m.txt"
+printf '%s\n' "$MAIL" >> "$TMP/allow_mail/tools/leak-allowlist.txt"
+run "$TMP/allow_mail"
+expect "control: an allowlist entry still silences a generic hit it names" 0
+for blanket in '.*' '.+' '.*@.*' 'gh[pousr]_.*' '/Users/.*' 'pull/.*' 'sk-ant-.*'; do
+    new_repo allow_blanket
+    printf '%s\n' "$blanket" >> "$TMP/allow_blanket/tools/leak-allowlist.txt"
+    run "$TMP/allow_blanket"
+    expect "a blanket allowlist entry is refused: $blanket" 2 "canary shape"
+    rm -rf "$TMP/allow_blanket"
+done
+
 # --- 11h. T0: a trusted copy reads its own configuration -----------------------------
-# The copy is run in a repo whose own allowlist holds ".*": a script that read the repo's tools/ would drop every hit.
+# The copy is run in a repo whose own allowlist holds the planted address: a script that read the repo's tools/ would drop every hit.
 new_repo t0
 printf 'k %s\n' "$MAIL" > "$TMP/t0/leak.txt"
 mkdir -p "$TMP/trusted/tools"
 cp "$HERE/leak-check.sh" "$HERE/leak-patterns.txt" "$HERE/leak-allowlist.txt" "$HERE/leak-history-accepted.txt" "$TMP/trusted/tools/"
-printf '.*\n' >> "$TMP/t0/tools/leak-allowlist.txt"
+printf '%s\n' "$MAIL" >> "$TMP/t0/tools/leak-allowlist.txt"
 run "$TMP/t0"
 expect "control: the repo's own copy is silenced by its own allowlist" 0
 # runt <repo> [args...]: the pristine copy outside the repo, run in the repo (as the shim does)

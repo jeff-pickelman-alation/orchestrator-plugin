@@ -29,7 +29,7 @@ HOOK_FIX = os.path.join(HERE, "fixtures", "hook", "2.1.335")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 sys.path.insert(0, HERE)
 
-from orchlib import activation, address, checkin, inbox, prwatchstate, seatwait
+from orchlib import activation, address, checkin, contextseam, inbox, prwatchstate, seatwait
 import statefix
 import prwatchfix as fx
 from prwatchfix import core, check_run, core_lite
@@ -365,6 +365,48 @@ class World(unittest.TestCase):
 
 
 # ----------------------------------------------------------------------------------------------------------------
+class SaveLinkTests(unittest.TestCase):
+    """`_save` writes `check-in/last.json` and `check-in/log` through an fd on the folder: a `check-in` that is a link,
+    or a link at `log`, is one line back, and nothing is written where the link points."""
+
+    def setUp(self):
+        self.tmp = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.records = os.path.join(self.tmp, "rec")
+        self.elsewhere = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(self.records)
+        os.makedirs(self.elsewhere)
+
+    def save(self):
+        return checkin._save(self.records, NOW, [], {}, ["one line"])
+
+    def test_a_plain_folder_is_written(self):
+        self.assertIsNone(self.save())
+        folder = os.path.join(self.records, "check-in")
+        self.assertEqual(sorted(os.listdir(folder)), ["last.json", "log"])
+        for name in ("last.json", "log"):
+            self.assertEqual(os.stat(os.path.join(folder, name)).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
+
+    def test_a_linked_check_in_folder_is_refused(self):
+        os.symlink(self.elsewhere, os.path.join(self.records, "check-in"))
+        error = self.save()
+        self.assertTrue(error and error.startswith("check-in: could not save its state"), error)
+        self.assertEqual(len(error.splitlines()), 1)
+        self.assertEqual(os.listdir(self.elsewhere), [])
+
+    def test_a_link_at_log_is_refused(self):
+        target = os.path.join(self.elsewhere, "target")
+        with open(target, "w") as fh:
+            fh.write("untouched")
+        os.makedirs(os.path.join(self.records, "check-in"), mode=0o700)
+        os.symlink(target, os.path.join(self.records, "check-in", "log"))
+        error = self.save()
+        self.assertTrue(error and error.startswith("check-in: could not save its state"), error)
+        with open(target) as fh:
+            self.assertEqual(fh.read(), "untouched")
+
+
 class SessionChoiceTests(World):
     def test_newest_interactive_file_wins_after_clear(self):
         self.seat("a")
@@ -596,7 +638,7 @@ class UnknownAndFirstTurnTests(World):
         lines, _ = self.run_check()
         line = self.line(lines, "a")
         self.assertIn("activity=working", line)
-        self.assertNotIn("unknown", line)
+        self.assertNotIn("unknown", line.replace("mode=unknown orchestrator=unknown", ""))
 
     def test_no_data_dir_exits_2(self):
         env = dict(os.environ)
@@ -827,6 +869,127 @@ class SeatWaitingTests(World):
         lines, code = self.run_check()
         self.assertEqual(code, 0, lines)
         self.assertNotIn("partner=", self.line(lines, "a"))
+
+
+class PermissionModeTests(World):
+    """The seat's last recorded permission mode against the orchestrator's: it reports, and an unread side is unknown."""
+
+    def record(self, mode):
+        return json.dumps({"type": "permission-mode", "permissionMode": mode, "sessionId": "x"})
+
+    def transcript(self, sid, *lines):
+        path = os.path.join(self.tmp, "tr", sid + ".jsonl")
+        with open(path, "w") as fh:
+            fh.write("".join(line + "\n" for line in lines))
+        os.utime(path, (self.now - 100, self.now - 100))
+
+    def pair(self, seat, own, **state):
+        """One seat and its orchestrator, each with a transcript holding `seat` and `own` (lists of lines)."""
+        self.basic("a", transcript=100, **state)
+        self.state("S-orc", terminal="T-orc", transcript=100)
+        self.transcript("S-a", *seat)
+        self.transcript("S-orc", *own)
+        address.set_state(self.records, address.new_token(), 0, "online", name="orc", session="S-orc")
+
+    def read(self, full=True):
+        lines, code = self.run_check(full=full)
+        return self.line(lines, "a"), code
+
+    def assert_unknown_seat(self):
+        line, code = self.read()
+        self.assertIn(" mode=unknown orchestrator=plan ", line)
+        self.assertNotIn("mode-differs", line)
+        self.assertEqual(code, 0, line)
+
+    def test_a_mode_that_differs_is_flagged_with_both(self):
+        self.pair([self.record("plan"), self.record("auto")], [self.record("bypassPermissions")])
+        line, code = self.read()
+        self.assertIn(" mode=auto orchestrator=bypassPermissions ", line)
+        self.assertEqual(flags_of(line), {"mode-differs"})
+        self.assertEqual(code, 1)
+
+    def test_the_last_record_counts_and_the_same_mode_prints_nothing(self):
+        self.pair([self.record("plan"), self.record("auto"), "{}"], [self.record("auto")])
+        line, code = self.read()
+        self.assertNotIn("mode", line)
+        self.assertEqual(code, 0, line)
+
+    def test_a_seat_with_no_record_is_unknown_and_never_flagged(self):
+        self.pair(["{}"], [self.record("plan")])
+        self.assert_unknown_seat()
+
+    def test_a_missing_transcript_is_unknown(self):
+        self.pair([], [self.record("plan")])
+        os.unlink(os.path.join(self.tmp, "tr", "S-a.jsonl"))
+        self.assert_unknown_seat()
+
+    def test_an_orchestrator_that_cannot_be_read_is_unknown_and_never_flagged(self):
+        self.pair([self.record("auto")], ["{}"])
+        path = address.address_path(self.records)
+        for case in ("no record", "no state file", "broken address", "no address"):
+            with self.subTest(case):
+                if case == "no state file":
+                    os.unlink(os.path.join(self.data, "sessions", "S-orc.json"))
+                elif case == "broken address":
+                    with open(path, "w") as fh:
+                        fh.write("orc\nnot a field\n")
+                elif case == "no address":
+                    os.unlink(path)
+                line, code = self.read()
+                self.assertIn(" mode=auto orchestrator=unknown ", line)
+                self.assertEqual(code, 0, line)
+
+    def test_text_that_quotes_a_record_never_counts(self):
+        quoted = self.record("auto")
+        self.pair([self.record("plan"),
+                   json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": quoted}]}}),
+                   json.dumps({"type": "user", "toolUseResult": json.loads(quoted)}), quoted[:-4], "[" * 200000 + quoted],
+                  [self.record("plan")])
+        line, code = self.read()
+        self.assertNotIn("mode", line)
+        self.assertEqual(code, 0, line)
+
+    def test_a_record_before_the_first_tail_is_found_in_the_wider_one(self):
+        self.pair([self.record("auto"), json.dumps({"pad": "x" * contextseam.TAIL_BYTES})], [self.record("plan")])
+        line, code = self.read()
+        self.assertIn(" mode=auto orchestrator=plan ", line)
+        self.assertEqual(flags_of(line), {"mode-differs"})
+
+    def test_a_record_before_the_wider_tail_is_unknown(self):
+        self.pair([self.record("auto"), json.dumps({"pad": "x" * checkin.WIDE_TAIL_BYTES})], [self.record("plan")])
+        self.assert_unknown_seat()
+
+    def test_a_transcript_that_is_not_a_regular_file_is_unknown_and_never_opened(self):
+        self.pair([], [self.record("plan")])
+        path = os.path.join(self.tmp, "tr", "S-a.jsonl")
+        os.unlink(path)
+        os.mkfifo(path)  # an open of a FIFO with no writer blocks: the read must not reach it
+        self.assert_unknown_seat()
+
+    def test_a_value_that_is_not_one_short_word_is_unknown_and_never_printed(self):
+        self.pair([], [self.record("plan")])
+        for value in ("auto flags=none", "a" * 31, "auto\n", "", 7, None, ["auto"]):
+            with self.subTest(value=value):
+                self.transcript("S-a", self.record("plan"), self.record(value))
+                self.assert_unknown_seat()
+
+    def test_a_changed_mode_prints_again_and_a_change_on_both_sides_stays_quiet(self):
+        self.pair([self.record("auto")], [self.record("auto")])
+        self.run_check()
+        self.transcript("S-a", self.record("plan"))
+        self.transcript("S-orc", self.record("plan"))
+        self.assertEqual(len(self.run_check(full=False)[0]), 1)
+        self.transcript("S-a", self.record("auto"))
+        self.assertIn(" mode=auto orchestrator=plan ", self.read(full=False)[0])
+        self.assertEqual(len(self.run_check(full=False)[0]), 1)
+        self.transcript("S-a", self.record("acceptEdits"))
+        self.assertIn(" mode=acceptEdits orchestrator=plan ", self.read(full=False)[0])
+
+    def test_an_ended_session_has_no_mode_to_compare(self):
+        self.pair([self.record("auto")], [self.record("plan")], event="end", reason="logout")
+        line, _ = self.read()
+        self.assertNotIn("mode", line)
+        self.assertEqual(flags_of(line) - {"ended"}, set())
 
 
 class LivenessTests(World):

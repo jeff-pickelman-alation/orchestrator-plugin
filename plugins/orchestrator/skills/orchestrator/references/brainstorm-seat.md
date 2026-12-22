@@ -78,9 +78,11 @@ Facts re-checked: each brief fact, holds or fails, with its stamp.
 ### The stop rule
 
 The stretch stops when every Dn is settled, the partner says "pause" or "done" (or opts out), the partner cancels, or a
-seam notice arrives. The seat then makes the file current, writes its report draft outside the tree, and sends an inbox
+seam notice arrives. The seat then makes the file current, writes its report draft outside the tree in the records
+folder (`orch-inbox write --file` reads only there or under the records root), and sends an inbox
 item whose **first line is `cause: <all settled|done|pause|cancel|seam>`** (this departs from the Report contract's part
-order; the doorbell repeats it after the path), then the counts (settled, open, outside the brief), the file's path
+order; the doorbell repeats it after the path, and the footer's permission mode is read before it: `orchestrated-seat`
+§ One turn, one report, step 2), then the counts (settled, open, outside the brief), the file's path
 (`no file` when no answer was ever given) and the pointer "Adjudicate with the `orchestrator` skill's
 `references/brainstorm-seat.md` (§ Adjudicating a decisions file)"; it doorbells you, tells the partner what it
 reported, and ends the turn. The partner typing after a stop report reopens the brainstorm, except after a seam stop
@@ -151,7 +153,8 @@ Your *Carried to the partner* names the brainstorm: seat, brief, decisions file,
 fallback question's id. Its `seat` row counts as a live seat, so your own questions go to disk while they are at the
 other pane. **Never message a brainstorm seat while its brainstorm is open:** a brief correction is made in the file and
 told to them as a to-do, for them to tell the seat. `idle-no-report` is expected, and `quiet` on an open turn is the
-partner reading; read its screen if anything. Between turns it counts in your footer's `seats waiting on you`. The
+partner reading; read its screen if anything. `mode-differs` is likely here, since the partner types at that pane and one
+Shift+Tab changes its mode: tell them, because the stop report's doorbell may be held. Between turns it counts in your footer's `seats waiting on you`. The
 decisions file's modification time is the progress read.
 
 **The quiet-seat fallback.** No question is open while a brainstorm runs. A seat that never reports (its session gone,

@@ -21,10 +21,13 @@ import branchdelete  # the lib path is inserted just above
 import closeguard  # the lib path is inserted just above
 import closerun  # the lib path is inserted just above
 
+sys.path.insert(0, HERE)
+import gitfix  # the path insert just above
+
 
 def git(cwd, *args, check=True):
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@localhost", GIT_COMMITTER_NAME="t",
-               GIT_COMMITTER_EMAIL="t@localhost", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+               GIT_COMMITTER_EMAIL="t@localhost", GIT_CONFIG_GLOBAL=gitfix.no_maintenance_config(), GIT_CONFIG_SYSTEM=os.devnull)
     proc = subprocess.run(["git", "-C", cwd] + list(args), capture_output=True, text=True, env=env)
     if check and proc.returncode != 0:
         raise AssertionError("git %s: %s" % (args, proc.stderr))
@@ -35,6 +38,9 @@ class RepoCase(unittest.TestCase):
     def setUp(self):
         self.tmp = os.path.realpath(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        patcher = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": gitfix.no_maintenance_config()})  # plain subprocess.run gits inherit it
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.remote = os.path.join(self.tmp, "remote.git")
         self.work = os.path.join(self.tmp, "work")
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remote], check=True)
@@ -387,6 +393,56 @@ class OthersNamingTests(unittest.TestCase):
         self.assertIn("could not be searched for W1", closerun.others_naming(call, "/r/effort", "W1", ["T1"]))
 
 
+class SetupOthersTests(unittest.TestCase):
+    """`closerun.setup_others`: the strict search for the records folders naming a setup terminal. It passes only when
+    this folder's own match comes back and no other folder's does; each test below plants one answer that must refuse."""
+
+    OWN = (0, "match /r/effort\n")
+
+    def why(self, policy_root=OWN, own_root=OWN):
+        """The reason, with one planted (exit, stdout) for the search under each root, and the commands asked."""
+        asked = []
+
+        def call(cmd, timeout=None):
+            asked.append(cmd)
+            code, out = own_root if "--root" in cmd else policy_root
+            return subprocess.CompletedProcess(cmd, code, out, "")
+        return closerun.setup_others(call, "/r/effort", "T1"), asked
+
+    def test_only_its_own_match_is_no_reason_and_both_roots_are_asked_without_except(self):
+        why, asked = self.why()
+        self.assertEqual(why, "")
+        self.assertEqual(asked, [["orch-roster", "find", "--terminal", "T1"],
+                                 ["orch-roster", "find", "--terminal", "T1", "--root", "/r"]])
+
+    def test_a_folder_outside_the_policy_root_is_found_under_its_own(self):
+        self.assertEqual(self.why(policy_root=(1, "none\n"))[0], "")
+
+    def test_a_core_that_does_not_read_the_field_refuses(self):
+        # it answers a clean none everywhere, which must not read as "no other folder names it"
+        why = self.why(policy_root=(1, "none\n"), own_root=(1, "none\n"))[0]
+        self.assertIn("does not read setup_terminal=", why)
+
+    def test_another_folders_match_refuses_beside_its_own(self):
+        why = self.why(own_root=(0, "match /r/effort\nmatch /r/other\n"))[0]
+        self.assertIn("another records folder names T1: match /r/other", why)
+
+    def test_a_skipped_folder_refuses_beside_its_own_match(self):
+        why = self.why(policy_root=(0, "match /r/effort\nskipped /r/broken: roster does not parse (x)\n"))[0]
+        self.assertIn("could not be read in the search for T1: skipped /r/broken", why)
+
+    def test_an_exit_1_without_none_first_refuses(self):
+        self.assertIn("without a none line", self.why(own_root=(1, ""))[0])
+
+    def test_any_other_exit_refuses(self):
+        self.assertIn("exited 3", self.why(policy_root=(3, ""))[0])
+
+    def test_a_search_that_cannot_run_refuses(self):
+        def call(cmd, timeout=None):
+            raise closerun.Stop(1, "orch-roster not found")
+        self.assertIn("could not be searched for T1", closerun.setup_others(call, "/r/effort", "T1"))
+
+
 class UrlUpstreamTests(RepoCase):
     """`git push -u <url> <branch>` records the URL, not a remote name, as `branch.<b>.remote`."""
 
@@ -633,6 +689,82 @@ class RunnerTests(RepoCase):
         proc = branchdelete.git(self.work, "cat-file", "blob", blob)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.encode("utf-8", "surrogateescape"), b"caf\xe9\r\n")
+
+
+class SubmoduleTests(RepoCase):
+    """A checked-out submodule has a git config of its own, whose hooks no `-c` of the outer call turns off: no call may
+    reach into one. Each test shows first that git itself does, in the same shape."""
+
+    def setUp(self):
+        RepoCase.setUp(self)
+        patcher = mock.patch.dict(os.environ, {"GIT_ALLOW_PROTOCOL": "file", "GIT_CONFIG_GLOBAL": os.devnull,
+                                               "GIT_CONFIG_SYSTEM": os.devnull})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.source = os.path.join(self.tmp, "sub-source")
+        subprocess.run(["git", "init", "-q", "-b", "main", self.source], check=True)
+        self.commit(self.source, "f")
+        git(self.work, "submodule", "add", "-q", self.source, "s")
+        git(self.work, "commit", "-q", "-m", "a submodule")
+        git(self.work, "push", "-q", "origin", "main")
+        self.sub = os.path.join(self.work, "s")
+
+    def sub_ref(self):
+        return git(self.sub, "rev-parse", "refs/remotes/origin/main")
+
+    def test_no_fetch_enters_a_submodule(self):
+        """From a worktree's folder, where git recurses; from the git dir, which the archive passes, it never does."""
+        git(self.work, "config", "fetch.recurseSubmodules", "true")
+        self.commit(self.source, "g")
+        git(self.remote, "update-ref", "refs/pull/%d/head" % 7, "refs/heads/main")
+        old = self.sub_ref()
+        self.assertEqual(branchdelete.only_copies(self.work, "main", "origin")[1], None)
+        self.assertEqual(self.sub_ref(), old)
+        branchdelete.fetch_pr_heads(self.work, "origin", [7])
+        self.assertNotEqual(git(self.work, "for-each-ref", branchdelete.PR_NAMESPACE), "")
+        self.assertEqual(self.sub_ref(), old)
+        git(self.work, "fetch", "-q", "origin")  # the control: the same fetch without the flag
+        self.assertNotEqual(self.sub_ref(), old)
+
+    def test_every_git_call_gets_optional_locks_off(self):
+        """On any git: the real hook test below skips where git runs no config-named hook, so this one holds the pin."""
+        seen = []
+        real = subprocess.run
+
+        def spy(cmd, **kwargs):
+            if cmd[:3] == ["git", "-C", self.work]:  # not `local_env_vars`'s own call, made once with the caller's environment
+                seen.append(kwargs.get("env") or {})
+            return real(cmd, **kwargs)
+        with mock.patch.object(branchdelete.subprocess, "run", spy), \
+                mock.patch.dict(os.environ, {"GIT_OPTIONAL_LOCKS": "1"}):
+            branchdelete.git(self.work, "status", "--porcelain")
+        self.assertGreaterEqual(len(seen), 2)  # the config read and the call
+        self.assertEqual([env.get("GIT_OPTIONAL_LOCKS") for env in seen], ["0"] * len(seen))
+
+    def test_the_switch_back_after_a_refused_delete_runs_no_hook_of_a_submodule(self):
+        ran = os.path.join(self.tmp, "hook-ran")
+        git(self.sub, "config", "hook.planted.event", "post-index-change")
+        git(self.sub, "config", "hook.planted.command", "touch '%s'" % ran)
+        git(self.work, "switch", "-q", "-c", "feat")
+        git(self.work, "worktree", "add", "-q", "-f", os.path.join(self.tmp, "second"), "feat")  # so `branch -D` refuses
+
+        def fires(call, stamp):
+            """True when `call` ran the hook over a submodule file whose time, and not its content, changed."""
+            if os.path.exists(ran):
+                os.remove(ran)
+            os.utime(os.path.join(self.sub, "f"), (stamp, stamp))
+            call()
+            return os.path.exists(ran)
+
+        def switch():
+            git(self.work, "switch", "--ignore-other-worktrees", "feat")  # with -q it lists no change and reads none
+
+        if not any(fires(switch, 1000 + n) for n in range(5)):
+            self.skipTest("this git runs no hook a config names")
+        for n in range(5):
+            self.assertFalse(fires(lambda: self.assertIn("feat", branchdelete.delete(self.work, "feat", self.work)),
+                                   2000 + n))
+            self.assertEqual(branchdelete.current_branch(self.work), "feat")
 
 
 class PrLookupTests(unittest.TestCase):

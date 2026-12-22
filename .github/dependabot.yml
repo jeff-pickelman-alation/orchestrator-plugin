@@ -10,3 +10,14 @@ updates:
     commit-message:
       prefix: ci
       include: scope
+  # The hashed lint pins in tools/lint-requirements.txt.
+  - package-ecosystem: pip
+    directory: /tools
+    schedule:
+      interval: monthly
+    groups:
+      lint-tools:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope

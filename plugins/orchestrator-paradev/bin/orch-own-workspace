@@ -54,7 +54,7 @@ independent paths, and a `by:` line under the class line says which:
 
 A read that lost the input box's rules (a hidden terminal's buffer comes back with blank lines where the two rules
 belong) has no input box to find, so the `hand-over:` line says `input box rules missing from the read: the buffer may be
-stale; focus the pane and run again`. That read still closes by hand-over when a bare `❯` row stands between two blank
+stale; show the workspace in the app with the pane in view and run again`. That read still closes by hand-over when a bare `❯` row stands between two blank
 lines (no rule line anywhere on the screen) AND all of these hold: the pane listing reports every pane showing the
 terminal with a Claude agent `idle`, on a listing taken before the first read AND on a fresh one taken after the
 second (the agent state is the host's, which a stale buffer cannot fake); two reads `--read-gap` apart match above the

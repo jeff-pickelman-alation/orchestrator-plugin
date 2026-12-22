@@ -2039,7 +2039,7 @@ class OwnCase(unittest.TestCase):
         text = self.screen("finished-degraded-box.txt") if text is None else text
         self.hand_world(reads={PREV: [text, text if second is None else second]}, panes=self.agent_panes(*states), **kw)
 
-    CAUSE = "input box rules missing from the read: the buffer may be stale; focus the pane and run again"
+    CAUSE = "input box rules missing from the read: the buffer may be stale; show the workspace in the app with the pane in view and run again"
 
     def test_degraded_box_issue_capture_is_closed_on_corroboration(self):
         self.degraded_world()

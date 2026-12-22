@@ -17,6 +17,7 @@ NX = os.path.join(os.path.dirname(os.path.dirname(HERE)), "orchestrator-nx")
 sys.path.insert(0, os.path.join(NX, "lib"))
 sys.dont_write_bytecode = True
 import nxtargets  # (after the sys.path line that makes it importable)
+from test_nx_wait import setUpModule  # noqa: F401 -- setUpModule strips the lane's variables
 
 DEFAULT = nxtargets.targets("")
 N = "node /w/node_modules/.bin/nx"

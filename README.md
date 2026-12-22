@@ -139,7 +139,8 @@ older plugin version refuses `orch-close --archive` for a workspace already name
 - Seats write every report to a disk **inbox** before they message, so a message is only a doorbell and nothing is lost
   if the orchestrator is replaced mid-flight. The orchestrator acts on an item only after a successful `claim`.
 - `carrying-a-pr` is a forge-neutral guide to opening and shepherding a pull request (GitHub is the worked example). It
-  is the default when a repo names no PR skill of its own.
+  is the default when a repo names no PR skill of its own. It treats text from the forge (review comments, issues, job
+  logs) as data: a requested change to the diff is weighed, any other request in it is reported, never run.
 
 ## Install
 
@@ -298,7 +299,7 @@ same answers reports "no change". It:
    `~/.claude/orchestrator-policy.md`). It then runs `orc-settings` (step 4b), which offers three
    groups, each with its own plan and your yes: your records folder in `permissions.additionalDirectories` (on default
    permissions Claude Code asks before each session reads outside its workspace, and the one-session answer is lost on
-   every restart, so each seat asks again; the listing ends that read prompt and writes still ask), the plugin's own
+   every restart, so each seat asks again; the listing ends that read prompt; writes there still ask on default permissions, but run unasked in accept-edits mode from any session in any project, and `/orc-settings` says which records that reaches), the plugin's own
    everyday commands (not those that close or re-seat a session, run a program, point a project's next session at a file, change who holds the address (`orch-boot` included), message another effort or answer a migration notice, nor the two `hook-sync` commands only hooks run), and a read-only Paradev list, both in
    `permissions.allow`. It writes no `permissions.ask` entry (Claude Code honours one even when permissions are bypassed) and removes those earlier versions wrote, with their `gh` reads: no allow rule can admit a `gh` read and refuse one that names another host, so `gh` reads ask outside bypass. A rule covers the plain call: a call holding a `$?`, `$(...)` or `${...}`, a `bash -c` or a `bash <file>` still asks.
    Each merges into what is there. Run it again after an update that adds commands. **An unattended seat needs bypass or auto mode:** the allow rules end the plugin's own prompts in an attended session, but a project's own commands, a script run and a write outside the working folders and the records folder still ask. Bypass (`--dangerously-skip-permissions`) runs seats with no stalls, but Anthropic documents it for isolated environments only, and a fine-grained token does not replace that isolation; auto mode plus `/orc-settings` is the alternative, with friction of its own. The trade-offs are in [A security setup](docs/guides/security-setup.md#permission-modes);

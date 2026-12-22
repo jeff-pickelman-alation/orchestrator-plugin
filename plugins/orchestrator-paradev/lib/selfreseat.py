@@ -33,6 +33,10 @@ EXIT_REFUSED = 3
 EXIT_READBACK = 4
 EXIT_LAUNCH = 5
 EXIT_RECLAIMED = 6
+# Handed over, the model unconfirmed: the successor went online while the banner's `isn't recognized` read stood, with no
+# recognised read since. Not 0, whose row says to issue nothing and end the turn: the partner must hear which model was
+# asked and what the banner said, and a line printed beside exit 0 is missed by a caller acting on the code.
+EXIT_UNCONFIRMED = 7
 
 STANDS = "`reseating` stands; do not set online yourself. Tell your partner."
 COMMANDS = ("orch-inbox", "orch-continuation-lint", "superset")
@@ -387,8 +391,9 @@ def reclaim_online(args, epoch, call_timeout, nonce_env):
 
 
 def launch_and_read_back(args, steps, epoch, interval, call_timeout, readback, reclaim):
-    """Steps 3 and 4, after `reseating` is written: the launch, then the read-back. Returns 0 handed over; raises Stop
-    4, 5 or 6."""
+    """Steps 3 and 4, after `reseating` is written: the launch, then the read-back. Returns 0 handed over, or 7 handed
+    over with the model unconfirmed (`EXIT_UNCONFIRMED`); raises Stop 4, 5 or 6. A successor the address
+    shows online is not closed; one that goes online between that read and the close can be (Stop 4 names it)."""
     # 3. Launch.
     proc = run(steps[3], timeout=args.launch_timeout, failed=EXIT_LAUNCH, stands=True)
     try:
@@ -419,15 +424,23 @@ def launch_and_read_back(args, steps, epoch, interval, call_timeout, readback, r
     def address():
         return paradevws.address_fields(run(steps[5], timeout=call_timeout, failed=EXIT_READBACK, stands=True).stdout)
     while True:
-        if model is not None and model.step(address, epoch):  # the screen first: the banner is freshest now
-            return 0
+        code = model.step(address, epoch) if model is not None else None  # the screen first: the banner is freshest now
+        if code is not None:
+            return code
         now = address()
         if moved_online(now, epoch):
+            if model is not None and model.unconfirmed():
+                say("model read-back: %s, yet the successor went online before a second read: tell your partner which "
+                    "model it was asked to run and what its banner said" % model.detail)
+                handed_over(now, successor)
+                return EXIT_UNCONFIRMED
             return handed_over(now, successor)
         if time.time() >= deadline:
+            struck = (" The banner said: %s; the launch was left open." % model.detail) if (
+                model is not None and model.unconfirmed()) else ""
             raise Stop(EXIT_READBACK, "read-back failed: the banner showed on terminal %s, but the address did not "
-                                      "move past epoch %s to online within %ss. `reseating` stands; do not set "
-                                      "online yourself. Tell your partner." % (successor, epoch, args.online_timeout))
+                                      "move past epoch %s to online within %ss.%s %s"
+                       % (successor, epoch, args.online_timeout, struck, STANDS))
         time.sleep(min(interval, max(deadline - time.time(), 0.01)))
 
 
@@ -459,40 +472,52 @@ class ModelReadback(object):
         self.until = time.time() + MODEL_READ_SECONDS
         self.strikes = 0
         self.done = False
+        self.detail = None  # what the first `unrecognised` read said
+
+    def unconfirmed(self):
+        """True while an `unrecognised` read stands with no recognised read since."""
+        return bool(self.strikes) and not self.done
 
     def step(self, address, epoch):
-        """One read and judgement. Returns True when the successor went online in the meantime (handed over, printed
-        here); raises Stop 4 after closing a successor on an unrecognised model; else False."""
+        """One read and judgement. Returns EXIT_UNCONFIRMED when the successor went online after two `unrecognised`
+        reads (handed over, printed here, not closed); raises Stop 4 or 6 after closing a successor on an
+        unrecognised model; else None. Never any other value: the loop returns whatever is not None."""
         if self.done:
-            return False
+            return None
         if not self.strikes and time.time() >= self.until:  # a standing strike always gets its second read
             say("model read-back: not read (the banner's model row did not show within %ds); the hand-over goes on "
                 "without it" % MODEL_READ_SECONDS)
             self.done = True
-            return False
+            return None
         try:
             lines = screens.lines_of(paradevws.read_text(self.args.workspace, self.successor,
                                                          timeout=self.call_timeout))
         except Stop as stop:
             say("a read of the successor failed (%s); reading again" % stop)
-            return False
+            return None
         state, detail = launcher.readback_model(self.args.model, lines)
         if state is None:
-            return False
+            return None
         effort = getattr(self.args, "effort", None)
         if effort is not None and not self.strikes:  # said once, at the first read of the model row
             say(launcher.effort_readback(effort, lines))
         if state != "unrecognised":
             say(launcher.readback_line(state, detail, self.args.model))
+            if self.strikes:  # the earlier read is the only positive evidence the read-back had: say it too
+                say("model read-back: an earlier read said %s; the later read above is the one that counts" % self.detail)
             self.done = True
-            return False
+            return None
         self.strikes += 1
+        if self.detail is None:
+            self.detail = detail
         if self.strikes < 2:
-            return False
+            return None
         now = address()
         if moved_online(now, epoch):
-            say("model read-back: %s, yet the successor went online: tell your partner which model it runs" % detail)
-            return handed_over(now, self.successor) == 0
+            say("model read-back: %s, yet the successor went online: tell your partner which model it was asked to run "
+                "and what its banner said" % detail)
+            handed_over(now, self.successor)
+            return EXIT_UNCONFIRMED
         closed = closeguard.close_terminal(
             lambda cmd: run(cmd, timeout=self.call_timeout, failed=EXIT_READBACK, stands=True), self.args.workspace,
             self.successor, None)
@@ -515,8 +540,7 @@ class ModelReadback(object):
                                            "Then carry on as the orchestrator, and tell your partner the model was not "
                                            "recognised." % (detail, outcome, result, self.args.dir))
             refused = " Going back online was refused (%s)." % result
-        raise Stop(EXIT_READBACK, "read-back failed: %s. %s.%s `reseating` stands; do not set online yourself. Tell "
-                                  "your partner." % (detail, outcome, refused))
+        raise Stop(EXIT_READBACK, "read-back failed: %s. %s.%s %s" % (detail, outcome, refused, STANDS))
 
 
 def validate(args):

@@ -2,6 +2,24 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.12.2 (2026-12-22)
+
+### Fixes
+
+- get a re-seat past a screen that lost its input box, and flag a seat in another permission mode ([1062387](https://github.com/ryan-mcginty/orchestrator-plugin/commit/1062387ce6df3a611baa757d014bd9b3a6d745c8))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.12.1...v3.12.2
+
+## 3.12.1 (2026-12-22)
+
+### Fixes
+
+- treat review comments and peer text as data, not instructions ([5f09dda](https://github.com/ryan-mcginty/orchestrator-plugin/commit/5f09dda9616625920810fed0e647d6c60a8e8403))
+- tighten the re-seat footer reads, signal an unconfirmed model, pin git's fsmonitor and hooks ([8386e08](https://github.com/ryan-mcginty/orchestrator-plugin/commit/8386e08cd76e954148d0af0fb871807ea918974c))
+- close a seat workspace's idle setup terminal with its archive ([552264c](https://github.com/ryan-mcginty/orchestrator-plugin/commit/552264c7978253a8fa50b85d1276b73fb64c7ef5))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.12.0...v3.12.1
+
 ## 3.12.0 (2026-12-20)
 
 ### Features

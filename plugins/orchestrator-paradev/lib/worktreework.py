@@ -5,9 +5,9 @@ A plain `git status --porcelain` reads clean in cases that still hold work, and 
 - the folder may not be the repo git reads: its `.git` file gone inside an outer repo that ignores it, or a
   `core.worktree` in its config naming another folder. `git rev-parse --show-toplevel` must name the folder itself;
 - `status.showUntrackedFiles=no` and a submodule's `ignore` setting hide changes: the status runs with
-  `--untracked-files=normal --ignore-submodules=none`, which outrank any config, with the fsmonitor and the untracked
-  cache off (neither answers for the disk) and with `--no-optional-locks` (it never takes the index lock from a live
-  session in that worktree);
+  `--untracked-files=normal --ignore-submodules=none`, which outrank any config, with the untracked cache off (it does
+  not answer for the disk) and with `--no-optional-locks` (it never takes the index lock from a live session in that
+  worktree);
 - status never compares a file marked skip-worktree or assume-unchanged with the disk: a copy of the index with both
   flags cleared is read by the same status, so git's own comparison (its filters, its CRLF rule) decides. A flagged
   file absent from disk is not work: a sparse checkout removes the files outside its cone, and their content is in the
@@ -17,7 +17,10 @@ A plain `git status --porcelain` reads clean in cases that still hold work, and 
   A commit pushed by URL with no remote-tracking ref counts too: nothing local says it is pushed, and a branch on it
   is the way out. Commits on a branch stay with the branch, which the archive keeps (`branchdelete` judges its delete;
   the launch route of `closeguard` refuses a branch holding one).
-The git runner is `branchdelete.git`, which drops the variables that would point git at another repo.
+The git runner is `branchdelete.git`, which drops the variables that would point git at another repo and turns off, on
+every call, the fsmonitor command (also not an answer for the disk) and the hooks the seat's config or hooks folder names
+(`branchdelete.PINNED`, `branchdelete.config_hooks_off`). A content filter still runs, because the status needs it to
+compare a file with the index.
 
 Not read: ignored files (the archive keeps the folder for the host's 15 days, and copying out ignored only-copies is a
 close-out condition the orchestrator checks, `paradev-adapter` `references/archive.md`), except that
@@ -45,8 +48,7 @@ import tempfile
 import branchdelete
 import paradevws
 
-STATUS = ("--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "status",
-          "--porcelain", "--ignore-submodules=none")
+STATUS = ("--no-optional-locks", "-c", "core.untrackedCache=false", "status", "--porcelain", "--ignore-submodules=none")
 PER_WORKTREE_REFS = ("refs/worktree/*", "refs/bisect/*", "refs/rewritten/*")
 FLAGS = ("--no-skip-worktree", "--no-assume-unchanged")  # one call each: update-index applies only one mark per call
 # The settings file `orch-cache-ttl apply` writes into a seat's folder and adds to its `info/exclude`. The core plugin

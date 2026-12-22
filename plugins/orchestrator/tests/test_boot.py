@@ -301,7 +301,7 @@ class BootCase(BootHelpers):
         claimed = self.run_cmd([sys.executable, INBOX, "claim", item, "--dir", self.dir, "--token", tok]).stdout.strip()
         self.assertTrue(claimed)
         # an answered question
-        qfile = os.path.join(self.tmp, "q.json")
+        qfile = os.path.join(self.dir, "q.json")  # `add --file` reads only below --dir or the records root
         with open(qfile, "w") as fh:
             json.dump(question(), fh)
         qpath = self.run_cmd([sys.executable, QUESTIONS, "add", "--dir", self.dir, "--token", tok, "--file", qfile]).stdout.strip()
@@ -585,6 +585,36 @@ class BootCase(BootHelpers):
 
 
 ACTIVE_LINE = "active: sess-1 (hooks on; auto-compaction held after the soft seam notice)"
+
+
+class BootFolderModeTests(BootHelpers):
+    """`orch-boot` makes a records folder under the records root owner-only, and the root too when the folder sits
+    directly in it, one line per folder changed; a folder outside the root keeps its mode."""
+
+    def test_a_folder_under_the_root_and_the_root_are_made_owner_only(self):
+        root = os.path.dirname(self.dir)
+        for folder in (self.dir, root):
+            os.chmod(folder, 0o755)
+        proc = self.boot()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = self.lines(proc)
+        made = ["records: %s made owner-only (0700)" % f for f in (self.dir, root)]
+        self.assertEqual([l for l in out if l.startswith("records: ")], made)
+        token = [i for i, l in enumerate(out) if l.startswith("token: ")][0]
+        self.assertGreater(out.index(made[0]), token)  # the token line stays where a reader looks for it
+        for folder in (self.dir, root):
+            self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
+        again = self.boot()
+        self.assertEqual([l for l in self.lines(again) if l.startswith("records: ")], [])  # nothing left to change
+
+    def test_a_folder_outside_the_root_keeps_its_mode(self):
+        self.dir = os.path.join(self.tmp, "elsewhere")
+        os.makedirs(self.dir)
+        os.chmod(self.dir, 0o755)
+        proc = self.boot()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual([l for l in self.lines(proc) if l.startswith("records: ")], [])
+        self.assertEqual(os.stat(self.dir).st_mode & 0o777, 0o755)
 
 
 class BootMarkTests(BootHelpers):

@@ -158,6 +158,13 @@ used the string command form, § Real-harness check of the seam hook, whole). A 
 effort's address names decide its `check:` line. That read is best effort: a `SessionStart` the hook skipped leaves no
 `pid_start` to compare, so it says nothing.
 
+The permission mode is not in that file: the transcript holds it, as top-level records `{"type": "permission-mode",
+"permissionMode": "<mode>", ...}` (Claude Code 2.1.354; every one of 80 recent transcripts had some, the last at most 34 KB
+from the end in a sample of 60; over the 80 newest, the longest stretch with no record passed 1 MiB once, at 1080 KB).
+`orch-check-in` reads the last one in the final 1 MiB of the seat's transcript and of the orchestrator's, and, when that
+holds none, in the final 8 MiB; it reads a regular file only. Messages between two sessions in different modes may be
+held for approval, and some expired (read from transcripts of one such pair).
+
 `Notification`: unvalidated, not hooked. `StopFailure` for a real usage limit: unvalidated (it never fired in the probe
 sessions).
 
@@ -477,6 +484,59 @@ What the archive guard's launch route (`closeguard._archive_launched`, `CREATE_G
 - **A closed terminal leaves the listing.** `terminals list` showed no exited row over 25 workspaces, so once a terminal
   is closed nothing on the host ties it, or the workspace, to the record that launched it. The archive therefore closes
   the launch terminals itself, after its checks, and a `--terminal` close first leaves the archive refused.
+
+### A read that lost the input box (probed on CLI and app 2.0.22, macOS, 2026-12-21)
+
+What the re-seat gate's redraw rests on (`lib/redraw.py`, `shellprocs.agent_tty`), probed with a real Claude Code session in a throwaway
+workspace no window showed.
+
+- **The shape.** After an app restart, reads of hidden sessions held no rule line, with the prompt row's text still
+  there. The cause is inferred: the restarted host registers the session again with an empty screen and sees only the
+  cells drawn from then on. The probe made the same shape by clearing the host's copy (a clear sequence written to the
+  session's tty); a restart itself was not reproduced.
+- **A change of size brings the screen back.** Claude Code draws everything again on SIGWINCH. Setting the tty one row
+  and one column smaller and back (`TIOCSWINSZ`, 0.1 s and 0.5 s between) took a read from no rules to both in each of
+  three runs, kept the draft in the prompt row and ended at the old size. A program logging every input byte on such a
+  tty logged none; the control, `terminals send`, was logged. Showing the workspace in the app does the same through its own
+  resize (seen on one terminal).
+- **What does not:** `panes focus`, `panes new-tab` and `panes split` with `panes resize` changed no size in a
+  workspace that was not on screen.
+- **`terminals attach` resizes, and writes into the session:** a focus report on attach and one on detach (`ESC [ I`,
+  `ESC [ O`) when the program asked for them, as Claude Code does. The app's source (read, not run) also starts a new
+  session when the host has lost the one attached to.
+- **Finding the tty.** The listing has no pid or tty. Over 27 live agent terminals, the one foreground `claude` on a tty
+  with its folder inside the worktree named exactly one tty for 26 and two for the last; matching a start time to the
+  terminal's `createdAt` found none for 12, since a restarted host gives a session a new `createdAt`. Where both named
+  one tty it was the same.
+
+### The setup terminal (probed on CLI 2.0.21, 2026-12-21)
+
+What the archive guard's setup route (`closeguard._setup_rule`, `lib/shellprocs.py`) rests on, probed against a
+throwaway project with a setup script (one that ends in 3 s, one that runs 15 minutes).
+
+- **The create names it, and nothing else does.** `workspaces create --agent` in a project with a setup script returns
+  `terminals: [{"terminalId": <id>, "label": "Workspace Setup"}]` beside `agents[0]`. `terminals list` gives that
+  terminal `title: null` and no label, so the create result is the only record of which terminal it is.
+- **Both terminals start within the create's own bound.** The setup terminal's `createdAt` was 334 and 1256 ms after
+  the workspace's over two creates, the agent's 286 and 665 ms: both inside `CREATE_GAP_MS` (5 s).
+- **It is a login shell the host types the setup command into, and it stays open.** The pty daemon starts it as the
+  leader of its own session and process group, on its own tty, with the new worktree as its working folder. After the
+  script ends it sits at a prompt: `stat` `Ss+`, `tpgid` equal to its `pgid`, no child, and `lsof` of its tty device
+  shows only that shell (the daemon does not hold the slave side). That `lsof` runs without `-b`: under `-b` macOS
+  lsof cannot stat a device named on its command line (`status error on /dev/ttys045: Resource temporarily
+  unavailable`), prints its usage and exits 1 with nothing on stdout, the same exit as "nobody has it open". While the script runs, `tpgid` is the script's
+  group, with `sh` and `sleep` children on the same tty. The screen reads `<prompt> sh ./<setup script> ...` followed
+  by the script's output and the same prompt again.
+- **The terminal id cannot be read off the shell.** `ps -E` shows no environment for `/bin/zsh`, `/bin/sh` or
+  `/bin/sleep` (macOS hides it for platform binaries), and the terminal listing has no pid, so the shell is found by
+  host facts: its start second against the terminal's `createdAt` and its working folder against the worktree. The
+  seat's own shell starts in the same second with the same folder, so the two are told apart only once the seat's
+  terminal is closed.
+- **`attached` says whether something has the terminal on screen; a pane does not.** A `terminals attach` running in
+  the background turned the setup terminal's `attached` to `true`, and ending it turned it back to `false`, with no
+  pane in the workspace. Opening the workspace in the app made a tab for each terminal, the setup terminal's included,
+  and `attached` was `true` only for the terminal of the active tab. So a pane showing the setup terminal is the app's
+  own doing, and `attached: false` is the sign that nobody is looking at it.
 
 ## GitHub reads (probed)
 

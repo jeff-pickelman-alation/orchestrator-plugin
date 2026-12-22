@@ -39,6 +39,7 @@ EXIT_REFUSED = 3
 EXIT_READBACK = 4
 EXIT_LAUNCH = 5
 EXIT_RECLAIMED = 6
+EXIT_UNCONFIRMED = 7
 
 SENTINEL = "__orch_probe_invalid__"
 # The accepted list of CLI 2.0.13, as its rejection of an unknown model printed it (probed), then the test ids.
@@ -1426,8 +1427,8 @@ class ModelReadbackTests(unittest.TestCase):
         online = lambda: {"state": "online", "epoch": "3", "name": "orch-successor"}
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            self.assertFalse(model.step(online, "1"))  # one read is never enough
-            self.assertTrue(model.step(online, "1"))
+            self.assertIsNone(model.step(online, "1"))  # one read is never enough
+            self.assertEqual(model.step(online, "1"), EXIT_UNCONFIRMED)  # handed over, never closed, never exit 0
         self.assertEqual(self.closed, [])
         self.assertIn("handed over: orch-successor is online at epoch 3", out.getvalue())
 
@@ -1435,7 +1436,7 @@ class ModelReadbackTests(unittest.TestCase):
         self.screens = [self.UNRECOGNISED, self.UNRECOGNISED]
         model = self.readback()
         reseating = lambda: {"state": "reseating", "epoch": "1"}
-        self.assertFalse(model.step(reseating, "1"))
+        self.assertIsNone(model.step(reseating, "1"))
         with self.assertRaises(selfreseat.Stop) as caught:
             model.step(reseating, "1")
         self.assertEqual(caught.exception.code, EXIT_READBACK)
@@ -1446,7 +1447,7 @@ class ModelReadbackTests(unittest.TestCase):
         self.screens = [self.UNRECOGNISED, self.UNRECOGNISED]
         model = self.readback()
         reseating = lambda: {"state": "reseating", "epoch": "1"}
-        self.assertFalse(model.step(reseating, "1"))
+        self.assertIsNone(model.step(reseating, "1"))
         model.until = time.time() - 1
         with self.assertRaises(selfreseat.Stop) as caught:
             model.step(reseating, "1")
@@ -1458,7 +1459,7 @@ class ModelReadbackTests(unittest.TestCase):
         model = self.readback()
         reads = [{"state": "reseating", "epoch": "1"}, {"state": "online", "epoch": "2", "name": "orch-successor"}]
         address = lambda: reads.pop(0)
-        self.assertFalse(model.step(address, "1"))
+        self.assertIsNone(model.step(address, "1"))
         with self.assertRaises(selfreseat.Stop) as caught:
             model.step(address, "1")
         self.assertEqual(caught.exception.code, EXIT_READBACK)
@@ -1469,10 +1470,114 @@ class ModelReadbackTests(unittest.TestCase):
     def test_a_banner_still_unread_at_the_cap_closes_nothing(self):
         model = self.readback()
         model.until = time.time() - 1
-        self.assertFalse(model.step(lambda: {}, "1"))
+        self.assertIsNone(model.step(lambda: {}, "1"))
         self.assertTrue(model.done)
-        self.assertFalse(model.step(lambda: {}, "1"))
+        self.assertIsNone(model.step(lambda: {}, "1"))
         self.assertEqual(self.closed, [])
+
+
+class LaunchAndReadBackTests(unittest.TestCase):
+    """`selfreseat.launch_and_read_back` itself, its own online check included, with a scripted `run` (the launch, the
+    banner wait, the address reads) and a scripted screen: what the loop returns when a model read and the successor's
+    `online` race."""
+
+    UNRECOGNISED = ModelReadbackTests.UNRECOGNISED
+    RECOGNISED = [UNRECOGNISED[0], "\u259d\u259c\u2588\u259b\u2598  Opus 5.5 \u00b7 Claude Max"]
+    UNREAD = [" \u2590\u259b\u2588\u259c\u258c   Claude Code v2.1.352"]
+    ONLINE = "state: online\nepoch: 2\nname: orch-successor\n"
+    RESEATING = "state: reseating\nepoch: 1\n"
+
+    def setUp(self):
+        self.closed, self.screens, self.addresses = [], [], []
+        saved = (selfreseat.run, selfreseat.paradevws.read_text, selfreseat.closeguard.close_terminal,
+                 selfreseat.time.sleep, selfreseat.time.time)
+        self.addCleanup(lambda: (setattr(selfreseat, "run", saved[0]),
+                                 setattr(selfreseat.paradevws, "read_text", saved[1]),
+                                 setattr(selfreseat.closeguard, "close_terminal", saved[2]),
+                                 setattr(selfreseat.time, "sleep", saved[3]), setattr(selfreseat.time, "time", saved[4])))
+        selfreseat.run = self.run_step
+        selfreseat.paradevws.read_text = self.read
+        selfreseat.closeguard.close_terminal = lambda call, ws, tid, pane: self.closed.append(tid)
+        selfreseat.time.sleep = lambda seconds: None
+
+    def read(self, ws, tid, timeout=60):
+        got = self.screens.pop(0)
+        if got == "fail":
+            raise selfreseat.Stop(EXIT_READBACK, "read failed")
+        return "\n".join(got)
+
+    def run_step(self, cmd, timeout=None, failed=None, stands=False, env=None):
+        if cmd[0] == "launch":
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"sessionId": "term-successor"}), "")
+        if cmd[0] == "banner":
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 0, self.addresses.pop(0), "")
+
+    def go(self):
+        class Args(object):
+            workspace, model, effort, no_model_check = "ws-1", "m-1", None, False
+            launch_timeout = banner_timeout = online_timeout = 60
+        steps = {3: ["launch"], 4: ["banner", "<sessionId from agents create>"], 5: ["address"]}
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = selfreseat.launch_and_read_back(Args(), steps, 1, 1, 5, True, None)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_one_unrecognised_read_then_online_is_exit_7_and_closes_nothing(self):
+        self.screens = [self.UNRECOGNISED]
+        self.addresses = [self.ONLINE]
+        code, out, err = self.go()
+        self.assertEqual(code, EXIT_UNCONFIRMED)
+        self.assertEqual(self.closed, [])
+        self.assertIn("handed over: orch-successor is online at epoch 2", out)
+        self.assertIn("yet the successor went online before a second read", err)
+        self.assertIn("does not recognise --model 'm-1'", err)
+
+    def test_two_unrecognised_reads_with_the_successor_online_are_exit_7(self):
+        self.screens = [self.UNRECOGNISED, self.UNRECOGNISED]
+        self.addresses = [self.RESEATING, self.ONLINE]
+        code, out, err = self.go()
+        self.assertEqual(code, EXIT_UNCONFIRMED)
+        self.assertEqual(self.closed, [])
+        self.assertIn("handed over:", out)
+
+    def test_an_unrecognised_read_then_a_failed_or_unread_one_then_online_is_still_exit_7(self):
+        for later in ("fail", self.UNREAD):
+            with self.subTest(later):
+                self.closed = []
+                self.screens = [self.UNRECOGNISED, later]
+                self.addresses = [self.RESEATING, self.ONLINE]
+                self.assertEqual(self.go()[0], EXIT_UNCONFIRMED)
+                self.assertEqual(self.closed, [])
+
+    def test_a_strike_then_a_recognised_read_is_exit_0_and_names_the_strike(self):
+        self.screens = [self.UNRECOGNISED, self.RECOGNISED]
+        self.addresses = [self.RESEATING, self.ONLINE]
+        code, out, err = self.go()
+        self.assertEqual(code, 0)
+        self.assertIn("handed over:", out)
+        self.assertIn("an earlier read said", err)
+
+    def test_no_strike_then_online_is_exit_0(self):
+        self.screens = [self.RECOGNISED]
+        self.addresses = [self.ONLINE]
+        code, out, err = self.go()
+        self.assertEqual(code, 0)
+        self.assertIn("handed over:", out)
+        self.assertNotIn("an earlier read said", err)
+
+    def test_a_strike_standing_at_the_deadline_names_the_banner(self):
+        self.screens = [self.UNRECOGNISED]
+        self.addresses = [self.RESEATING]
+        clock = iter([0, 0, 0])  # the deadline, the model window, the first read inside it; then past both
+        selfreseat.time.time = lambda: next(clock, 10 ** 6)
+        with self.assertRaises(selfreseat.Stop) as caught:
+            self.go()
+        self.assertEqual(caught.exception.code, EXIT_READBACK)
+        self.assertIn("The banner said: Claude Code does not recognise", str(caught.exception))
+        self.assertIn("left open", str(caught.exception))
+        self.assertEqual(self.closed, [])
+
 
 if __name__ == "__main__":
     unittest.main()

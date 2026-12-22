@@ -74,17 +74,59 @@ def decoded(data):
     return (data or b"").decode("utf-8", "surrogateescape")
 
 
+# Settings every call takes, ahead of its subcommand. The repos this runner reads are a seat's worktree and the repo it
+# shares a `.git/config` and `hooks/` with, both writable by the seat, and a command named there runs as the caller:
+# `core.fsmonitor` names one that every call which reads or refreshes the index runs (ls-files, status, update-index,
+# switch, diff, fetch), whether or not the index carries the fsmonitor extension; `hooks/` holds scripts git runs on its
+# own, `switch` its post-checkout one among them. No call here needs either. A `-c` on the command line outranks the
+# config files and the GIT_CONFIG_* variables. The hooks a config names have no such single switch: `config_hooks_off`.
+# A checked-out submodule has a config of its own, whose hooks `config_hooks_off` does not read. Two rules keep git from
+# running them: `GIT_OPTIONAL_LOCKS=0` (`git`), so no call refreshes a submodule's index (its `post-index-change` hook ran
+# on a branch switch), and `--no-recurse-submodules` on each fetch, which outranks every config key that says to recurse.
+# Not covered: a content filter an attributes file names, which status runs on purpose to compare a file with the index
+# (`worktreework`), and the commands a fetch reads from config (`core.sshCommand`, `remote.<name>.uploadpack`,
+# `core.alternateRefsCommand`, a credential helper).
+PINNED = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null")
+
+
+def config_hooks_off(keys, env):
+    """The variables that turn off every hook in `keys`, the NUL-separated `hook.*` names a config holds. Git 2.54 also
+    runs `hook.<name>.command` on each `hook.<name>.event`, which `core.hooksPath` does not reach (observed on `switch`,
+    `update-ref` and `fetch`). Variables and not `-c`, whose key ends at the first `=`, which a hook's name may hold.
+    They follow the ones `env` already carries, and outrank the config files."""
+    names = sorted(set(key[len("hook."):key.rindex(".")] for key in keys.split("\0") if key.count(".") >= 2))
+    if not names:
+        return {}
+    start = int(env.get("GIT_CONFIG_COUNT") or 0)
+    off = {"GIT_CONFIG_COUNT": str(start + len(names))}
+    for i, name in enumerate(names, start):
+        off["GIT_CONFIG_KEY_%d" % i] = "hook.%s.enabled" % name
+        off["GIT_CONFIG_VALUE_%d" % i] = "false"
+    return off
+
+
 def git(repo, *args, stdin=None, env=None):
-    """`git -C <repo> <args>` as a CompletedProcess with text output (`decoded`, line ends as git wrote them); a git that
-    cannot start or times out is exit 127 / 124. `stdin`: text fed to git, else none. `env`: variables set for this
-    call on top of the caller's environment, from which `local_env_vars` are dropped first."""
+    """`git -C <repo> <PINNED> <args>` as a CompletedProcess with text output (`decoded`, line ends as git wrote them); a
+    git that cannot start or times out is exit 127 / 124. `stdin`: text fed to git, else none. `env`: variables set for
+    this call on top of the caller's environment, from which `local_env_vars` are dropped first. A `git config` read
+    comes before each call, for the hooks `config_hooks_off` turns off; when it fails (a config git cannot parse), its
+    result is returned and the call does not run."""
     child = dict((k, v) for k, v in os.environ.items() if k not in local_env_vars())
     child["GIT_TERMINAL_PROMPT"] = "0"  # no tty prompt: a remote that asks for credentials is "could not fetch"
+    child["GIT_OPTIONAL_LOCKS"] = "0"  # no index refresh, a submodule's included (above PINNED)
     child.update(env or {})
+    hooks = _run(repo, ("config", "-z", "--name-only", "--get-regexp", r"^hook\."), None, child)
+    if hooks.returncode not in (0, 1):  # 1: the config names none
+        return hooks
+    child.update(config_hooks_off(hooks.stdout, child))
+    return _run(repo, args, stdin, child)
+
+
+def _run(repo, args, stdin, child):
     feed = {"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin.encode("utf-8", "surrogateescape")}
     try:
-        proc = subprocess.run(["git", "-C", repo] + list(args), capture_output=True, timeout=GIT_TIMEOUT, env=child,
-                              **feed)
+        proc = subprocess.run(["git", "-C", repo] + list(PINNED) + list(args), capture_output=True, timeout=GIT_TIMEOUT,
+                              env=child, **feed)
     except OSError as exc:
         return subprocess.CompletedProcess(args, 127, "", "could not run git: %s" % exc)
     except subprocess.TimeoutExpired:
@@ -219,7 +261,7 @@ def fetch_pr_heads(repo, remote, numbers):
     """Fetch each pull request head into `PR_NAMESPACE`; a head that cannot be fetched is skipped (the plain check
     then decides)."""
     for number in numbers:
-        git(repo, "fetch", "--quiet", remote, "+refs/pull/%d/head:%s/%d" % (number, PR_NAMESPACE, number))
+        git(repo, "fetch", "--no-recurse-submodules", "--quiet", remote, "+refs/pull/%d/head:%s/%d" % (number, PR_NAMESPACE, number))
 
 
 def drop_pr_heads(repo):
@@ -275,7 +317,8 @@ def only_copies(repo, branch, remote, pr_numbers=None):
     drop_pr_heads(repo)  # a ref a killed run left would vouch for commits no remote holds
     if git(repo, "remote", "get-url", remote).returncode != 0:
         return None, "no remote named %s to fetch" % remote  # its leftover tracking refs would vouch unfetched
-    fetched = git(repo, "fetch", "--quiet", "--prune", remote, "+refs/heads/*:refs/remotes/%s/*" % remote)
+    fetched = git(repo, "fetch", "--no-recurse-submodules", "--quiet", "--prune", remote,
+                  "+refs/heads/*:refs/remotes/%s/*" % remote)
     if fetched.returncode != 0:
         return None, "could not fetch %s: %s" % (remote, one_line(fetched.stderr, fetched.returncode))
     try:

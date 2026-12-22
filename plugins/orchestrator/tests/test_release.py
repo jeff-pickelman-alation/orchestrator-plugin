@@ -169,6 +169,23 @@ class NotesTests(unittest.TestCase):
     def notes_for(self, subject):
         return release.render_notes("1.0.1", "1.0.0", [(release.parse_subject(subject), FULL)], URL)
 
+    def test_rendering_markup_in_a_subject_is_shown_as_code(self):
+        # a subject already on main (edited in the merge dialog) cannot be rewritten: the notes show it as text
+        for sub, shown in (("fix: see [docs](https://x.example) now", "`see [docs](https://x.example) now`"),
+                           ("fix: <img src=x> gone", "`<img src=x> gone`"),
+                           ("fix: bare https://x.example/a", "`bare https://x.example/a`"),
+                           ("fix: see _www.x.example_", "`see _www.x.example_`")):
+            line = [l for l in self.notes_for(sub).splitlines() if l.startswith("- ")][0]
+            self.assertTrue(line.startswith("- " + shown + " ("), line)
+
+    def test_markup_already_inside_a_code_span_is_left_alone(self):
+        line = [l for l in self.notes_for("fix: quote `<id>` in the hint").splitlines() if l.startswith("- ")][0]
+        self.assertTrue(line.startswith("- quote `<id>` in the hint ("), line)
+
+    def test_a_subject_with_backticks_and_markup_gets_a_longer_fence(self):
+        self.assertEqual(release.as_inline_code("a `b` [c](d)"), "``a `b` [c](d)``")
+        self.assertEqual(release.as_inline_code("`a"), "`` `a ``")
+
     def test_a_mention_is_wrapped_in_inline_code(self):
         notes = self.notes_for("fix: thanks @some-user for the report")
         self.assertIn("- thanks `@some-user` for the report (", notes)
@@ -352,6 +369,22 @@ class CheckTitleTests(unittest.TestCase):
             self.assertIn("retitle", r.stderr, repr(title))
             with self.assertRaises(release.ReleaseError, msg=repr(title)):
                 release.check_title(title, "")
+
+    def test_a_title_with_rendering_markup_is_refused(self):
+        # a link, an image, an HTML tag, an autolink, a bare URL, www
+        for title in ("fix: see [docs](x)", "fix: ![i](x)", "fix: <img src=x>", "fix: <https://x.example>",
+                      "fix: visit https://x.example", "fix: visit www.x.example", "fix: a </b>",
+                      "fix: see _www.x.example_"):
+            r = cli("check-title", "--title", title)
+            self.assertEqual((r.returncode, r.stdout.strip()), (1, ""), repr(title))
+            self.assertIn("markup", r.stderr, repr(title))
+            with self.assertRaises(release.ReleaseError, msg=repr(title)):
+                release.check_title(title, "")
+
+    def test_plain_brackets_and_comparisons_stay_allowed(self):
+        for title in ("fix: handle [x] and x < 3", "fix: a -> b", "fix: keep the [scope] in x <= 3", "fix: accept ssh:// remotes"):
+            r = cli("check-title", "--title", title)
+            self.assertEqual((r.returncode, r.stdout.strip()), (0, "patch"), title + r.stderr)
 
     def test_the_audits_title_is_refused(self):
         r = cli("check-title", "--title", "fix: x $(touch /nonexistent/pwn) `id`")
