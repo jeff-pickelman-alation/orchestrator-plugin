@@ -128,6 +128,9 @@ completed around it**.
    bare name names whoever holds it now (it can pass to a later session or be shared by two); a ref pins the session
    that wrote the address, and a stale one errors instead of reaching someone else. The name changes when the
    orchestrator is replaced, so an address read earlier can point at a closed session.
+   **Before the send, read your own footer's permission mode** where the backend can read your own screen, and name it in
+   your report and your closing reply: a send across two modes may be held (step 1). `orch-check-in` does the comparing
+   with the orchestrator's. Never change the mode yourself.
 3. **If the send fails, re-read the address and retry once.** If it fails again, leave the item where it is and stop:
    the orchestrator lists the inbox at every boundary and boot, so the item is processed when it comes back. Never
    move, rename or delete an inbox item yourself; only the orchestrator's `claim` and `done` move items.

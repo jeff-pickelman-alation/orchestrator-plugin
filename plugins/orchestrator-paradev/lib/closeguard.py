@@ -627,6 +627,18 @@ def setup_screen_reason(text):
     return None
 
 
+def attached_of(data):
+    """{terminal id: the raw `attached` value} of a `terminals list` JSON."""
+    rows = data.get("sessions") if isinstance(data, dict) else None
+    return dict((s.get("terminalId"), s.get("attached")) for s in rows or [] if isinstance(s, dict))
+
+
+def attached_reason(value):
+    """None when a listing's `attached` value says nobody has the terminal on screen: only the literal false. Missing,
+    null or any other value fails closed."""
+    return None if value is False else "the listing shows it attached (%s): someone has it on screen" % json.dumps(value)
+
+
 def _setup_rule(tid, wid, owned_, live):
     """None when the archive of `wid` may close its setup terminal `tid`, PENDING when every fact but the samples and
     the screen allows (they are taken last, right before the close), else why not. Every fact is the host's or the
@@ -655,9 +667,9 @@ def _setup_rule(tid, wid, owned_, live):
     if abs(gap) > CREATE_GAP_MS:
         return "it was started %.1f s %s the workspace was created (bound %d s), so the create did not start it" % (
             abs(gap) / 1000.0, "after" if gap > 0 else "before", CREATE_GAP_MS // 1000)
-    attached = (facts.attached or {}).get(tid)
-    if attached is not False:  # only the literal false: missing, null or any other value fails closed
-        return "the listing shows it attached (%s): someone has it on screen" % json.dumps(attached)
+    why = attached_reason((facts.attached or {}).get(tid))
+    if why:
+        return why
     if facts.others is None:
         return "the other records folders were not searched for it"
     if facts.others:

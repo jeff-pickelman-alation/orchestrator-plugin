@@ -685,6 +685,82 @@ class RunnerTests(RepoCase):
         self.assertEqual(proc.stdout.encode("utf-8", "surrogateescape"), b"caf\xe9\r\n")
 
 
+class SubmoduleTests(RepoCase):
+    """A checked-out submodule has a git config of its own, whose hooks no `-c` of the outer call turns off: no call may
+    reach into one. Each test shows first that git itself does, in the same shape."""
+
+    def setUp(self):
+        RepoCase.setUp(self)
+        patcher = mock.patch.dict(os.environ, {"GIT_ALLOW_PROTOCOL": "file", "GIT_CONFIG_GLOBAL": os.devnull,
+                                               "GIT_CONFIG_SYSTEM": os.devnull})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.source = os.path.join(self.tmp, "sub-source")
+        subprocess.run(["git", "init", "-q", "-b", "main", self.source], check=True)
+        self.commit(self.source, "f")
+        git(self.work, "submodule", "add", "-q", self.source, "s")
+        git(self.work, "commit", "-q", "-m", "a submodule")
+        git(self.work, "push", "-q", "origin", "main")
+        self.sub = os.path.join(self.work, "s")
+
+    def sub_ref(self):
+        return git(self.sub, "rev-parse", "refs/remotes/origin/main")
+
+    def test_no_fetch_enters_a_submodule(self):
+        """From a worktree's folder, where git recurses; from the git dir, which the archive passes, it never does."""
+        git(self.work, "config", "fetch.recurseSubmodules", "true")
+        self.commit(self.source, "g")
+        git(self.remote, "update-ref", "refs/pull/%d/head" % 7, "refs/heads/main")
+        old = self.sub_ref()
+        self.assertEqual(branchdelete.only_copies(self.work, "main", "origin")[1], None)
+        self.assertEqual(self.sub_ref(), old)
+        branchdelete.fetch_pr_heads(self.work, "origin", [7])
+        self.assertNotEqual(git(self.work, "for-each-ref", branchdelete.PR_NAMESPACE), "")
+        self.assertEqual(self.sub_ref(), old)
+        git(self.work, "fetch", "-q", "origin")  # the control: the same fetch without the flag
+        self.assertNotEqual(self.sub_ref(), old)
+
+    def test_every_git_call_gets_optional_locks_off(self):
+        """On any git: the real hook test below skips where git runs no config-named hook, so this one holds the pin."""
+        seen = []
+        real = subprocess.run
+
+        def spy(cmd, **kwargs):
+            if cmd[:3] == ["git", "-C", self.work]:  # not `local_env_vars`'s own call, made once with the caller's environment
+                seen.append(kwargs.get("env") or {})
+            return real(cmd, **kwargs)
+        with mock.patch.object(branchdelete.subprocess, "run", spy), \
+                mock.patch.dict(os.environ, {"GIT_OPTIONAL_LOCKS": "1"}):
+            branchdelete.git(self.work, "status", "--porcelain")
+        self.assertGreaterEqual(len(seen), 2)  # the config read and the call
+        self.assertEqual([env.get("GIT_OPTIONAL_LOCKS") for env in seen], ["0"] * len(seen))
+
+    def test_the_switch_back_after_a_refused_delete_runs_no_hook_of_a_submodule(self):
+        ran = os.path.join(self.tmp, "hook-ran")
+        git(self.sub, "config", "hook.planted.event", "post-index-change")
+        git(self.sub, "config", "hook.planted.command", "touch '%s'" % ran)
+        git(self.work, "switch", "-q", "-c", "feat")
+        git(self.work, "worktree", "add", "-q", "-f", os.path.join(self.tmp, "second"), "feat")  # so `branch -D` refuses
+
+        def fires(call, stamp):
+            """True when `call` ran the hook over a submodule file whose time, and not its content, changed."""
+            if os.path.exists(ran):
+                os.remove(ran)
+            os.utime(os.path.join(self.sub, "f"), (stamp, stamp))
+            call()
+            return os.path.exists(ran)
+
+        def switch():
+            git(self.work, "switch", "--ignore-other-worktrees", "feat")  # with -q it lists no change and reads none
+
+        if not any(fires(switch, 1000 + n) for n in range(5)):
+            self.skipTest("this git runs no hook a config names")
+        for n in range(5):
+            self.assertFalse(fires(lambda: self.assertIn("feat", branchdelete.delete(self.work, "feat", self.work)),
+                                   2000 + n))
+            self.assertEqual(branchdelete.current_branch(self.work), "feat")
+
+
 class PrLookupTests(unittest.TestCase):
     def fake(self, stdout="", code=0, raises=None):
         calls = []

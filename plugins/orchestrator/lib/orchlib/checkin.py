@@ -16,8 +16,8 @@ import sys
 import tempfile
 import time
 
-from orchlib import (activation, address, config, ghrun, inbox, private, procs, prwatchstate, roster, seatreg,
-                     seatwait, sessionstate)
+from orchlib import (activation, address, config, contextseam, ghrun, inbox, private, procs, prwatchstate, roster,
+                     seatreg, seatwait, sessionstate)
 
 PROC_ROOT = "/proc"
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
@@ -40,6 +40,7 @@ _ITEM_FAIL = re.compile(r"^PR \S+#\d+ (GH-FAIL|PARSE-FAIL)\s*(.*)$")
 _HEX = re.compile(r"^[0-9a-f]{7,40}$")
 _SHA = re.compile(r"^[0-9a-f]{4,40}$")
 _AGENT = re.compile(r"\bagent=(\S+)")
+_MODE = re.compile(r"[A-Za-z]{1,30}")
 _SESSION_KINDS = ("alive", "alive-unshown", "no-session", "unknown")
 
 
@@ -189,6 +190,52 @@ def activity_of(st, now):
     out["idle_since"] = turn_at
     out["text"] = "idle %s" % _age(now - turn_at)
     return out
+
+
+# ---- the permission mode -----------------------------------------------------------------------------------------
+
+WIDE_TAIL_BYTES = 8 << 20  # a long turn can add over 1 MiB of tool output after the last record (1 of 80 measured)
+
+
+def mode_of(transcript):
+    """The last permission mode the transcript's tail records, or None (unknown). Only a parsed top-level record
+    counts, so text that quotes one does not; the session can write its own transcript, so only one short word does.
+    Only a regular file is read (an open of a FIFO would block); a tail with no record is followed by one wider tail."""
+    if not isinstance(transcript, str) or not transcript or not os.path.isfile(transcript):
+        return None
+    for nbytes in (contextseam.TAIL_BYTES, WIDE_TAIL_BYTES):
+        try:
+            lines = contextseam.tail_lines(transcript, nbytes)
+        except (OSError, ValueError):
+            return None
+        found, mode = _last_mode(lines)
+        if found:
+            return mode
+    return None
+
+
+def _last_mode(lines):
+    """(True, mode or None) for the last permission-mode record in `lines`, else (False, None)."""
+    for line in reversed(lines):
+        if "permission-mode" not in line:
+            continue
+        try:
+            entry = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(entry, dict) and entry.get("type") == "permission-mode":
+            mode = entry.get("permissionMode")
+            return True, (mode if isinstance(mode, str) and _MODE.fullmatch(mode) else None)
+    return False, None
+
+
+def orchestrator_mode(records, states):
+    """The mode of the session the address names, or None: no address, no session on it, or no state file for it."""
+    try:
+        session = (address.read(records) or {}).get("session")
+    except (address.BadInput, OSError, ValueError):
+        return None
+    return next((mode_of(st.get("transcript_path")) for st in states if session and st.get("session") == session), None)
 
 
 # ---- the inbox ---------------------------------------------------------------------------------------------------
@@ -393,7 +440,7 @@ def waiting_since(records):
 
 
 def build_seat(row, records, states_choice, snap, reports, io, prior_identities, now, limits, marker_ok=True,
-               waiting=None, candidate_terminals=()):
+               waiting=None, candidate_terminals=(), modes=None):
     long_s, idle_s, quiet_s = limits
     name = _clean(row["name"], 64)
     st, status, n = states_choice
@@ -480,6 +527,12 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
         flags.append("local-unknown")
     elif local_kind == "detached":
         flags.append("local-detached")
+    # messages between two sessions in different modes may be held for approval; an unread side is unknown, never a flag
+    mode_text = None
+    if modes is not None and (None in modes or modes[0] != modes[1]):
+        mode_text = "mode=%s orchestrator=%s" % tuple(mode or "unknown" for mode in modes)
+        if None not in modes:
+            flags.append("mode-differs")
     flags = sorted(set(flags))
 
     parts = [name, "activity=" + act["text"]]
@@ -487,6 +540,8 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
     if bg or crons:
         parts.append("bg=%d crons=%d" % (bg or 0, crons or 0))
     parts += ["proc=" + proc_text, "session=" + session, "report=" + report_text]
+    if mode_text:
+        parts.append(mode_text)
     if waiting is not None:  # outside the key: its age changes every run
         parts.append("partner=waiting " + _age(now - waiting))
     parts.append(run["text"])
@@ -518,6 +573,8 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
     key = {"a": act["kind"], "e": act.get("error"), "bg": bg or 0, "cr": crons or 0, "s": session_kind,
            "p": proc_enum, "r": report_name, "m": list(moved) if moved else None, "mk": marker_ok, "run": run["kind"] + ":" +
            ",".join(run["key"]) if run["kind"] == "ok" else run["kind"], "l": local_kind, "f": flags}
+    if mode_text:  # only when printed: a change on both sides at once is not news
+        key["mode"] = mode_text
     return {"id": row["name"], "kind": "seat", "name": row["name"], "lines": lines, "flags": flags,
             "key": json.dumps(key, sort_keys=True), "identities": run["identities"],
             "log": "%s infra=%d misc=%d" % (name, run["infra"], run["misc"])}
@@ -741,13 +798,17 @@ def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes,
         ios = [f.result() for f in seat_futures]
         prs = [f.result() for f in pr_futures]
 
+    own_mode = orchestrator_mode(records, states)
     seat_rows = {}
     detached = {}
     for seat, choice, io in zip(ros.seats, choices, ios):
         prior = prior_detached.get(seat["name"])
         prior = [i for i in prior if isinstance(i, list) and len(i) == 2] if isinstance(prior, list) else []
+        st = choice[0]
+        modes = (mode_of(st.get("transcript_path")), own_mode) if st and st.get("event") != "end" else None
         row = build_seat(seat, records, choice, snap, reports, io, prior, now, limits, marked.get(seat["name"], False),
-                         waits.get(seat.get("from")), terminals_of(states, seat) if choice[1] == "ambiguous" else ())
+                         waits.get(seat.get("from")), terminals_of(states, seat) if choice[1] == "ambiguous" else (),
+                         modes)
         seat_rows[seat["name"]] = row
         detached[seat["name"]] = row["identities"]
 

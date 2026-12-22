@@ -45,9 +45,12 @@ archive itself on an older CLI:
    - two process samples at least a second apart each find exactly one shell, started with the terminal, in the
      worktree, holding its tty's foreground, with no child and nothing else on its tty, and the same shell with
      unchanged CPU time in both: a setup script, or anything started from that shell, still running refuses;
-   - its screen ends at the prompt the setup command was typed after: text typed at that prompt and not sent refuses.
+   - its screen ends at the prompt the setup command was typed after: text typed at that prompt and not sent refuses;
+   - all but the rows, the other folders and the screen is read a second time right before the close: no live chat, the
+     same idle shell with unchanged CPU time, then, last, the terminal still the only live one and `attached` still
+     `false`. A change, or a read that fails, refuses with nothing closed.
 
-   What it cannot see: a key typed in the last second before the close, a command that already finished in that
+   What it cannot see: a key typed, or the terminal opened in the app, between that last listing and the close, a command that already finished in that
    shell (its output and the shell's own state go with the terminal; files it wrote stay in the worktree, which the
    work check reads), and a process that left the shell's session and tty. A row with no `setup_terminal=` (written
    before this field, or by a create that listed no setup terminal) keeps the refusal. On a `closed` address the

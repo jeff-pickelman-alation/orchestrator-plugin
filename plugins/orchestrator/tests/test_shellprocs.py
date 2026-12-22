@@ -263,6 +263,57 @@ class TakeTests(unittest.TestCase):
         self.assertEqual(s.cwd, "/wt/probe/sub")
         self.assertFalse(any(c[:5] == ["lsof", "-b", "-w", "-a", "-p"] for c in call.cmds))
 
+    def test_a_session_leader_on_an_agents_tty_is_left_out_only_when_asked(self):
+        """The seat's own shell starts in the second the setup shell does, in the same folder."""
+        seat = SHELL.replace("55090", "55190").replace("ttys045", "ttys046")
+        agent = seat.replace("55190    79262", "55191    55190").replace("Ss+", "S+ ").replace("/bin/zsh", "claude")
+        rows = ps_text(SHELL, seat, agent)
+        call = FakeCall(self.outputs(ps=(0, rows)))
+        s = shellprocs.take(call, CREATED, GAP, own_pid=OWN, proc_dir="/nonexistent-proc", skip_agents=True)
+        self.assertEqual(shellprocs.idle_reason(s, CREATED, GAP, "/wt/probe")[0].pid, 55090)
+        self.assertIn("2 session-leading", shellprocs.idle_reason(self.take(call), CREATED, GAP, "/wt/probe")[1])
+
+
+class AgentTtyTests(unittest.TestCase):
+    """`agent_tty`: the one Claude process with its cwd in the worktree and its tty's foreground; anything else is none."""
+
+    AGENT = "60001    60000 60001 60001 S+   ttys050    0:09.00 Mon Dec 21 20:09:27 2026     claude"
+    OTHER = "60011    60010 60011 60011 S+   ttys051    0:09.00 Mon Dec 21 20:09:27 2026     /opt/bin/claude"
+
+    def find(self, *rows, cwds=None, own=OWN, worktree="/a/b", ps=0):
+        cwds = {60001: "/a/b/src", 60011: "/a/bc"} if cwds is None else cwds
+        text = "".join("p%d\nfcwd\nn%s\n" % kv for kv in cwds.items())
+        self.call = FakeCall({("env", "LC_ALL=C", "TZ=UTC", "ps", "-U"): (ps, ps_text(*rows)), ("lsof",): (0, text)})
+        return shellprocs.agent_tty(self.call, worktree, own_pid=own, proc_dir="/nonexistent-proc")
+
+    def test_the_one_in_the_worktree_is_found_beside_one_in_a_sibling_folder(self):
+        self.assertEqual(self.find(self.AGENT, self.OTHER), ("ttys050", None))
+        self.assertNotIn("-E", [arg for cmd in self.call.cmds for arg in cmd])  # no process's environment is read
+
+    def test_none_and_two_refuse(self):
+        self.assertIn("0 Claude processes", self.find()[1])
+        self.assertIn("0 Claude processes", self.find(self.OTHER)[1])
+        both = {60001: "/a/b", 60011: "/a/b"}
+        self.assertEqual(self.find(self.AGENT, self.OTHER, cwds=both)[0], None)
+        self.assertIn("2 Claude processes", self.find(self.AGENT, self.OTHER, cwds=both)[1])
+
+    def test_a_background_job_or_one_with_no_tty_is_no_candidate(self):
+        self.assertIn("0 Claude", self.find(self.AGENT.replace("60001 60001 S+", "60001 60000 S "))[1])
+        self.assertIn("0 Claude", self.find(self.AGENT.replace("ttys050", "??     "))[1])
+
+    def test_an_unread_cwd_of_any_candidate_refuses(self):
+        self.assertIn("cwd of Claude process 60011", self.find(self.AGENT, self.OTHER, cwds={60001: "/a/b"})[1])
+
+    def test_the_callers_own_terminal_refuses(self):
+        agent = self.AGENT.replace("ttys050", "ttys001")  # OWN_ROW's tty
+        self.assertIn("this command's own terminal", self.find(agent)[1])
+
+    def test_a_process_table_that_failed_or_is_not_whole_refuses(self):
+        self.assertIn("could not be read", self.find(self.AGENT, ps=1)[1])
+        self.assertIn("read whole", self.find(self.AGENT, "garbage row")[1])
+        self.assertIn("read whole", self.find(self.AGENT, own=999)[1])
+        self.assertIn("no worktree", self.find(self.AGENT, worktree=None)[1])
+
 
 if __name__ == "__main__":
     unittest.main()

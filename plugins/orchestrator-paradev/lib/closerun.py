@@ -433,7 +433,8 @@ BRANCH_NONE = "branch: none: a session workspace has no project branch (its repo
 def act_archive(call, target, owned, live, rows, verdict):
     wid = target["id"]
     if verdict.closes:
-        close_route_terminals(call, wid, verdict.closes, (live.workspaces.get(wid) or {}).get("path"), verdict.route)
+        close_route_terminals(call, wid, verdict.closes, (live.workspaces.get(wid) or {}).get("path"), verdict.route,
+                              live.setup)
     closed = owned.state == "closed"
     clear = closeguard.clear_tags_cmd(wid)
     entry = live.workspaces.get(wid) or {}
@@ -599,13 +600,19 @@ AFTER_CLOSE = {
 }
 
 
-def close_route_terminals(call, wid, tids, path, route):
-    """Close each terminal the judge named for `route` before the archive runs, then read the workspace again: the
+def close_route_terminals(call, wid, tids, path, route, setup=None):
+    """Close each terminal the judge named for `route` before the archive runs, then read the workspace again (on the
+    setup route also right before the close, `setup_changed` on the judged facts `setup`): the
     launch route must list no terminal, the setup route no live one, and the worktree must still hold no work (an
     agent can write as it ends). Anything else is a Stop, and the archive does not run; a Stop once a terminal is
     closed names the route left (AFTER_CLOSE)."""
     after = ": %s was not archived" % wid + AFTER_CLOSE[route].format(w=wid)
     panes = closeguard.Live(panes=closeguard.listed_panes(paradevws.panes_listing(wid)))
+    if route == "setup":  # after the pane listing, so nothing but the close follows it
+        why = setup_changed(call, wid, tids[0], setup)
+        if why:
+            raise Stop(EXIT_REFUSED, "the setup terminal %s was not closed: %s. %s was not archived: run orch-close "
+                                     "--archive %s again once nothing in it is in use" % (tids[0], why, wid, wid))
     for n, tid in enumerate(tids):
         close_one(call, wid, tid, pane_showing(panes, tid), after if n else ": %s was not archived" % wid)
     try:
@@ -652,9 +659,7 @@ def setup_others(call, records, tid):
 def setup_facts(call, records, tid, entry, listed):
     """The `closeguard.SetupFacts` of an online archive whose workspace lists `tid`, the setup terminal a row records.
     `listed` is the terminal listing the gather already read; the samples and the screen stay PENDING."""
-    rows = listed.get("sessions") if isinstance(listed, dict) else None
-    attached = dict((s.get("terminalId"), s.get("attached")) for s in rows or [] if isinstance(s, dict))
-    return closeguard.SetupFacts(listing=closeguard.listed_terminals_of(listed), attached=attached,
+    return closeguard.SetupFacts(listing=closeguard.listed_terminals_of(listed), attached=closeguard.attached_of(listed),
                                  created=closeguard.parse_created(entry.get("created")), worktree=entry.get("path"),
                                  others=setup_others(call, records, tid))
 
@@ -686,6 +691,34 @@ def setup_samples(call, facts, tid, wid, sleep=time.sleep):
     sleep(max(0.0, closeguard.SETUP_SAMPLE_GAP - (time.monotonic() - facts.first.at)) + 0.05)
     facts.second = take_sample(call, created)
     facts.screen = screen_text(wid, tid)
+
+
+def setup_changed(call, wid, tid, facts):
+    """None when the facts the judge allowed the close of the setup terminal `tid` on still hold right before it, else what
+    changed: a chat live, the shell busy or another one, another terminal live, or the terminal on someone's screen. The
+    terminal listing comes last, since `attached` turns with one click. A read that fails is a change, but for a host
+    with no chat runtime, which has no chat (`live_chats`)."""
+    created = facts.listing[tid]["created"]
+    try:
+        chats = live_chats(wid, False)
+        if chats:
+            return "%s is live now" % closeguard.chat_label(sorted(chats)[0], chats[sorted(chats)[0]])
+        judged = shellprocs.idle_reason(facts.second, created, closeguard.CREATE_GAP_MS, facts.worktree)[0]
+        shell, why = shellprocs.idle_reason(take_sample(call, created), created, closeguard.CREATE_GAP_MS, facts.worktree)
+        why = why or shellprocs.same_idle(judged, shell)
+        if why:
+            return why
+        listed = paradevws.terminals_list(wid)
+    except Stop as stop:
+        return flat(stop)
+    now = closeguard.listed_terminals_of(listed)
+    if now is None:
+        return "the terminal listing could not be read"
+    live = dict((t, v["created"]) for t, v in now.items() if not v["exited"])
+    if live != {tid: created}:
+        return "the workspace's live terminals changed (now: %s)" % (
+            ", ".join(closeguard.shown_id(t) for t in sorted(live)) or "none")
+    return closeguard.attached_reason(closeguard.attached_of(listed).get(tid))
 
 
 def setup_close_way(wid, tid):

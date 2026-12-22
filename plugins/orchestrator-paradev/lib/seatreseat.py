@@ -2,8 +2,9 @@
 one process that prints only verdict lines. The command (`bin/orch-seat-reseat`) holds the usage text, the argument
 parsing and the exit; `run` takes the parsed options and raises `paradevws.Stop` with the exit code.
 
-The order is the contract (the command's docstring has the exit table): the gate reads only, so a refusal leaves
-nothing launched; the successor's id is on the roster row before anything waits on it, so a run cut off mid-way
+The order is the contract (the command's docstring has the exit table): the gate launches, closes and writes nothing (a
+read that lost the input box makes it change the size of the seat's terminal and put it back, `full_read`), so a refusal
+leaves nothing launched; the successor's id is on the roster row before anything waits on it, so a run cut off mid-way
 leaves a record; and the predecessor is closed only after the successor read back and the gate's judgement holds on a
 fresh read of the predecessor's screen.
 """
@@ -22,7 +23,9 @@ import closeguard
 import launcher
 import paradevws
 import privatefs
+import redraw
 import screens
+import shellprocs
 from paradevws import Stop
 
 EXIT_BAD = 2
@@ -36,6 +39,8 @@ COMMANDS = ("superset", "orch-inbox", "orch-roster", "orch-continuation-lint")
 CALL_TIMEOUT = 30
 LANDED_POLL = 3.0
 RETRY_POLL = 0.5
+REDRAW_POLL = 0.5
+REDRAW_WAIT = 5.0  # how long a terminal made to draw again may take to show a settled screen
 ROW_TEXT_MAX = 200
 BANNER_MAX = 120
 SEAT_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
@@ -89,6 +94,8 @@ class Ctx(object):
         self.old_dispatched = None
         self.pane = None  # the pane showing the predecessor, resolved right before the pre-close read
         self.closed = False  # the predecessor is closed: past that, a failure is a follow-up (exit 7)
+        self.redraw = None  # what came of the one redraw a run asks for (`full_read`), a clause for `focus_hint`
+        self.redrawn = False  # that redraw brought the input box back
         self.model_readback = False  # the model check deferred to the successor's banner (`launcher.readback_model`)
 
     def call(self, cmd, timeout=CALL_TIMEOUT, failed=EXIT_REFUSED):
@@ -258,9 +265,8 @@ def fence(sessions, own, ignored, setup=None):
     """Refuse (Stop 3) when the workspace holds a live terminal other than the row's, unless the orchestrator named it
     with --ignore-terminal after looking: a successor an earlier run or a by-hand re-seat started looks exactly like
     an owner's shell (a pane's `agent` field does not tell them apart), so nothing is classified. The row's own
-    `setup_terminal=` (`setup`) is passed too: the create started it with the workspace, before any session, so it is
-    no successor, and the fence closes nothing either way. The row's terminal gone or exited refuses too: there is
-    nothing to re-seat."""
+    `setup_terminal=` (`setup`) is left to `setup_shell`, which passes it only while its shell sits idle: a session can
+    be started in it by hand. The row's terminal gone or exited refuses too: there is nothing to re-seat."""
     mine = sessions.get(own)
     if mine is None or mine.get("exited"):
         raise Stop(EXIT_REFUSED, "the row's terminal %s is %s: nothing to re-seat. Fix the row (orch-roster) or start "
@@ -274,9 +280,46 @@ def fence(sessions, own, ignored, setup=None):
                                  "for one you know is not a Claude session for this seat" % listed)
 
 
+def setup_shell(ctx, setup, entry, before=None):
+    """One look at the row's setup terminal `setup` (`entry`: its row of the terminal listing), which the fence passes
+    only as what the create left: no agent on a pane showing it, and its shell idle at its prompt with nothing running
+    (`shellprocs.idle_reason`). The seat's own shell, started in the same second, is told apart by the Claude process on
+    its tty (`skip_agents`). Returns (the shell, when it was sampled). `before` is what an earlier look returned: this one
+    then samples at least `closeguard.SETUP_SAMPLE_GAP` later and must find the same shell with the same CPU time.
+    Anything else refuses (Stop 3) as any other live terminal does."""
+    def look():
+        if any(pane.get("agent") for pane in paradevws.listed_panes(paradevws.panes_listing(ctx.workspace))
+               if pane["terminalId"] == setup):
+            return None, None, "a pane showing it lists an agent"
+        listed = closeguard.listed_terminals_of({"sessions": [entry]})
+        if listed is None:
+            return None, None, "the terminal listing gives it no createdAt"
+        if before is not None:
+            time.sleep(max(0.0, closeguard.SETUP_SAMPLE_GAP - (time.monotonic() - before[1])))
+        born = listed[setup]["created"]
+        sample = shellprocs.take(ctx.call, born, closeguard.CREATE_GAP_MS, skip_agents=True)
+        shell, why = shellprocs.idle_reason(sample, born, closeguard.CREATE_GAP_MS, worktree_of(ctx))
+        return shell, sample.at, why or (shellprocs.same_idle(before[0], shell) if before is not None else None)
+
+    try:
+        shell, at, why = look()
+    except Stop as stop:
+        why = str(stop)
+    if why:
+        raise Stop(EXIT_REFUSED, "the gate: the workspace holds the setup terminal of its create (%s), and it is not "
+                                 "proven idle with no session in it: %s. Look, and pass --ignore-terminal %s only if it "
+                                 "is not a Claude session for this seat" % (setup, why, setup))
+    return shell, at
+
+
+def worktree_of(ctx):
+    """The host's folder of the seat's workspace, or None."""
+    return paradevws.find(paradevws.entries(CALL_TIMEOUT), ctx.workspace).get("worktreePath")
+
+
 class RulesLost(Stop):
-    """The read lost the input box's rules. `gate` adds the pane to focus; the pre-close read adds nothing, since its
-    exit-6 line already names both close commands."""
+    """The read lost the input box's rules. `gate_judge` adds what brings them back; the pre-close read adds nothing,
+    since its exit-6 line already names both close commands."""
 
 
 class Judged(object):
@@ -314,6 +357,11 @@ def judge(ctx, text, where):
                 raise RulesLost(EXIT_REFUSED, "the gate (%s): %s (%s)" % (where, screens.RULES_LOST,
                                                                            screens.box_rows_seen(lines)))
             return judge_lost(ctx, lines, where)
+        if screens.box_lost(lines):  # the row's text may be a draft or a suggestion: unread, so never printed
+            raise RulesLost(EXIT_REFUSED, "the gate (%s): %s, and %s, which a read with no rules cannot judge%s" % (
+                where, screens.RULES_LOST, "its last `❯` row holds text" if any(l.startswith("❯") for l in lines)
+                else "it holds no `❯` row",
+                "" if ctx.opts.accept_rules_missing is None else "; --accept-rules-missing does not pass such a read"))
         raise Stop(EXIT_REFUSED, "the gate (%s): the screen does not end idle at the input box (%s)" % (where, why))
     done, why = screens.done_tail(lines, top, recap=True)
     last = screens.last_bullet(lines, top)
@@ -375,27 +423,27 @@ def judge_lost(ctx, lines, where):
 
 
 def focus_hint(ctx):
-    """The remedy for a read that lost the input box's rules: focus the pane `panes list` shows for the row's
-    terminal, looked up now because a hand-kept `pane=` on the row goes stale when the pane is replaced. A stale
-    `pane=` gets the `orch-roster set` line that refreshes it, printed and not run: the gate writes nothing. Focusing
-    is not known to refresh a hidden terminal's buffer, and a session resumed after an app restart can leave a pane that
-    never regains the rules, so the hint also says what to do when focusing does not help."""
-    then = ("; if a focused run still refuses, read the focused pane again (superset terminals read): a session "
-            "resumed after an app restart can leave a pane whose read never regains the rules, focused or not, so pass "
-            "--accept-rules-missing \"<why>\" only if that focused read shows the seat stopped on its continuation with "
-            "an empty prompt row, else hold and tell your partner")
+    """The remedy for a read that lost the input box's rules: what the gate's own redraw did, then the change of size the
+    app makes when it shows the terminal. The pane is the one `panes list` shows for the row's terminal, looked up now
+    because a hand-kept `pane=` on the row goes stale when the pane is replaced; a stale one gets the `orch-roster set`
+    line that refreshes it, printed and not run: the gate writes nothing. Focusing the pane picks its tab and is no
+    remedy by itself: a pane that is not on screen changes no size."""
+    done = "%s. " % ctx.redraw if ctx.redraw else ""
+    then = (" and show the workspace in the app, with that pane in view: the terminal then changes size and Claude Code "
+            "draws its whole screen again. Then run again%s; if that run still refuses, read the pane (superset terminals "
+            "read), and pass --accept-rules-missing \"<why>\" only if it shows the seat stopped on its continuation with an "
+            "empty prompt row, else hold and tell your partner")
     try:
         listing = paradevws.panes_listing(ctx.workspace)
     except Stop as stop:
-        return "focus the pane and run again (the pane listing failed: %s)%s" % (stop, then)
+        return "%sfocus the pane%s" % (done, then % (" (the pane listing failed: %s)" % stop))
     pane, remedy = focus_remedy(listing, ctx)
     if pane is None:
-        return "no main-area pane shows %s: %s, then run again%s" % (ctx.predecessor, remedy, then)
-    hint = "%s, then run again" % remedy
+        return "%sno main-area pane shows %s: %s%s" % (done, ctx.predecessor, remedy, then % "")
     held = ctx.row.get("pane")
-    if held and held not in (pane, NO_PANE):
-        hint += "; the row's pane=%s is stale: %s" % (held, quoted(ctx.roster_cmd("pane=%s" % pane)))
-    return hint + then
+    stale = ("; the row's pane=%s is stale: %s" % (held, quoted(ctx.roster_cmd("pane=%s" % pane)))
+             if held and held not in (pane, NO_PANE) else "")
+    return "%s%s%s" % (done, remedy, then % "" + stale)
 
 
 def focus_remedy(listing, ctx):
@@ -413,12 +461,51 @@ def focus_remedy(listing, ctx):
     return pane, remedy
 
 
-def gate_judge(ctx, read, where):
-    """`judge` on a fresh read; a rules-missing refusal gets the pane to focus."""
+def full_read(ctx, read):
+    """Once per run: make the seat's terminal draw its whole screen again (`redraw.nudge`: its size changes and is put
+    back; no key is sent) and return the settled screen, or None when that could not be asked for. The tty is the one
+    whose Claude process runs in the seat's worktree (`shellprocs.agent_tty`), and `nudge` checks its size against the
+    host's read. Settled is two equal reads that hold the box, or the last read when `REDRAW_WAIT` is over, which the
+    caller judges like any other."""
     try:
-        return judge(ctx, read(ctx.predecessor), where)
-    except RulesLost as stop:
-        raise Stop(EXIT_REFUSED, "%s; %s" % (stop, focus_hint(ctx)))
+        tty, why = shellprocs.agent_tty(ctx.call, worktree_of(ctx))
+        if not why:
+            rows, cols = paradevws.read_screen(ctx.workspace, ctx.predecessor, CALL_TIMEOUT)[1:]
+            why = redraw.nudge(tty, rows, cols)
+    except Stop as stop:
+        why = str(stop)
+    if why:
+        ctx.redraw = "the gate could not make the terminal draw its screen again: %s" % why
+        return None
+    deadline = time.monotonic() + REDRAW_WAIT
+    text = None
+    while True:
+        time.sleep(REDRAW_POLL)
+        last, text = text, read(ctx.predecessor)
+        ctx.redrawn = not screens.box_lost(screens.lines_of(text))
+        if ctx.redrawn and text == last or time.monotonic() >= deadline:
+            break
+    ctx.redraw = "the gate changed the terminal's size and back, and %s" % (
+        "the input box came back" if ctx.redrawn else "the read still holds no input box")
+    return text
+
+
+def gate_judge(ctx, read, where):
+    """(`judge` on a fresh read, when that read was taken). A read that lost the input box is first drawn again, once per
+    run, and the redrawn read is the one judged. A refusal of a read that is still lost gets the remedy, whatever its
+    reason: with no rule a cut footer row can read as a running turn. With --accept-rules-missing only the refusal that
+    names the lost rules gets it."""
+    text = read(ctx.predecessor)
+    if ctx.redraw is None and screens.box_lost(screens.lines_of(text)):
+        text = full_read(ctx, read) or text
+    at = time.monotonic()
+    try:
+        return judge(ctx, text, where), at
+    except Stop as stop:
+        if isinstance(stop, RulesLost) or (ctx.opts.accept_rules_missing is None
+                                           and screens.box_lost(screens.lines_of(text))):
+            raise Stop(EXIT_REFUSED, "%s; %s" % (stop, focus_hint(ctx)))
+        raise
 
 
 def pane_states(ctx):
@@ -474,7 +561,8 @@ def same_turn(first, second):
 
 
 def gate(ctx, read):
-    """Lock, unfinished run, token, the no-seat-work declaration, lint, fence, first read, model check, second read.
+    """Lock, unfinished run, token, the no-seat-work declaration, lint, fence, first read, model check, second read, the
+    setup terminal's second look (`setup_shell`: a session started there while the gate ran refuses).
     Returns (the second read's Judged, the lint's WARN lines, the model-check line). `read(tid)` reads a screen."""
     opts = ctx.opts
     check_unfinished(ctx)
@@ -487,15 +575,19 @@ def gate(ctx, read):
         sessions = paradevws.sessions(ctx.workspace)
     except Stop as stop:
         raise Stop(EXIT_REFUSED, "the gate: %s" % stop)
-    fence(sessions, ctx.predecessor, set(opts.ignore_terminal or []), ctx.row.get("setup_terminal"))
+    ignored, setup = set(opts.ignore_terminal or []), ctx.row.get("setup_terminal")
+    fence(sessions, ctx.predecessor, ignored, setup)
+    entry = sessions.get(setup)
+    judged_setup = entry is not None and setup != ctx.predecessor and setup not in ignored and not entry.get("exited")
+    if judged_setup:
+        looked = setup_shell(ctx, setup, entry)
     before = listed = None
     if opts.accept_rules_missing is not None:  # the host's state before the first read, judged if a read lost the rules
         try:
             before, listed = pane_states(ctx)
         except Stop as stop:
             before = listed = stop
-    started = time.monotonic()
-    first = gate_judge(ctx, read, "first read")
+    first, started = gate_judge(ctx, read, "first read")
     if first.degraded:
         check_idle(before, "first read")
         check_focused(listed, ctx, "first read")
@@ -516,7 +608,7 @@ def gate(ctx, read):
     left = opts.read_gap - (time.monotonic() - started)
     if left > 0:
         time.sleep(left)
-    second = gate_judge(ctx, read, "second read")
+    second = gate_judge(ctx, read, "second read")[0]
     if first.degraded or second.degraded:
         changed = not (first.degraded and second.degraded and same_screen(first, second))
     else:
@@ -529,6 +621,8 @@ def gate(ctx, read):
         except Stop as stop:
             after = stop
         check_idle(after, "after the second read")
+    if judged_setup:
+        setup_shell(ctx, setup, entry, before=looked)
     return second, warns, check_line
 
 
@@ -550,8 +644,11 @@ def gate_line(ctx, judged):
 
 
 def say_gate(ctx, judged):
-    """The gate's verdict line, then a `restored:` line when the seat's session was resumed by a restart."""
+    """The gate's verdict line, then a `redraw:` line when the gate had the terminal draw its screen again to read it, and a
+    `restored:` line when the seat's session was resumed by a restart."""
     verdict(gate_line(ctx, judged))
+    if ctx.redrawn:
+        verdict("redraw: a read held no input box; %s" % ctx.redraw)
     if judged.restored:
         verdict("restored: %s" % screens.RESTORED_NOTE)
 

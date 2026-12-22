@@ -80,9 +80,12 @@ def decoded(data):
 # switch, diff, fetch), whether or not the index carries the fsmonitor extension; `hooks/` holds scripts git runs on its
 # own, `switch` its post-checkout one among them. No call here needs either. A `-c` on the command line outranks the
 # config files and the GIT_CONFIG_* variables. The hooks a config names have no such single switch: `config_hooks_off`.
+# A checked-out submodule has a config of its own, whose hooks `config_hooks_off` does not read. Two rules keep git from
+# running them: `GIT_OPTIONAL_LOCKS=0` (`git`), so no call refreshes a submodule's index (its `post-index-change` hook ran
+# on a branch switch), and `--no-recurse-submodules` on each fetch, which outranks every config key that says to recurse.
 # Not covered: a content filter an attributes file names, which status runs on purpose to compare a file with the index
-# (`worktreework`), and the transport settings a fetch reads (`core.sshCommand`, `remote.<name>.uploadpack`, a
-# credential helper).
+# (`worktreework`), and the commands a fetch reads from config (`core.sshCommand`, `remote.<name>.uploadpack`,
+# `core.alternateRefsCommand`, a credential helper).
 PINNED = ("-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null")
 
 
@@ -110,6 +113,7 @@ def git(repo, *args, stdin=None, env=None):
     result is returned and the call does not run."""
     child = dict((k, v) for k, v in os.environ.items() if k not in local_env_vars())
     child["GIT_TERMINAL_PROMPT"] = "0"  # no tty prompt: a remote that asks for credentials is "could not fetch"
+    child["GIT_OPTIONAL_LOCKS"] = "0"  # no index refresh, a submodule's included (above PINNED)
     child.update(env or {})
     hooks = _run(repo, ("config", "-z", "--name-only", "--get-regexp", r"^hook\."), None, child)
     if hooks.returncode not in (0, 1):  # 1: the config names none
@@ -257,7 +261,7 @@ def fetch_pr_heads(repo, remote, numbers):
     """Fetch each pull request head into `PR_NAMESPACE`; a head that cannot be fetched is skipped (the plain check
     then decides)."""
     for number in numbers:
-        git(repo, "fetch", "--quiet", remote, "+refs/pull/%d/head:%s/%d" % (number, PR_NAMESPACE, number))
+        git(repo, "fetch", "--no-recurse-submodules", "--quiet", remote, "+refs/pull/%d/head:%s/%d" % (number, PR_NAMESPACE, number))
 
 
 def drop_pr_heads(repo):
@@ -313,7 +317,8 @@ def only_copies(repo, branch, remote, pr_numbers=None):
     drop_pr_heads(repo)  # a ref a killed run left would vouch for commits no remote holds
     if git(repo, "remote", "get-url", remote).returncode != 0:
         return None, "no remote named %s to fetch" % remote  # its leftover tracking refs would vouch unfetched
-    fetched = git(repo, "fetch", "--quiet", "--prune", remote, "+refs/heads/*:refs/remotes/%s/*" % remote)
+    fetched = git(repo, "fetch", "--no-recurse-submodules", "--quiet", "--prune", remote,
+                  "+refs/heads/*:refs/remotes/%s/*" % remote)
     if fetched.returncode != 0:
         return None, "could not fetch %s: %s" % (remote, one_line(fetched.stderr, fetched.returncode))
     try:

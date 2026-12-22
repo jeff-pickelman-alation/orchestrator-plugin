@@ -202,8 +202,8 @@ needs no `paradev-adapter` text for it:
    listing reports the predecessor's agent `idle` before the first read and again after the second, two reads match, the
    continuation path and its `done` line are on the screen with nothing after it but a resumed session's `Background shell command didn't finish before the previous session ended` line (this path prints no `restored:` line), an idle-compaction block, a survey pair, the `Copied to` line and the right-aligned harness lines above (a
    recap block reads `other`), and the footer names no shell, task or monitor and never says `esc to interrupt`;
-   otherwise its `hand-over:` line says `input box rules missing from the read`, and one run after the pane is focused
-   may close it. An exit 4 or 5 predecessor is closed this way once you are online, which is what it was waiting
+   otherwise its `hand-over:` line says `input box rules missing from the read`, and one run after the workspace is shown in the app
+   with the pane in view may close it. An exit 4 or 5 predecessor is closed this way once you are online, which is what it was waiting
    for; a predecessor that wrote no `reseating`, or whose session is not located, still needs the screen path. What neither path closes reads `other` (its `reason:` and `hand-over:` lines say why) and goes to your
    partner to close. Accepted risk: an owner who resumes the predecessor and leaves it idle at the prompt within the
    hour of the hand-over (`handover_since`, which no later write moves) has it closed. By `older orchestrator`: an

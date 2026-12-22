@@ -9,7 +9,8 @@ the tags. `STUB_FAIL=<op>` makes an operation exit 1; `STUB_DISPOSE=<status>` ch
 start a terminal there. A workspace or terminal row carries the
 host's `createdAt` only when the state gives it one.
 `sessions list` prints the state's `chats` rows of the workspace; `STUB_NO_CHAT_RUNTIME=1` makes it fail the way a host
-with no chat runtime does, and `STUB_CHATS_RAW=<json>` prints that text instead.
+with no chat runtime does, and `STUB_CHATS_RAW=<json>` prints that text instead. The state's `late` keys replace its own
+once a terminal's screen was read (what changes after the archive's judgement), and its `fail` lists operations that fail.
 `orch-roster` and `orch-inbox` are the real core commands, run against a temp records folder. Nothing here touches a
 real workspace. A terminal with a `workspace` is listed only in that workspace; an archived workspace leaves `workspaces
 list`. The stub's archive leaves the worktree folder on disk, as the host archive of CLI 2.0.19 does; `STUB_REMOVE_TREE=1`
@@ -58,6 +59,9 @@ STUB = textwrap.dedent(r'''
         sys.stdout.write("not json{")
         sys.exit(0)
     st = load()
+    if op in st.get("fail", []):
+        sys.stderr.write("error: %s failed\n" % op)
+        sys.exit(1)
     if op in ("panes close", "terminals close") and os.environ.get("STUB_TOUCH_ON_CLOSE"):
         with open(os.environ["STUB_TOUCH_ON_CLOSE"], "w") as fh:  # an agent writing as its terminal closes
             fh.write("late")
@@ -115,6 +119,9 @@ STUB = textwrap.dedent(r'''
             print(json.dumps([c for c in st.get("chats", []) if c.get("workspace", wid) == wid]))
     elif op == "terminals read":
         print(json.dumps({"text": st.get("screens", {}).get(opt("--terminal"), "")}))
+        if "late" in st:
+            st.update(st.pop("late"))
+            save(st)
     else:
         sys.stderr.write("stub: unexpected call %r\n" % args)
         sys.exit(99)
@@ -1149,6 +1156,51 @@ class SetupArchiveTests(CloseCase):
                       % (WS_SEAT, T_SETUP), proc.stdout)
         self.assertEqual(self.mutating(), [])
         self.assertNoTraceback(proc)
+
+    def late(self, word, **changes):
+        """The archive with `changes` to the host once every fact it is judged on was read: refused right before the
+        close, with nothing closed."""
+        self.state["late"] = changes
+        self.save_state()
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertTrue(proc.stdout.startswith("allowed: "), proc.stdout)  # judged on the facts as they were
+        self.assertIn("the setup terminal %s was not closed: " % T_SETUP, proc.stderr)
+        self.assertIn(word, proc.stderr)
+        self.assertIn("run orch-close --archive %s again" % WS_SEAT, proc.stderr)
+        self.assertEqual(self.mutating(), [])
+        self.assertNoTraceback(proc)
+
+    def terminals(self, **more):
+        return dict(self.state["terminals"], **more)
+
+    def test_a_setup_terminal_someone_opened_after_the_judgement_is_not_closed(self):
+        shown = dict(self.state["terminals"][T_SETUP], attached=True)
+        self.late("attached (true)", terminals=self.terminals(**{T_SETUP: shown}))
+
+    def test_a_chat_started_after_the_judgement_stops_the_close(self):
+        self.late("chat session chat-1", chats=[{"sessionId": "chat-1", "live": True, "title": "new"}])
+
+    def test_a_terminal_started_after_the_judgement_stops_the_close(self):
+        new = {"exited": False, "workspace": WS_SEAT, "createdAt": SETUP_CREATED_MS, "attached": False}
+        self.late("live terminals changed", terminals=self.terminals(**{"t-new": new}))
+
+    def test_a_setup_terminal_replaced_after_the_judgement_is_not_closed(self):
+        other = dict(self.state["terminals"][T_SETUP], createdAt=SETUP_CREATED_MS + 1)
+        self.late("live terminals changed", terminals=self.terminals(**{T_SETUP: other}))
+
+    def test_a_command_run_in_it_after_the_judgement_stops_the_close(self):
+        self.late("used CPU", ps=[self.state["ps"][0].replace("0:00.12", "0:00.13")])
+
+    def test_a_listing_that_fails_after_the_judgement_stops_the_close(self):
+        for op in ("terminals list", "sessions list"):
+            with self.subTest(op):
+                self.late("superset %s failed" % op, fail=[op])
+
+    def test_a_host_with_no_chat_runtime_still_archives(self):
+        proc = self.close("--archive", WS_SEAT, env=dict(self.env, STUB_NO_CHAT_RUNTIME="1"))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("archived: %s" % WS_SEAT, proc.stdout.splitlines())
 
     def test_an_attached_setup_terminal_is_refused(self):
         self.state["terminals"][T_SETUP]["attached"] = True

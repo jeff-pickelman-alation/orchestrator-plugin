@@ -158,6 +158,13 @@ used the string command form, § Real-harness check of the seam hook, whole). A 
 effort's address names decide its `check:` line. That read is best effort: a `SessionStart` the hook skipped leaves no
 `pid_start` to compare, so it says nothing.
 
+The permission mode is not in that file: the transcript holds it, as top-level records `{"type": "permission-mode",
+"permissionMode": "<mode>", ...}` (Claude Code 2.1.354; every one of 80 recent transcripts had some, the last at most 34 KB
+from the end in a sample of 60; over the 80 newest, the longest stretch with no record passed 1 MiB once, at 1080 KB).
+`orch-check-in` reads the last one in the final 1 MiB of the seat's transcript and of the orchestrator's, and, when that
+holds none, in the final 8 MiB; it reads a regular file only. Messages between two sessions in different modes may be
+held for approval, and some expired (read from transcripts of one such pair).
+
 `Notification`: unvalidated, not hooked. `StopFailure` for a real usage limit: unvalidated (it never fired in the probe
 sessions).
 
@@ -447,6 +454,30 @@ What the archive guard's launch route (`closeguard._archive_launched`, `CREATE_G
 - **A closed terminal leaves the listing.** `terminals list` showed no exited row over 25 workspaces, so once a terminal
   is closed nothing on the host ties it, or the workspace, to the record that launched it. The archive therefore closes
   the launch terminals itself, after its checks, and a `--terminal` close first leaves the archive refused.
+
+### A read that lost the input box (probed on CLI and app 2.0.22, macOS, 2026-12-21)
+
+What the re-seat gate's redraw rests on (`lib/redraw.py`, `shellprocs.agent_tty`), probed with a real Claude Code session in a throwaway
+workspace no window showed.
+
+- **The shape.** After an app restart, reads of hidden sessions held no rule line, with the prompt row's text still
+  there. The cause is inferred: the restarted host registers the session again with an empty screen and sees only the
+  cells drawn from then on. The probe made the same shape by clearing the host's copy (a clear sequence written to the
+  session's tty); a restart itself was not reproduced.
+- **A change of size brings the screen back.** Claude Code draws everything again on SIGWINCH. Setting the tty one row
+  and one column smaller and back (`TIOCSWINSZ`, 0.1 s and 0.5 s between) took a read from no rules to both in each of
+  three runs, kept the draft in the prompt row and ended at the old size. A program logging every input byte on such a
+  tty logged none; the control, `terminals send`, was logged. Showing the workspace in the app does the same through its own
+  resize (seen on one terminal).
+- **What does not:** `panes focus`, `panes new-tab` and `panes split` with `panes resize` changed no size in a
+  workspace that was not on screen.
+- **`terminals attach` resizes, and writes into the session:** a focus report on attach and one on detach (`ESC [ I`,
+  `ESC [ O`) when the program asked for them, as Claude Code does. The app's source (read, not run) also starts a new
+  session when the host has lost the one attached to.
+- **Finding the tty.** The listing has no pid or tty. Over 27 live agent terminals, the one foreground `claude` on a tty
+  with its folder inside the worktree named exactly one tty for 26 and two for the last; matching a start time to the
+  terminal's `createdAt` found none for 12, since a restarted host gives a session a new `createdAt`. Where both named
+  one tty it was the same.
 
 ### The setup terminal (probed on CLI 2.0.21, 2026-12-21)
 

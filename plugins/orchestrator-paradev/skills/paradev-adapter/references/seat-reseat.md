@@ -18,7 +18,7 @@ orch-seat-reseat --dir <records> --seat <roster name> --model <a model name the 
 
 Give the Bash call a timeout above the run's budget (600000 ms). The command holds the gate, the launch, the
 read-back, the close, the pane and the roster row in one process, and prints only verdict lines: `gate:`, `model
-check:`, `launched:`, `banner:`, `model read-back:` (on a launcher that takes any model), `effort read-back:` (with `--effort`: the banner's ` with <level> effort` tail, printed and never a close, since a missing tail proves nothing), `landed:`, `closed:`, `shown:`, `re-seated:` (and `restored:` after `gate:` when a restored-session line was accepted, or before `closed:` when it first showed after the gate's reads). Its docstring (`orch-seat-reseat -h`
+check:`, `launched:`, `banner:`, `model read-back:` (on a launcher that takes any model), `effort read-back:` (with `--effort`: the banner's ` with <level> effort` tail, printed and never a close, since a missing tail proves nothing), `landed:`, `closed:`, `shown:`, `re-seated:` (and `redraw:` after `gate:` when the gate had to make the seat's terminal draw its screen again, `restored:` after `gate:` when a restored-session line was accepted, or before `closed:` when it first showed after the gate's reads). Its docstring (`orch-seat-reseat -h`
 prints the flags) holds every step. Pass `--effort` with the level the core's seat-model rule chose for the next
 stretch; left out, no level is passed and the row's `effort=` is set to `-`. A row's `effort=` holds the level passed,
 not the banner's.
@@ -57,15 +57,16 @@ not the banner's.
   any other `to manage` source still refuses. The reason and the dropped segment are printed on the `gate:` line, saved
   beside the prompt row, and must match on every read. Another spelling is simply refused.
 - **`--accept-rules-missing "<why>"`** is your assertion, from your own read of the seat's pane after focusing it, that
-  a read which lost the input box's rules shows the seat stopped on its continuation with an empty prompt row. Focus
+  a read which lost the input box's rules, and which the gate's own redraw did not bring back (below), shows the seat
+  stopped on its continuation with an empty prompt row. It never passes a read whose `❯` row holds text or is gone. Focus
   the seat's pane (the `panes focus` or `panes new-tab` command the refusal names), read it again (`superset terminals read`), and pass
   the flag only if that focused read shows the seat idle that way; quote what it showed as the reason. The command
   checks the workspace's own focus when the run starts, not the read: it refuses (exit 3) unless the `panes list` it
   takes before its first read shows a pane of the seat's terminal `active` in the main-area tab `activeTabId` names,
   with the sidebar not full screen over it (a sidebar pane never counts: open it in a main-area tab), and names the
   `panes focus` or `panes new-tab` command. A listing that does not say which pane is focused is refused with "hold,
-  and tell your partner". Focusing before the read you vouch for is still yours. A session resumed after an app restart can leave a
-  pane whose read never regains the rules, focused or not: then that focused read is your evidence for the flag, or hold. The refusal
+  and tell your partner". Focusing before the read you vouch for is still yours. When neither the gate's redraw nor showing the workspace in the app
+  brings the rules back, that focused read is your evidence for the flag, or hold. The refusal
   itself stays: the flag is yours to give, never a path the command
   takes on its own, because a stale buffer can hide a later turn or a draft. It stands in for the rules alone. The read
   must still show a bare `❯` row between blank rows, a footer with no shell, task, monitor or trace of an agents
@@ -109,16 +110,27 @@ not the banner's.
 - **`--ignore-terminal <id>`** passes the fence for a live terminal that is not a session for this seat (your
   partner's shell). Pass it only after you have read that terminal: a successor an earlier run or a by-hand re-seat
   started looks exactly like it, and the fence refuses both so that a seat never gets two successors. The row's own
-  `setup_terminal=` passes without it: the create started that shell with the workspace, before any session, and the
-  re-seat leaves it open for the archive.
-- **A refusal that says the input box rules are missing** is a read that lost them, usually a background pane's. It
-  says what stands where the two rules belong (`blank` for a lost read, or a rule's `─` count, width and the classes of
-  any other characters; never a title or other text), so quote that part when you report it. Run the `panes focus`
-  or `panes new-tab` command it names and run again. It names the main-area pane `panes list` shows for the row's
+  `setup_terminal=` passes without it only while it is what the create left: no pane showing it lists an agent, and two
+  process samples, one at the fence and one after the gate's second read, find the same shell idle at its prompt in the
+  worktree with nothing running from it. The re-seat leaves it open for the archive. Otherwise the refusal names the
+  reason and the id to pass. After an app restart expect that refusal: the host gives the terminal a new `createdAt`,
+  the shell can no longer be matched to it, and only your own look can say it is idle.
+- **A read that lost the input box is drawn again first, once per run.** After an app restart the host holds only the
+  cells drawn since, so a read of a hidden pane can lack the box's rules. The gate then sets the seat's terminal one row and one column smaller and
+  back (a dry run too): Claude Code draws its whole screen again, no key is sent, no pane moves and a draft stays. It
+  judges the redrawn read like any other and prints a `redraw:` line after `gate:`. The terminal is the one whose
+  Claude process runs in the workspace's worktree, at the size the read reported: with none, two, or another size
+  the gate changes nothing and judges the read it has, which refuses unless `--accept-rules-missing` passes it. A numbered choice (a dialog) is not redrawn, and the read before the close never is.
+- **A refusal that says the input box rules are missing** is a read that stayed without them. It says what the redraw
+  did or why it could not run, and, when the `❯` row holds text, that it does (unread, so never printed). It also says what stands where the two rules belong (`blank` for a lost read, or a rule's `─` count, width and the classes of
+  any other characters; never a title or other text), so quote that part when you report it. **The
+  remedy is a change of size: show the seat's workspace in the app with that pane in view, then run again.** The
+  `panes focus` or `panes new-tab` command it names picks the tab; for a workspace that is not on screen it changes no size and
+  brings nothing back by itself. It names the main-area pane `panes list` shows for the row's
   terminal (a sidebar pane never counts, as under `--accept-rules-missing`; with none, `panes new-tab`), never a
   `pane=` kept on the row; when that `pane=` is stale it also names the `orch-roster set` line that refreshes it (the gate writes
-  nothing). Focusing is not known to refresh a hidden terminal's buffer: if a focused run still refuses, read the
-  focused pane again and pass `--accept-rules-missing` (above) only if that read shows the seat idle, or hold and tell
+  nothing). If a run with the pane in view still refuses, read the
+  pane again and pass `--accept-rules-missing` (above) only if that read shows the seat idle, or hold and tell
   your partner. The by-hand steps
   (`references/reseat.md`) keep none of the checks the flag keeps, so an exit 3 is never a reason for them.
 

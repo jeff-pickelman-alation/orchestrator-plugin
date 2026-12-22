@@ -12,15 +12,20 @@ stopping at the first refusal:
   1. Input: non-empty values, the commands on PATH, the row with a workspace and a terminal, no provider-prefixed
      model, with --agent claude an --effort that is one of low, medium, high, xhigh, max (`ultracode` is refused: it
      also turns on dynamic workflows), the timeouts in range and launch + banner + 30 + landed at most 570 s.
-  2. The gate (reads only): an exclusive lock on `<records>/.seat-reseat-<seat>.lock` for the whole run; no unfinished
+  2. The gate (it launches, closes and writes nothing on disk but its lock; its one act is the redraw below): an exclusive lock on `<records>/.seat-reseat-<seat>.lock` for the whole run; no unfinished
      run on the row (`successor=` set); --token holds the address at `state: online`; --no-seat-work given; the
      continuation lints clean (`--kind seat`; its WARN lines are printed); the fence: no live terminal in the workspace
-     but the row's `terminal=` and `setup_terminal=`, unless named by --ignore-terminal after a look (a successor of an
-     earlier run looks the same as an owner's shell); the seat's screen, read twice --read-gap apart with the model check between: not running, no
-     queued message, the idle input box (rules missing: the refusal says what stands where the two rules belong and
-     names the `panes focus` command for the main-area pane `panes list` shows for the row's terminal (else `panes
+     but the row's `terminal=`, and its `setup_terminal=` while no pane showing it lists an agent and two process samples,
+     here and after the second read, find its shell idle, unless named by --ignore-terminal after a look (a successor of
+     an earlier run looks the same as an owner's shell; after an app restart the setup shell cannot be matched and needs
+     the flag); the seat's screen, read twice --read-gap apart with the model check between: not running, no
+     queued message, the idle input box (a read with no rule line at all, unless its `❯` row is a numbered choice, is first
+     drawn again, once per run: the seat's terminal is set one row and one column smaller and back, which sends no key,
+     and the redrawn read is the one judged; rules still missing: the refusal says what the redraw did, what stands where
+     the two rules belong, or that the `❯` row holds text, and that showing the workspace in the app with the pane in view
+     brings them back, and names the `panes focus` command for the main-area pane `panes list` shows for the row's terminal (else `panes
      new-tab`: a sidebar pane never counts, as under --accept-rules-missing), and the `orch-roster set`
-     line for a stale `pane=` on the row; focus it and run again, or see --accept-rules-missing), the last turn's done
+     line for a stale `pane=` on the row; or see --accept-rules-missing), the last turn's done
      line with only the harness's own lines after it, the continuation path directly above that line (or
      --accept-turn), and the two reads the same.
   3. Writes `dispatched=now` on the row (the old value, when the row had one, is written back on exits 4 and 5).
@@ -60,7 +65,7 @@ refuses. The reason and the dropped segment are printed on the `gate:` line, sav
 match on every read. The model check is `orch-reseat`'s (`lib/launcher.py`).
 
 --accept-rules-missing "<why>" is the orchestrator's assertion, from its own read of the seat's pane after focusing it,
-that a read which lost the input box's rules (no rule line at all, a bare `❯` row) shows the seat stopped on its continuation with an
+that a read which lost the input box's rules (no rule line at all, a bare `❯` row; never a row with text) shows the seat stopped on its continuation with an
 empty prompt row. It stands in for the rules alone: the read must still show the bare `❯` row between blank rows, an
 idle footer with no trace of an agents segment, and the last turn ending on the continuation path with only the
 harness's own lines after it; every pane showing the terminal must report its agent idle (on a listing before the first
@@ -73,7 +78,7 @@ must match on every row, footer included. With
 left (a cut noun, a segment beside another counted one) still refuses. It is refused with --accept-turn. The reason is
 printed on the `gate:` line and saved with the prompt row.
 
-Output: verdict lines on stdout (`gate:`, `restored:` (only when the seat's session was resumed by a restart; a second wording ("restarted during the re-seat"), before `closed:`, when the line first shows after the gate), `lint:`, `model check:`, `launched:`, `banner:`, `model read-back:`, `effort read-back:`, `landed:`, `prompt row
+Output: verdict lines on stdout (`gate:`, `redraw:` (only when the gate had the seat's terminal draw its screen again), `restored:` (only when the seat's session was resumed by a restart; a second wording ("restarted during the re-seat"), before `closed:`, when the line first shows after the gate), `lint:`, `model check:`, `launched:`, `banner:`, `model read-back:`, `effort read-back:`, `landed:`, `prompt row
 saved:`, `closed:`, `dead pane`, `shown:`, `re-seated:`); a refusal or failure is one line on stderr,
 `orch-seat-reseat: <why>`.
 
