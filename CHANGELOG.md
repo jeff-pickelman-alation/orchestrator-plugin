@@ -2,6 +2,14 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.12.2 (2026-12-22)
+
+### Fixes
+
+- get a re-seat past a screen that lost its input box, and flag a seat in another permission mode ([1062387](https://github.com/ryan-mcginty/orchestrator-plugin/commit/1062387ce6df3a611baa757d014bd9b3a6d745c8))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.12.1...v3.12.2
+
 ## 3.12.1 (2026-12-22)
 
 ### Fixes
