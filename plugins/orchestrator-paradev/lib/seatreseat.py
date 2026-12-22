@@ -254,17 +254,19 @@ def created(session):
         return str(stamp)
 
 
-def fence(sessions, own, ignored):
+def fence(sessions, own, ignored, setup=None):
     """Refuse (Stop 3) when the workspace holds a live terminal other than the row's, unless the orchestrator named it
     with --ignore-terminal after looking: a successor an earlier run or a by-hand re-seat started looks exactly like
-    an owner's shell (a pane's `agent` field does not tell them apart), so nothing is classified. The row's terminal
-    gone or exited refuses too: there is nothing to re-seat."""
+    an owner's shell (a pane's `agent` field does not tell them apart), so nothing is classified. The row's own
+    `setup_terminal=` (`setup`) is passed too: the create started it with the workspace, before any session, so it is
+    no successor, and the fence closes nothing either way. The row's terminal gone or exited refuses too: there is
+    nothing to re-seat."""
     mine = sessions.get(own)
     if mine is None or mine.get("exited"):
         raise Stop(EXIT_REFUSED, "the row's terminal %s is %s: nothing to re-seat. Fix the row (orch-roster) or start "
                                  "a fresh session as references/create.md says" % (own, "gone" if mine is None else "exited"))
     others = [(tid, s) for tid, s in sorted(sessions.items(), key=lambda kv: str(kv[0]))
-              if tid != own and not s.get("exited") and tid not in ignored]
+              if tid not in (own, setup) and not s.get("exited") and tid not in ignored]
     if others:
         listed = "; ".join("%s title=%s createdAt=%s" % (tid, closeguard.terminal_title(s.get("title")), created(s)) for tid, s in others)
         raise Stop(EXIT_REFUSED, "the gate: the workspace holds another live terminal (%s). A successor from an earlier "
@@ -485,7 +487,7 @@ def gate(ctx, read):
         sessions = paradevws.sessions(ctx.workspace)
     except Stop as stop:
         raise Stop(EXIT_REFUSED, "the gate: %s" % stop)
-    fence(sessions, ctx.predecessor, set(opts.ignore_terminal or []))
+    fence(sessions, ctx.predecessor, set(opts.ignore_terminal or []), ctx.row.get("setup_terminal"))
     before = listed = None
     if opts.accept_rules_missing is not None:  # the host's state before the first read, judged if a read lost the rules
         try:

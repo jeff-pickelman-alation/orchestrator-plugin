@@ -64,7 +64,12 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    <new> --base-branch <existing>`, still with `--skip-branch-prefix`). If it is this slice's workspace and `orch-roster show` lists a live `seat` row for it, the create started a second session beside that seat: close the new one
    (`agents[0].sessionId`) the same way (the launch row first, then `orch-close`) and record nothing else. Otherwise keep `workspace.id` and `agents[0].sessionId`
    (the seat's terminal id) for step 6, which gates `orch-roster set <name> terminal=<id> workspace=<id>
-   worktree=<new worktree>`. `worktree=` is what `orch-cache-ttl --dir <records> --seat <name>` reads for the seat's
+   worktree=<new worktree> [setup_terminal=<id>]`. **The setup terminal:** in a project with a setup script, the
+   result also lists `terminals: [{"terminalId": <id>, "label": "Workspace Setup"}]`, the shell the host typed the
+   setup command into, left open at its prompt. When `alreadyExists` is `false` and exactly one `terminals` entry has
+   exactly that `label`, keep its `terminalId` and write it as `setup_terminal=` in that same write: the label is only
+   in the create result (`terminals list` gives none), and the archive closes that terminal only when the row names it
+   (`archive.md` condition 5). Anything else records none, and the archive then leaves the terminal to your partner. `worktree=` is what `orch-cache-ttl --dir <records> --seat <name>` reads for the seat's
    folder (without it the command needs `--path`), and the check-in reads it too. It goes in the same write as
    `terminal=`, never before: a row whose `worktree=` names a checkout claims any session started there, with no
    launch window, and before `terminal=` nothing else on the row says which session is the seat's.
@@ -112,7 +117,8 @@ partner is asked first. The launcher has no TTL option, so how the seat is creat
      accepts> [--effort <level>] --prompt "Read <dispatch path> and follow it." --json`, the call `orch-seat-reseat`
      makes. Its `sessionId` is the seat's terminal id. Then steps 5 to 7 above (the tag a reused workspace needs,
      `terminal=`, `workspace=` and `worktree=` in one write once the banner matches, the prompt-landing check), and the
-     core's check that 1h took.
+     core's check that 1h took. The setup terminal's id for that write comes from item 1's create result, by step 5's
+     rule: the workspace create is the call that started it.
 
   **Any stop after item 1 with no seat** (item 2's foreign workspace, a failed base assert, a refused or failed
   apply, a failed launch, a mismatched banner): retire the row (`orch-roster retire --dir <records> <name>`), so its
@@ -196,8 +202,8 @@ The close-out conditions of a session workspace are in `references/archive.md` (
 A session launched from the CLI runs in a terminal that no pane shows (`attached: false`). To show it:
 
 1. `superset panes list --workspace <id> --json` first. **If a pane already shows the terminal, focus that pane with `superset panes focus --workspace <id> --pane <paneId>` and stop.** `agents
-   create` can open a tab itself, and `attached` is no guide: it read `false` for a terminal with two panes showing
-   it. A second `new-tab` makes a second pane on one terminal, and closing either ends it (§ *Close through the pane* in `SKILL.md`).
+   create` can open a tab itself, and `attached` is no guide to panes: it is `true` only while the terminal is on screen, and read `false` for one with
+   two panes showing it. A second `new-tab` makes a second pane on one terminal, and closing either ends it (§ *Close through the pane* in `SKILL.md`).
 2. `superset terminals list --workspace <id> --local --json` and pick the terminal by `terminalId`.
 3. `superset panes new-tab --workspace <id> --terminal <terminalId> --json`, then `superset panes focus --workspace <id> --pane <paneId> --json`, with `paneId` from the `new-tab` output (if it carries none, `panes list` and take the pane whose `terminalId` is the terminal, as in step 1). The new tab opens behind the active one, so focus it;
    the `--focus` flag on that command is not accepted by every CLI version.

@@ -17,6 +17,7 @@ import closeverbs
 import launcher
 import orcname
 import paradevws
+import shellprocs
 from paradevws import Stop
 
 EXIT_FAILED = 1
@@ -75,10 +76,11 @@ class Owned(object):
     retired-terminal row with `launched=`, by terminal: not seat-side, judged by the launch rule), the orchestrator
     row's workspace and the address state. A retired-terminal row with only `of=` is the orchestrator's own and is
     neither. `orch_terminals`: the orchestrator row's terminal and the address's `prev_terminal`; `seat_branches`: every
-    seat row's `branch=`."""
+    seat row's `branch=`; `setup_terminals`: terminal id -> the `workspace=` (None when the row has none) of each seat
+    or retired row that names it as `setup_terminal=`, one entry per row."""
 
     def __init__(self, workspaces, seat_terminals, launches, orch_workspace, state, orch_terminals=(),
-                 seat_branches=()):
+                 seat_branches=(), setup_terminals=None):
         self.workspaces = workspaces
         self.seat_terminals = seat_terminals
         self.launches = launches
@@ -86,13 +88,16 @@ class Owned(object):
         self.state = state
         self.orch_terminals = set(orch_terminals)
         self.seat_branches = set(seat_branches)
+        self.setup_terminals = setup_terminals or {}
 
 
 def owned(rows, address):
     workspaces, seat_terminals, launches, orch_workspace = set(), set(), {}, None
     orch_terminals = set(t for t in [(address or {}).get("prev_terminal")] if t)
-    seat_branches = set()
+    seat_branches, setup_terminals = set(), {}
     for kind, row in rows:
+        if kind in ("seat", "retired") and row.get("setup_terminal") not in (None, "", "-"):
+            setup_terminals.setdefault(row["setup_terminal"], []).append(row.get("workspace") or None)
         if kind == "orchestrator":
             orch_workspace = row.get("workspace") or orch_workspace
             if row.get("terminal"):
@@ -116,7 +121,7 @@ def owned(rows, address):
             elif row.get("seat"):
                 seat_terminals.add(row["terminal"])
     return Owned(workspaces, seat_terminals, launches, orch_workspace, (address or {}).get("state"), orch_terminals,
-                 seat_branches)
+                 seat_branches, setup_terminals)
 
 
 def predecessors(rows, address, continuation_me):
@@ -158,7 +163,8 @@ def older_predecessors(rows, address, own=None):
     `retired-terminal` row with `handed=` (`orch-roster me` writes it only when the replaced terminal was the address's
     `prev_terminal`: a hand-over, not a guessed `--terminal`), no `seat=`/`launched=`, and an `of=`. A terminal is left out
     when it is the caller's own, the address's `prev_terminal` or the `orchestrator` row's (the direct predecessor, judged
-    by its own paths), when any other row names it (a seat's, a retired seat's, a trail or a launch row), or when its
+    by its own paths), when any other row names it (a seat's, a retired seat's, a setup terminal, a trail or a launch
+    row), or when its
     `of=` names a seat (by `name=`, `from=` or `session=`). The newest trail row is not special: before `me` runs at a
     boot it is the grandparent's."""
     address = address or {}
@@ -169,9 +175,9 @@ def older_predecessors(rows, address, own=None):
             direct.add(row["terminal"])
         elif kind == "seat":
             seat_names.update(row[k] for k in ("name", "from", "session") if row.get(k))
-            taken.update(row[k] for k in ("terminal", "successor") if row.get(k) and row[k] != "-")
-        elif kind == "retired" and row.get("terminal"):
-            taken.add(row["terminal"])
+            taken.update(row[k] for k in ("terminal", "successor", "setup_terminal") if row.get(k) and row[k] != "-")
+        elif kind == "retired":
+            taken.update(row[k] for k in ("terminal", "setup_terminal") if row.get(k) and row[k] != "-")
         elif kind == "retired-terminal" and row.get("terminal"):
             if "seat" in row or "launched" in row:
                 taken.add(row["terminal"])
@@ -203,10 +209,11 @@ class Live(object):
     `live_chats`: for an archive, chat session id -> {"title", "terminal"} of every chat session the workspace lists as
     live (`live_chats_of`); `chats_unread`: the Stop of a chat listing that failed on an online address, raised by the
     caller only once the judge allows, so every other refusal is still printed; `launch`: the `LaunchFacts` of an
-    archive on the launch route, None when not gathered."""
+    archive on the launch route, None when not gathered; `setup`: the `SetupFacts` of an online archive whose
+    workspace lists a recorded setup terminal, None when not gathered."""
 
     def __init__(self, terminals=(), panes=None, workspaces=None, dirty=None, elsewhere=None, now=None,
-                 live_terminals=None, live_chats=None, chats_unread=None, launch=None):
+                 live_terminals=None, live_chats=None, chats_unread=None, launch=None, setup=None):
         self.terminals = set(terminals)
         self.panes = panes or {}
         self.workspaces = workspaces or {}
@@ -217,6 +224,7 @@ class Live(object):
         self.live_chats = live_chats or {}
         self.chats_unread = chats_unread
         self.launch = launch
+        self.setup = setup
 
 
 class LaunchFacts(object):
@@ -237,6 +245,27 @@ class LaunchFacts(object):
         self.where = where
 
 
+class SetupFacts(object):
+    """What the setup route of an archive (`_setup_rule`) reads beside `Live`, each None when it was not gathered,
+    which refuses. `listing`: `listed_terminals_of` the workspace's terminal listing; `attached`: terminal id -> the
+    listing's raw `attached` value; `created`: the workspace's host `createdAt` in epoch ms; `worktree`: its folder
+    from the host listing; `others`: "" when the strict search found this folder and no other naming the terminal,
+    else why; `first` / `second`: the two `shellprocs.Sample`s, at least `SETUP_SAMPLE_GAP` apart, and `screen`: the
+    terminal's screen text read after the second, all three PENDING until the judge asks for them (they are taken
+    last, right before the close)."""
+
+    def __init__(self, listing=None, attached=None, created=None, worktree=None, others=None, first=PENDING,
+                 second=PENDING, screen=PENDING):
+        self.listing = listing
+        self.attached = attached
+        self.created = created
+        self.worktree = worktree
+        self.others = others
+        self.first = first
+        self.second = second
+        self.screen = screen
+
+
 class Own(object):
     """`terminal` / `workspace`: `$SUPERSET_TERMINAL_ID` and `$SUPERSET_WORKSPACE_ID` (None when unset); `classes`:
     terminal id -> the class `orch-own-workspace` gives a predecessor candidate."""
@@ -249,15 +278,17 @@ class Own(object):
 
 class Verdict(object):
     """`partner`: the raw commands a refusal offers your partner in place of the raw form of the target, or None.
-    `closes`: the terminals an allowed archive closes before it runs (the launch route). `pending`: the name of a fact
-    the judge needs before it can answer (`LaunchFacts.only_copy`); such a verdict is never an allow."""
+    `closes`: the terminals an allowed archive closes before it runs, and `route` the route that named them (`launch`
+    or `setup`), each with its own dry-run line, re-list and trailer. `pending`: the name of a fact the judge needs
+    before it can answer (`LaunchFacts.only_copy`, `SetupFacts` samples); such a verdict is never an allow."""
 
-    def __init__(self, allowed, reason, partner=None, closes=(), pending=None):
+    def __init__(self, allowed, reason, partner=None, closes=(), pending=None, route=None):
         self.allowed = allowed
         self.reason = reason
         self.partner = partner
         self.closes = list(closes)
         self.pending = pending
+        self.route = route
 
 
 def _yes(note):
@@ -325,6 +356,9 @@ def _terminal(tid, wid, owned_, live, own):
         if tid in owned_.seat_terminals:
             return _yes("terminal %s is on a seat-side roster row" % tid)
         why.append("terminal %s is on no seat-side roster row" % tid)
+        if wid in owned_.setup_terminals.get(tid, ()):
+            why.append("it is the setup terminal a create recorded for %s: orch-close --archive %s closes it once it "
+                       "is the only live terminal there and idle" % (wid, wid))
     if in_own:
         cls = own.classes.get(tid)
         if cls in CLOSABLE:
@@ -429,7 +463,10 @@ def _archive(wid, target, owned_, live, own):
     if held:
         return held
     if (live.live_terminals or live.live_chats) and not closed:
-        return _live_sessions(wid, owned_, live.live_terminals, live.live_chats)
+        setup = setup_terminal_of(owned_, wid, live.live_terminals)
+        if setup and set(live.live_terminals) == {setup} and not live.live_chats:
+            return _archive_setup(wid, setup, tag, owned_, live)
+        return _live_sessions(wid, owned_, live.live_terminals, live.live_chats, setup)
     return _yes("workspace %s carries tag %s, is %s, and %s" % (
         wid, tag, "on a roster row" if wid in owned_.workspaces else "swept on a closed address",
         "its session folder holds nothing beyond the host's empty first commit" if entry.get("session") else
@@ -559,7 +596,105 @@ def _archive_launched(wid, entry, owned_, live):
                          "name it and its terminals (%s, started %.1f s after it was created); no other folder names "
                          "them, its worktree holds no work and every commit of its branch is on a remote ref: the "
                          "archive closes %s first" % (wid, ", ".join(closes), gap / 1000.0, ", ".join(closes)),
-                   closes=closes)
+                   closes=closes, route="launch")
+
+
+# The setup route of an online archive: a seat workspace's setup terminal, the shell a host types the project's setup
+# command into at the create (`references/create.md` step 5 records its id). Two process samples this far apart, at
+# least: a command run between them moves the shell's CPU time or its pid.
+SETUP_SAMPLE_GAP = 1.0
+
+
+def setup_terminal_of(owned_, wid, terminals):
+    """The first of `terminals` (ids) a seat or retired row records as `wid`'s `setup_terminal=`, else None."""
+    for tid in sorted(terminals):
+        if wid in owned_.setup_terminals.get(tid, ()):
+            return tid
+    return None
+
+
+def setup_screen_reason(text):
+    """None when the screen ends at the prompt the setup command was typed after: its last non-blank line,
+    right-stripped, is a non-empty proper prefix of its first (the host typed the command after that prompt). Text
+    typed at the prompt and not sent, output still being written, or a screen the command line scrolled off: why not.
+    A partial line that happens to be a prefix of the setup command passes; it is all that is lost."""
+    if not isinstance(text, str):
+        return "its screen could not be read"
+    lines = [line.rstrip() for line in text.split("\n") if line.strip()]
+    if len(lines) < 2 or not (lines[-1] and lines[0].startswith(lines[-1]) and len(lines[-1]) < len(lines[0])):
+        return "its screen does not end at the prompt its setup command was typed after (last line: %s)" % (
+            terminal_title(lines[-1] if lines else ""))
+    return None
+
+
+def _setup_rule(tid, wid, owned_, live):
+    """None when the archive of `wid` may close its setup terminal `tid`, PENDING when every fact but the samples and
+    the screen allows (they are taken last, right before the close), else why not. Every fact is the host's or the
+    records'; a fact not gathered refuses."""
+    facts = live.setup
+    if facts is None:
+        return "its facts were not gathered"
+    rows = owned_.setup_terminals.get(tid, [])
+    if len(rows) != 1:
+        return "%d roster rows name it as setup_terminal= (exactly one may)" % len(rows)
+    if rows[0] != wid:
+        return "the row naming it records workspace %s" % rows[0]
+    if tid in owned_.seat_terminals or tid in owned_.orch_terminals or tid in owned_.launches:
+        return "another roster row names it too (a seat's terminal, the orchestrator's or a launch row)"
+    if facts.listing is None:
+        return "the terminal listing could not be read as terminals with an id, an exited flag and a createdAt"
+    others = sorted(t for t, v in facts.listing.items() if not v["exited"] and t != tid)
+    if others:
+        return "the workspace lists other live terminals (%s)" % ", ".join(shown_id(t) for t in others)
+    entry = facts.listing.get(tid)
+    if entry is None or entry["exited"]:
+        return "the terminal listing does not show it live"
+    if facts.created is None:
+        return "the createdAt of workspace %s could not be read" % wid
+    gap = entry["created"] - facts.created
+    if abs(gap) > CREATE_GAP_MS:
+        return "it was started %.1f s %s the workspace was created (bound %d s), so the create did not start it" % (
+            abs(gap) / 1000.0, "after" if gap > 0 else "before", CREATE_GAP_MS // 1000)
+    attached = (facts.attached or {}).get(tid)
+    if attached is not False:  # only the literal false: missing, null or any other value fails closed
+        return "the listing shows it attached (%s): someone has it on screen" % json.dumps(attached)
+    if facts.others is None:
+        return "the other records folders were not searched for it"
+    if facts.others:
+        return facts.others
+    if not facts.worktree:
+        return "the host listing gives no worktree for workspace %s" % wid
+    if PENDING in (facts.first, facts.second, facts.screen):
+        return PENDING
+    shells = []
+    for name, sample in (("first", facts.first), ("second", facts.second)):
+        shell, why = shellprocs.idle_reason(sample, entry["created"], CREATE_GAP_MS, facts.worktree)
+        if why:
+            return "the %s process sample: %s" % (name, why)
+        shells.append(shell)
+    if facts.first.at is None or facts.second.at is None or facts.second.at - facts.first.at < SETUP_SAMPLE_GAP:
+        return "the two process samples were not %.0f s apart" % SETUP_SAMPLE_GAP
+    why = shellprocs.same_idle(shells[0], shells[1])
+    if why:
+        return why
+    return setup_screen_reason(facts.screen)
+
+
+def _archive_setup(wid, tid, tag, owned_, live):
+    """The setup route of an online archive of a roster workspace: its one live terminal is the setup terminal a create
+    recorded on the seat's row. Allowed only when `_setup_rule` allows; the allow names the terminal the archive closes
+    first. A refusal offers your partner the terminal's raw close."""
+    why = _setup_rule(tid, wid, owned_, live)
+    title = terminal_title(live.live_terminals.get(tid))
+    if why is PENDING:
+        return Verdict(False, "the setup terminal %s is not sampled yet" % tid, pending="setup_idle")
+    if why:
+        return Verdict(False, "terminal %s (%s) is live in workspace %s and is the setup terminal a create recorded, "
+                              "but the archive does not close it: %s; your partner's to close" % (tid, title, wid, why),
+                       partner=[terminal_cmd(wid, tid)])
+    return Verdict(True, "workspace %s carries tag %s, is on a roster row and its worktree is clean; its one live "
+                         "terminal %s is the setup terminal a create recorded, idle at its prompt with nothing running: "
+                         "the archive closes it first" % (wid, tag, tid), closes=[tid], route="setup")
 
 
 TITLE_LIMIT = 60
@@ -612,23 +747,34 @@ def chats_on(chats, tid):
     return sorted(sid for sid, chat in chats.items() if (chat.get("terminal") or sid) == tid)
 
 
-def _live_sessions(wid, owned_, terminals, chats):
+def _live_sessions(wid, owned_, terminals, chats, setup=None):
     """The refusal of an online archive while a terminal or a chat session in the workspace is live: the host archive
     leaves it running in a workspace no listing names any more, where no checked close reaches it. A closed address is
     not refused: `--terminal` needs an online address, so a refusal there would leave no checked way on. `orch-close`
     has no chat close: a chat on a terminal named here ends with that terminal's close (`chats_on`), so it gets no line
-    of its own to close; any other chat is the partner's, and one whose id cannot be printed gets no `partner:` line."""
+    of its own to close; any other chat is the partner's, and one whose id cannot be printed gets no `partner:` line.
+    `setup`: the workspace's recorded setup terminal, named as the archive's to close later, with no `partner:` line,
+    unless a chat runs on it: the archive waits for that chat and `--terminal` refuses the setup terminal, so its raw
+    close is the partner's."""
     order = sorted(terminals, key=lambda t: (t in owned_.seat_terminals, t))  # the partner's terminals first
+    waits = setup is not None and not chats_on(chats, setup)  # the archive can close it later, once nothing else is live
     named = []
     for tid in order:
         title = terminal_title(terminals[tid])
-        if tid in owned_.seat_terminals:
+        if tid == setup and waits:
+            named.append("terminal %s (%s) is live in workspace %s and is the setup terminal a create recorded: the "
+                         "archive closes it once it is the only live terminal there, no chat session is live and it "
+                         "is idle" % (tid, title, wid))
+        elif tid == setup:
+            named.append("terminal %s (%s) is live in workspace %s and is the setup terminal a create recorded, with a "
+                         "chat session on it: your partner's to close" % (tid, title, wid))
+        elif tid in owned_.seat_terminals:
             named.append("terminal %s (%s) is live in workspace %s: close it first with orch-close --workspace %s "
                          "--terminal %s" % (tid, title, wid, wid, tid))
         else:
             named.append("terminal %s (%s) is live in workspace %s and on no seat-side row: your partner's to close"
                          % (tid, title, wid))
-    partner = [terminal_cmd(wid, tid) for tid in order]
+    partner = [terminal_cmd(wid, tid) for tid in order if tid != setup or not waits]
     ending = dict((sid, tid) for tid in order for sid in chats_on(chats, tid))
     for sid in sorted(chats):
         if sid in ending:

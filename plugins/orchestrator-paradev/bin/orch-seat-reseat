@@ -15,8 +15,8 @@ stopping at the first refusal:
   2. The gate (reads only): an exclusive lock on `<records>/.seat-reseat-<seat>.lock` for the whole run; no unfinished
      run on the row (`successor=` set); --token holds the address at `state: online`; --no-seat-work given; the
      continuation lints clean (`--kind seat`; its WARN lines are printed); the fence: no live terminal in the workspace
-     but the row's, unless named by --ignore-terminal after a look (a successor of an earlier run looks the same as an
-     owner's shell); the seat's screen, read twice --read-gap apart with the model check between: not running, no
+     but the row's `terminal=` and `setup_terminal=`, unless named by --ignore-terminal after a look (a successor of an
+     earlier run looks the same as an owner's shell); the seat's screen, read twice --read-gap apart with the model check between: not running, no
      queued message, the idle input box (rules missing: the refusal says what stands where the two rules belong and
      names the `panes focus` command for the main-area pane `panes list` shows for the row's terminal (else `panes
      new-tab`: a sidebar pane never counts, as under --accept-rules-missing), and the `orch-roster set`

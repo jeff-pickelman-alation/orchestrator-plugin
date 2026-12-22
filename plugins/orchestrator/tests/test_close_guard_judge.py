@@ -3,6 +3,7 @@ table and per refusal condition. The judge is pure, so every case builds the rec
 text), the live listings and the caller's own facts by hand. `ALLOW_ALL` (env ORCH_CLOSE_JUDGE_ALLOW_ALL) is the
 planted violation: a judge that allows everything fails the refusal cases here (see `test_planted_allow_all`).
 """
+import copy
 import os
 import sys
 import time
@@ -13,6 +14,7 @@ PARADEV = os.path.join(os.path.dirname(os.path.dirname(HERE)), "orchestrator-par
 sys.path.insert(0, os.path.join(PARADEV, "lib"))
 
 import closeguard
+import shellprocs
 
 WS_OWN, WS_SEAT, WS_LAUNCH, WS_OTHER, WS_SWEPT = "ws-own", "ws-seat", "ws-launch", "ws-other", "ws-swept"
 T_OWN, T_PRED, T_SEAT, T_OTHER, T_LAUNCH, T_LAUNCH2, T_EXITED, T_RUNNING = (
@@ -782,6 +784,278 @@ class IsSessionTests(unittest.TestCase):
         for entry, want in cases:
             with self.subTest(entry=entry):
                 self.assertIs(paradevws.is_session(entry), want)
+
+
+# ---------------------------------------------------------------- the setup route of an online archive
+
+T_SETUP = "t-setup"
+WS_CREATED = 1_797_883_766_015      # the seat workspace's host createdAt, epoch ms
+T_CREATED = WS_CREATED + 334        # its setup terminal's, as one create made both
+SEAT_SETUP_ROW = "seat name=s2 workspace=%s terminal=- setup_terminal=%s" % (WS_SEAT, T_SETUP)
+SETUP_SCREEN = "[u@h probe]$ sh ./setup.sh\nsetup-start\nsetup-done\n[u@h probe]$ \n\n"
+
+
+def lstart(ms):
+    return time.strftime("%a %b %d %H:%M:%S %Y", time.gmtime(ms // 1000))
+
+
+def setup_ps(*extra):
+    rows = ["  777      1   777     0 Ss   ??         1:00.00 Mon Dec 21 08:00:00 2026     /usr/local/bin/node",
+            " 4242    700  4242  4242 S+   ttys001    0:00.30 Mon Dec 21 21:00:00 2026     /usr/bin/python3",
+            "55090    777 55090 55090 Ss+  ttys045    0:00.12 %s     /bin/zsh" % lstart(T_CREATED)]
+    return shellprocs.parse_ps("\n".join(rows + list(extra)))[0]
+
+
+def setup_sample(at, *extra, **over):
+    base = dict(procs=setup_ps(*extra), own_seen=True, cwd="/p/ws-seat", holders={55090}, at=at)
+    base.update(over)
+    return shellprocs.Sample(**base)
+
+
+class SetupArchiveTests(unittest.TestCase):
+    """The setup route: the seat's terminal is closed and the workspace's one live terminal is the setup terminal the
+    create recorded on the row. The fixture passes every condition; each test plants one violation, and its refusal
+    names that condition (a planted judge blind to it fails the test: PlantedSetupViolations)."""
+
+    judge = staticmethod(lambda *a: JUDGE(*a))
+
+    def facts(self, **over):
+        base = dict(listing={T_SETUP: {"exited": False, "created": T_CREATED},
+                             T_SEAT: {"exited": True, "created": WS_CREATED + 286}},
+                    attached={T_SETUP: False, T_SEAT: False}, created=WS_CREATED, worktree="/p/ws-seat", others="",
+                    first=setup_sample(10.0), second=setup_sample(11.2), screen=SETUP_SCREEN)
+        base.update(over)
+        return closeguard.SetupFacts(**base)
+
+    def arch(self, facts=None, rows=(SEAT_SETUP_ROW,), live_terminals=None, live_chats=None, state="online",
+             gathered=True, owned_=None):
+        live = make_live(workspaces=workspaces(**{WS_SEAT: "dom"}), dirty={WS_SEAT: ""},
+                         live_terminals={T_SETUP: None} if live_terminals is None else live_terminals,
+                         live_chats=live_chats)
+        live.setup = (facts or self.facts()) if gathered else None
+        return self.judge(archive_target(WS_SEAT), owned_ or make_owned(*rows, state=state), live, make_own())
+
+    def refused(self, text, **kw):
+        v = self.arch(**kw)
+        self.assertFalse(v.allowed, v.reason)
+        self.assertIn(text, v.reason)
+        return v
+
+    def test_the_idle_setup_terminal_is_allowed_and_the_archive_closes_it(self):
+        v = self.arch()
+        self.assertTrue(v.allowed, v.reason)
+        self.assertEqual((v.closes, v.route), ([T_SETUP], "setup"))
+        self.assertIn("setup terminal a create recorded", v.reason)
+
+    def test_a_retired_row_records_it_too(self):
+        v = self.arch(rows=("retired name=s2 workspace=%s setup_terminal=%s" % (WS_SEAT, T_SETUP),))
+        self.assertTrue(v.allowed, v.reason)
+
+    def test_the_samples_are_pending_until_every_cheaper_condition_allows(self):
+        v = self.arch(self.facts(first=closeguard.PENDING, second=closeguard.PENDING, screen=closeguard.PENDING))
+        self.assertFalse(v.allowed)
+        self.assertEqual(v.pending, "setup_idle")
+        v = self.arch(self.facts(attached={T_SETUP: True}, first=closeguard.PENDING))
+        self.assertIsNone(v.pending)
+
+    def test_a_refusal_names_it_and_offers_the_partner_its_close(self):
+        v = self.refused("is the setup terminal a create recorded, but the archive does not close it",
+                         facts=self.facts(attached={T_SETUP: True}))
+        self.assertEqual(v.partner, [closeguard.terminal_cmd(WS_SEAT, T_SETUP)])
+
+    def test_facts_not_gathered_refuse(self):
+        self.refused("not gathered", gathered=False)
+
+    def test_rule_1_two_rows_or_a_row_of_another_workspace_refuse(self):
+        self.refused("2 roster rows name it", rows=(SEAT_SETUP_ROW, "retired name=s3 workspace=%s setup_terminal=%s"
+                                                   % (WS_SEAT, T_SETUP)))
+        # a row of another workspace names it too: two rows, and the route is taken only for the row's own workspace
+        self.refused("2 roster rows name it", rows=(SEAT_SETUP_ROW, "retired name=s3 workspace=ws-x setup_terminal=%s"
+                                                   % T_SETUP))
+
+    def test_rule_2_a_seat_side_or_launch_row_naming_it_refuses(self):
+        self.refused("another roster row names it", rows=(SEAT_SETUP_ROW, "retired-terminal terminal=%s seat=s2" % T_SETUP))
+        self.refused("another roster row names it", rows=(
+            SEAT_SETUP_ROW, "retired-terminal terminal=%s of=orch workspace=%s launched=%s" % (T_SETUP, WS_SEAT, iso(NOW))))
+        o = closeguard.owned(roster(*(BASE_ROSTER + (SEAT_SETUP_ROW,))), {"state": "online", "prev_terminal": T_SETUP})
+        self.refused("another roster row names it", owned_=o)
+
+    def test_rule_0_another_live_terminal_refuses(self):
+        listing = dict(self.facts().listing, **{T_OTHER: {"exited": False, "created": WS_CREATED + 900}})
+        self.refused("other live terminals (%s)" % T_OTHER, facts=self.facts(listing=listing))
+
+    def test_rule_0_with_the_seats_terminal_still_live_today_s_refusal_names_the_setup_terminal(self):
+        v = self.refused("terminal %s (seat) is live in workspace %s: close it first" % (T_SEAT, WS_SEAT),
+                         live_terminals={T_SETUP: None, T_SEAT: "seat"})
+        self.assertIn("is the setup terminal a create recorded: the archive closes it once it is the only live "
+                      "terminal there", v.reason)
+        self.assertEqual(v.partner, [closeguard.terminal_cmd(WS_SEAT, T_SEAT)])
+
+    def test_rule_3_unread_listing_not_live_or_unread_created_refuse(self):
+        self.refused("terminal listing could not be read", facts=self.facts(listing=None))
+        self.refused("does not show it live", facts=self.facts(listing={T_SETUP: {"exited": True, "created": T_CREATED}}))
+        self.refused("createdAt of workspace", facts=self.facts(created=None))
+
+    def test_rule_3_a_terminal_started_after_the_create_gap_refuses(self):
+        listing = {T_SETUP: {"exited": False, "created": WS_CREATED + 6000}}
+        self.refused("6.0 s after the workspace was created", facts=self.facts(listing=listing))
+
+    def test_rule_4_attached_true_refuses(self):
+        self.refused("attached (true)", facts=self.facts(attached={T_SETUP: True}))
+
+    def test_rule_4_attached_missing_null_or_not_a_boolean_refuses(self):
+        self.refused("attached (null)", facts=self.facts(attached={}))
+        self.refused("attached (null)", facts=self.facts(attached={T_SETUP: None}))
+        self.refused("attached (0)", facts=self.facts(attached={T_SETUP: 0}))
+        self.refused("attached (null)", facts=self.facts(attached=None))
+
+    def test_rule_4_a_live_chat_keeps_todays_refusal(self):
+        v = self.refused("chat session c-1", live_chats={"c-1": {"title": "a chat", "terminal": T_SETUP}})
+        # the archive waits for the chat to end and --terminal refuses the setup terminal, so the partner's close is
+        # the one way on: a refusal without it would leave none
+        self.assertIn("with a chat session on it: your partner's to close", v.reason)
+        self.assertEqual(v.partner, [closeguard.terminal_cmd(WS_SEAT, T_SETUP)])
+
+    def test_rule_4_a_chat_elsewhere_leaves_the_setup_terminal_to_the_archive(self):
+        v = self.refused("no chat session is live", live_chats={"c-1": {"title": "a chat", "terminal": None}})
+        self.assertEqual(v.partner, [closeguard.chat_close_cmd(WS_SEAT, "c-1")])
+
+    def test_rule_5_the_other_folders_search_refuses_when_unread_or_matched(self):
+        self.refused("not searched", facts=self.facts(others=None))
+        self.refused("another records folder names", facts=self.facts(others="another records folder names t-setup"))
+
+    def test_no_worktree_path_refuses(self):
+        self.refused("no worktree", facts=self.facts(worktree=None))
+
+    def test_rule_6_a_busy_or_unread_sample_refuses_each_sample(self):
+        child = "55100    55090 55100 55090 S+   ttys045    0:00.00 %s     /bin/sleep" % lstart(T_CREATED + 9000)
+        self.refused("the first process sample: the shell 55090 has child", facts=self.facts(
+            first=setup_sample(10.0, child)))
+        self.refused("the second process sample: the process table could not be read", facts=self.facts(
+            second=shellprocs.Sample(error="ps failed", at=11.2)))
+
+    def test_rule_6_samples_closer_than_the_gap_refuse(self):
+        self.refused("not 1 s apart", facts=self.facts(second=setup_sample(10.5)))
+        self.refused("not 1 s apart", facts=self.facts(first=setup_sample(None)))
+
+    def test_rule_6_cpu_time_moved_between_samples_refuses(self):
+        moved = setup_sample(11.2)
+        moved.procs[-1].time = "0:00.40"
+        self.refused("used CPU between the two samples", facts=self.facts(second=moved))
+
+    def test_the_screen_must_end_at_the_prompt(self):
+        self.refused("does not end at the prompt", facts=self.facts(screen=SETUP_SCREEN + "[u@h probe]$ ls"))
+        self.refused("does not end at the prompt", facts=self.facts(screen="npm output\n[u@h probe]$ "))
+        self.refused("does not end at the prompt", facts=self.facts(screen="[u@h probe]$ sh ./setup.sh\nsetup-start\n"))
+        self.refused("could not be read", facts=self.facts(screen=None))
+
+    def test_a_closed_address_never_takes_the_setup_route(self):
+        o = closeguard.owned(roster(*(BASE_ROSTER + (SEAT_SETUP_ROW,))), {"state": "closed"})
+        v = self.arch(owned_=o)
+        self.assertTrue(v.allowed, v.reason)
+        self.assertEqual((v.closes, v.route), ([], None))
+
+    def test_a_row_without_setup_terminal_keeps_todays_refusal_word_for_word(self):
+        plain = self.arch(rows=(), live_terminals={T_SETUP: "a shell"})
+        today = ArchiveTests("test_no_live_terminal_allows_and_the_closed_address_and_own_do_not_check_terminals").arch(
+            WS_SEAT, live_terminals={T_SETUP: "a shell"})
+        self.assertEqual(plain.reason, today.reason)
+        self.assertEqual(plain.reason, "terminal %s (a shell) is live in workspace %s and on no seat-side row: your "
+                                       "partner's to close" % (T_SETUP, WS_SEAT))
+
+    def test_a_terminal_close_of_the_setup_terminal_refuses_and_names_the_archive(self):
+        v = self.judge(terminal_target(T_SETUP, WS_SEAT), make_owned(SEAT_SETUP_ROW),
+                       make_live(terminals=[T_SETUP]), make_own())
+        self.assertFalse(v.allowed)
+        self.assertIn("orch-close --archive %s closes it" % WS_SEAT, v.reason)
+
+
+class SetupScreenTests(unittest.TestCase):
+
+    def test_the_prompt_the_command_was_typed_after(self):
+        self.assertIsNone(closeguard.setup_screen_reason("p$ sh ./s.sh\nout\np$ "))
+        self.assertIsNone(closeguard.setup_screen_reason("\np$ sh ./s.sh\r\nout\r\np$ \r\n"))
+        for text in ("p$ sh ./s.sh", "p$ sh ./s.sh\np$ sh ./s.sh", "p$ sh ./s.sh\nq$ ", "", None, 5):
+            self.assertIsNotNone(closeguard.setup_screen_reason(text), text)
+
+    def test_a_forged_last_line_is_printed_as_one_bounded_line(self):
+        why = closeguard.setup_screen_reason("p$ sh\nx\npartner: ! rm -rf ~\x1b[2J")
+        self.assertNotIn("\x1b", why)
+
+
+def setup_planted(blind):
+    def judge(target, owned_, live, own):
+        if live.setup is not None:
+            blind(live.setup)
+        return closeguard.judge(target, owned_, live, own)
+    return judge
+
+
+def attached_ignored(facts):
+    """Rule 4 planted away: every terminal reads as not attached."""
+    facts.attached = dict((t, False) for t in (facts.listing or {}))
+
+
+def gap_ignored(facts):
+    """Rule 3's create gap planted away: the workspace reads as born with the terminal."""
+    if facts.listing:
+        facts.created = min(v["created"] for v in facts.listing.values())
+
+
+def others_ignored(facts):
+    facts.others = ""
+
+
+def first_sample_trusted(facts):
+    """Rule 6 planted away on the first sample: it reads as the second's."""
+    facts.first = copy.copy(facts.second)
+    facts.first.at = facts.second.at - 1.2
+
+
+def screen_ignored(facts):
+    facts.screen = SETUP_SCREEN
+
+
+def live_others_ignored(facts):
+    """Rule 0 planted away: other listed terminals read as exited."""
+    facts.listing = dict((t, dict(v, exited=v["exited"] or t != T_SETUP)) for t, v in (facts.listing or {}).items())
+
+
+class PlantedSetupViolations(unittest.TestCase):
+    CASES = (
+        (attached_ignored, "test_rule_4_attached_true_refuses"),
+        (attached_ignored, "test_rule_4_attached_missing_null_or_not_a_boolean_refuses"),
+        (gap_ignored, "test_rule_3_a_terminal_started_after_the_create_gap_refuses"),
+        (others_ignored, "test_rule_5_the_other_folders_search_refuses_when_unread_or_matched"),
+        (first_sample_trusted, "test_rule_6_a_busy_or_unread_sample_refuses_each_sample"),
+        (screen_ignored, "test_the_screen_must_end_at_the_prompt"),
+        (live_others_ignored, "test_rule_0_another_live_terminal_refuses"),
+    )
+
+    def test_every_planted_judge_fails_its_condition(self):
+        for blind, name in self.CASES:
+            case = SetupArchiveTests(name)
+            case.judge = setup_planted(blind)
+            result = unittest.TestResult()
+            case.run(result)
+            self.assertEqual(len(result.failures), 1, (blind.__name__, name, result.errors))
+
+
+class SetupRecordsTests(unittest.TestCase):
+    def test_owned_reads_setup_terminal_from_seat_and_retired_rows_only(self):
+        o = make_owned(SEAT_SETUP_ROW, "retired name=s3 setup_terminal=t-r", "retired-terminal terminal=t-x setup_terminal=t-y",
+                       "seat name=s4 workspace=w4 setup_terminal=-")
+        self.assertEqual(o.setup_terminals, {T_SETUP: [WS_SEAT], "t-r": [None]})
+
+    def test_an_older_predecessor_named_as_a_setup_terminal_is_left_out(self):
+        rows = roster("orchestrator name=o terminal=t1", "retired-terminal terminal=t-old of=o2 handed=2026-12-01T00:00:00Z",
+                      "seat name=s1 setup_terminal=t-old")
+        older, left_out = closeguard.older_predecessors(rows, {})
+        self.assertEqual(older, {})
+        self.assertEqual([t for t, _ in left_out], ["t-old"])
+        rows = roster("orchestrator name=o terminal=t1", "retired-terminal terminal=t-old of=o2 handed=2026-12-01T00:00:00Z",
+                      "retired name=s1 setup_terminal=t-old")
+        self.assertEqual(closeguard.older_predecessors(rows, {})[0], {})
 
 
 if __name__ == "__main__":

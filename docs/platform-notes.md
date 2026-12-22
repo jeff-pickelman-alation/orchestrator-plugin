@@ -448,6 +448,35 @@ What the archive guard's launch route (`closeguard._archive_launched`, `CREATE_G
   is closed nothing on the host ties it, or the workspace, to the record that launched it. The archive therefore closes
   the launch terminals itself, after its checks, and a `--terminal` close first leaves the archive refused.
 
+### The setup terminal (probed on CLI 2.0.21, 2026-12-21)
+
+What the archive guard's setup route (`closeguard._setup_rule`, `lib/shellprocs.py`) rests on, probed against a
+throwaway project with a setup script (one that ends in 3 s, one that runs 15 minutes).
+
+- **The create names it, and nothing else does.** `workspaces create --agent` in a project with a setup script returns
+  `terminals: [{"terminalId": <id>, "label": "Workspace Setup"}]` beside `agents[0]`. `terminals list` gives that
+  terminal `title: null` and no label, so the create result is the only record of which terminal it is.
+- **Both terminals start within the create's own bound.** The setup terminal's `createdAt` was 334 and 1256 ms after
+  the workspace's over two creates, the agent's 286 and 665 ms: both inside `CREATE_GAP_MS` (5 s).
+- **It is a login shell the host types the setup command into, and it stays open.** The pty daemon starts it as the
+  leader of its own session and process group, on its own tty, with the new worktree as its working folder. After the
+  script ends it sits at a prompt: `stat` `Ss+`, `tpgid` equal to its `pgid`, no child, and `lsof` of its tty device
+  shows only that shell (the daemon does not hold the slave side). That `lsof` runs without `-b`: under `-b` macOS
+  lsof cannot stat a device named on its command line (`status error on /dev/ttys045: Resource temporarily
+  unavailable`), prints its usage and exits 1 with nothing on stdout, the same exit as "nobody has it open". While the script runs, `tpgid` is the script's
+  group, with `sh` and `sleep` children on the same tty. The screen reads `<prompt> sh ./<setup script> ...` followed
+  by the script's output and the same prompt again.
+- **The terminal id cannot be read off the shell.** `ps -E` shows no environment for `/bin/zsh`, `/bin/sh` or
+  `/bin/sleep` (macOS hides it for platform binaries), and the terminal listing has no pid, so the shell is found by
+  host facts: its start second against the terminal's `createdAt` and its working folder against the worktree. The
+  seat's own shell starts in the same second with the same folder, so the two are told apart only once the seat's
+  terminal is closed.
+- **`attached` says whether something has the terminal on screen; a pane does not.** A `terminals attach` running in
+  the background turned the setup terminal's `attached` to `true`, and ending it turned it back to `false`, with no
+  pane in the workspace. Opening the workspace in the app made a tab for each terminal, the setup terminal's included,
+  and `attached` was `true` only for the terminal of the active tab. So a pane showing the setup terminal is the app's
+  own doing, and `attached: false` is the sign that nobody is looking at it.
+
 ## GitHub reads (probed)
 
 What `orch-pr-watch` rests on. Probed read-only against GitHub (`gh` 2.105) on 2026-11-20 to 2026-11-23, plus one

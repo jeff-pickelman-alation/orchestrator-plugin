@@ -18,7 +18,9 @@ hostile agent.
 
 An archive is refused while a terminal the workspace lists is live and the address is `online`: the refusal names each
 one (a seat's with its `orch-close --terminal` form, any other as the partner's) and its `partner:` lines close those
-terminals, not the archive. After the archive it prints `terminal: live <id> (<title>) when archived` for each one a
+terminals, not the archive. The one exception is the setup terminal a seat or retired row of that workspace records as
+`setup_terminal=`: the archive closes it first when it is the only live terminal, no chat session is live and it is
+idle at its prompt (`closeguard._setup_rule`), and `--terminal` on it is refused. After the archive it prints `terminal: live <id> (<title>) when archived` for each one a
 closed-address archive left, then one `worktree:` line: `gone <path>`, or `kept <path>: ...` (the host archive of
 CLI 2.0.19 leaves the folder on disk until the host deletes the workspace).
 

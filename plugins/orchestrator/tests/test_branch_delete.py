@@ -387,6 +387,56 @@ class OthersNamingTests(unittest.TestCase):
         self.assertIn("could not be searched for W1", closerun.others_naming(call, "/r/effort", "W1", ["T1"]))
 
 
+class SetupOthersTests(unittest.TestCase):
+    """`closerun.setup_others`: the strict search for the records folders naming a setup terminal. It passes only when
+    this folder's own match comes back and no other folder's does; each test below plants one answer that must refuse."""
+
+    OWN = (0, "match /r/effort\n")
+
+    def why(self, policy_root=OWN, own_root=OWN):
+        """The reason, with one planted (exit, stdout) for the search under each root, and the commands asked."""
+        asked = []
+
+        def call(cmd, timeout=None):
+            asked.append(cmd)
+            code, out = own_root if "--root" in cmd else policy_root
+            return subprocess.CompletedProcess(cmd, code, out, "")
+        return closerun.setup_others(call, "/r/effort", "T1"), asked
+
+    def test_only_its_own_match_is_no_reason_and_both_roots_are_asked_without_except(self):
+        why, asked = self.why()
+        self.assertEqual(why, "")
+        self.assertEqual(asked, [["orch-roster", "find", "--terminal", "T1"],
+                                 ["orch-roster", "find", "--terminal", "T1", "--root", "/r"]])
+
+    def test_a_folder_outside_the_policy_root_is_found_under_its_own(self):
+        self.assertEqual(self.why(policy_root=(1, "none\n"))[0], "")
+
+    def test_a_core_that_does_not_read_the_field_refuses(self):
+        # it answers a clean none everywhere, which must not read as "no other folder names it"
+        why = self.why(policy_root=(1, "none\n"), own_root=(1, "none\n"))[0]
+        self.assertIn("does not read setup_terminal=", why)
+
+    def test_another_folders_match_refuses_beside_its_own(self):
+        why = self.why(own_root=(0, "match /r/effort\nmatch /r/other\n"))[0]
+        self.assertIn("another records folder names T1: match /r/other", why)
+
+    def test_a_skipped_folder_refuses_beside_its_own_match(self):
+        why = self.why(policy_root=(0, "match /r/effort\nskipped /r/broken: roster does not parse (x)\n"))[0]
+        self.assertIn("could not be read in the search for T1: skipped /r/broken", why)
+
+    def test_an_exit_1_without_none_first_refuses(self):
+        self.assertIn("without a none line", self.why(own_root=(1, ""))[0])
+
+    def test_any_other_exit_refuses(self):
+        self.assertIn("exited 3", self.why(policy_root=(3, ""))[0])
+
+    def test_a_search_that_cannot_run_refuses(self):
+        def call(cmd, timeout=None):
+            raise closerun.Stop(1, "orch-roster not found")
+        self.assertIn("could not be searched for T1", closerun.setup_others(call, "/r/effort", "T1"))
+
+
 class UrlUpstreamTests(RepoCase):
     """`git push -u <url> <branch>` records the URL, not a remote name, as `branch.<b>.remote`."""
 

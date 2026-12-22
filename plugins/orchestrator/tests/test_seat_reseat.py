@@ -486,6 +486,27 @@ class GateTests(SeatReseatCase):
         proc = self.run_cmd("--ignore-terminal", OTHER)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
+    def test_fence_passes_the_rows_own_setup_terminal(self):
+        """The create starts the setup terminal with the workspace, before any session, so it is no successor."""
+        setup = "bbbbbbbb-0000-4000-8000-000000000005"
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "setup_terminal=%s" % setup)
+        self.world(sessions=[session(PRED), session(setup, title="zsh")])
+        proc = self.run_cmd()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_the_planted_violation_a_setup_terminal_passes_no_other_terminal(self):
+        # a fence that passes every terminal once the row names a setup terminal, or that passes an unrecorded one,
+        # fails this
+        setup = "bbbbbbbb-0000-4000-8000-000000000005"
+        self.cli("orch-roster", "--dir", self.records, "set", SEAT, "setup_terminal=%s" % setup)
+        self.world(sessions=[session(PRED), session(setup), session(OTHER, title="zsh")])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, OTHER, "title=zsh")
+        self.assertNotIn(setup, proc.stderr)
+        self.world(sessions=[session(PRED), session(OTHER, title="zsh")])
+        proc = self.run_cmd()
+        self.assert_refused(proc, EXIT_REFUSED, OTHER, "title=zsh")
+
     def test_fence_ignores_exited_terminal(self):
         self.world(sessions=[session(PRED), session(OTHER, exited=True)])
         proc = self.run_cmd()

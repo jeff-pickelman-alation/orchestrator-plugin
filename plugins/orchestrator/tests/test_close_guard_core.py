@@ -427,7 +427,8 @@ class LaunchedVerb(Root):
     def test_a_terminal_any_roster_row_names_is_refused(self):
         # the planted violation: a launch row for a live seat's terminal would mislabel it
         for text in ("seat name=a from=a terminal=TL\n", "seat name=a from=a successor=TL\n",
-                     "orchestrator name=o terminal=TL\n", "retired name=old terminal=TL\n"):
+                     "orchestrator name=o terminal=TL\n", "retired name=old terminal=TL\n",
+                     "seat name=a from=a setup_terminal=TL\n", "retired name=old setup_terminal=TL\n"):
             self.put_roster(self.r, text)
             out = self.roster(self.r, "launched", "TL", "of=o")
             self.assertEqual(out.returncode, EXIT_REFUSED, text)
@@ -509,6 +510,17 @@ class FindTerminal(Root):
         self.put_roster(r, "orchestrator name=o terminal=T0\nseat name=a from=a terminal=T1 successor=T2\n"
                            "retired name=old terminal=T3\nretired-terminal terminal=T4 of=o\n")
         for terminal in ("T0", "T1", "T2", "T3", "T4"):
+            out = self.find(terminal)
+            self.assertEqual(out.returncode, 0, (terminal, out.stderr))
+            self.assertEqual(out.stdout.splitlines(), ["match %s" % r], terminal)
+
+    def test_the_planted_violation_a_setup_terminal_on_a_seat_or_retired_row_matches(self):
+        # a finder that reads no `setup_terminal=` fails this: another folder's archive would then take a setup
+        # terminal this folder still names for one nobody else names
+        r = self.folder("e1")
+        self.put_roster(r, "seat name=a from=a terminal=T1 setup_terminal=TS1\n"
+                           "retired name=old terminal=T3 setup_terminal=TS3\n")
+        for terminal in ("TS1", "TS3"):
             out = self.find(terminal)
             self.assertEqual(out.returncode, 0, (terminal, out.stderr))
             self.assertEqual(out.stdout.splitlines(), ["match %s" % r], terminal)

@@ -12,7 +12,7 @@ import unittest
 from unittest import mock
 
 import nx_wrapper_rows
-from test_nx_wait import HookCase, decides, nxmatch
+from test_nx_wait import HookCase, decides, nxmatch, setUpModule  # noqa: F401 -- setUpModule strips the lane's variables
 
 BUILD = "pnpm nx build web"
 SERVE = "pnpm nx run web:serve"

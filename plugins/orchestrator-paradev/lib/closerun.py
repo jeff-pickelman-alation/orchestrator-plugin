@@ -7,11 +7,13 @@ and the re-list disagrees.
 """
 import os
 import shlex
+import time
 
 import branchdelete
 import closeguard
 import ownworkspace
 import paradevws
+import shellprocs
 import worktreework
 from closeguard import EXIT_BAD, EXIT_FAILED, EXIT_NOT_CLOSED, EXIT_REFUSED
 from paradevws import Stop
@@ -243,6 +245,9 @@ def run(args):
         if verdict.pending == "only_copy":  # the count fetches, so it runs only once every cheaper condition allows
             live.launch.only_copy = count_only_copies(live.launch.where)
             verdict = closeguard.judge(target, owned, live, own)
+        if verdict.pending == "setup_idle":  # sampled last, so the close follows the second sample at once
+            setup_samples(call, live.setup, verdict_terminal(live), target["id"])
+            verdict = closeguard.judge(target, owned, live, own)
         if not verdict.allowed:
             raise Refused(verdict.reason, verdict.partner)
         if live.chats_unread is not None:  # a chat could be live: never an allow, but after every cheaper refusal
@@ -256,9 +261,12 @@ def run(args):
     if target["kind"] != "archive":
         chats_ending(target, live)
     if args.dry_run:
-        if verdict.closes:
+        if verdict.route == "launch":
             say("dry run: the archive would first close %s; the remote of branch %s was fetched to count its commits"
                 % (", ".join(verdict.closes), live.launch.where[1]))
+        elif verdict.route == "setup":
+            say("dry run: the archive would first close the setup terminal %s (%s)" % (
+                ", ".join(verdict.closes), setup_close_way(target["id"], verdict.closes[0])))
         say("dry run: nothing was closed. The command: %s" % quoted(raw))
         return 0
     if target["kind"] == "archive":
@@ -278,18 +286,22 @@ def gather(call, records, target, args, env_terminal, env_workspace, session_id,
         if not target.get("own") and wid in workspaces:
             if not workspaces[wid]["session"]:
                 dirty[wid] = worktree_work(wid, workspaces[wid].get("path"))
-            terminals = dict((tid, s.get("title")) for tid, s in paradevws.sessions(wid).items()
-                             if tid and not s.get("exited"))
+            listed = paradevws.terminals_list(wid)
+            terminals = dict((s.get("terminalId"), s.get("title")) for s in listed.get("sessions") or []
+                             if isinstance(s, dict) and s.get("terminalId") and not s.get("exited"))
             try:
                 chats = live_chats(wid, owned.state == "closed")
             except Stop as stop:
                 unread = stop
-        launch = None
+        launch = setup = None
         if (not target.get("own") and owned.state != "closed" and wid in workspaces and wid not in owned.workspaces
                 and closeguard.launch_rows_for(owned, wid)):
             launch = launch_facts(call, records, wid, workspaces[wid], owned)
+        tid = None if target.get("own") or owned.state == "closed" else closeguard.setup_terminal_of(owned, wid, terminals)
+        if tid and wid in owned.workspaces:
+            setup = setup_facts(call, records, tid, workspaces[wid], listed)
         return (closeguard.Live(workspaces=workspaces, dirty=dirty, live_terminals=terminals, live_chats=chats,
-                                chats_unread=unread, launch=launch),
+                                chats_unread=unread, launch=launch, setup=setup),
                 closeguard.Own(env_terminal, env_workspace))
     sessions = paradevws.sessions(wid)
     listing = paradevws.panes_listing(wid)
@@ -421,7 +433,7 @@ BRANCH_NONE = "branch: none: a session workspace has no project branch (its repo
 def act_archive(call, target, owned, live, rows, verdict):
     wid = target["id"]
     if verdict.closes:
-        close_launch_terminals(call, wid, verdict.closes, (live.workspaces.get(wid) or {}).get("path"))
+        close_route_terminals(call, wid, verdict.closes, (live.workspaces.get(wid) or {}).get("path"), verdict.route)
     closed = owned.state == "closed"
     clear = closeguard.clear_tags_cmd(wid)
     entry = live.workspaces.get(wid) or {}
@@ -447,7 +459,7 @@ def act_archive(call, target, owned, live, rows, verdict):
     why = closeguard.archive_failure(proc, wid)
     if why:
         raise Stop(EXIT_FAILED if proc.returncode != 0 else EXIT_NOT_CLOSED,
-                   why + (AFTER_LAUNCH_CLOSE % wid if verdict.closes else ""))
+                   why + (AFTER_CLOSE[verdict.route].format(w=wid) if verdict.closes else ""))
     say("archived: %s" % wid)
     if not own:
         # Only on a closed address (an online one refuses them), or on the launch route, whose terminals were closed
@@ -479,24 +491,39 @@ def act_archive(call, target, owned, live, rows, verdict):
 
 # ---------------------------------------------------------------- the launch route of an archive
 
+def strict_find(call, flag, value, root, except_records=None):
+    """(the answer's lines, "") of one `orch-roster find`, or (None, why it is no answer). An exit 1 is a none only with
+    `none` as its first line: a finder that crashed exits 1 too, with nothing to read."""
+    failed = "the %srecords folders could not be searched for %s" % ("other " if except_records else "", value)
+    cmd = (["orch-roster", "find", flag, value] + (["--except", except_records] if except_records else [])
+           + (["--root", root] if root else []))
+    try:
+        proc = call(cmd)
+    except Stop as stop:
+        return None, "%s (%s)" % (failed, flat(stop))
+    if proc.returncode == 2 and flag == "--workspace":
+        return None, "orch-roster find has no --workspace: update the orchestrator plugin"
+    lines = (proc.stdout or "").splitlines()
+    if proc.returncode not in (0, 1) or (proc.returncode == 1 and lines[:1] != ["none"]):
+        return None, "%s (orch-roster find exited %s%s)" % (
+            failed, proc.returncode, "" if proc.returncode != 1 else " without a none line")
+    return lines, ""
+
+
+def search_roots(records):
+    """The two roots a strict search runs under: the policy's records root (None) and the folder that holds `records`."""
+    return None, os.path.dirname(records)
+
+
 def others_naming(call, records, wid, terminals):
-    """"" when no records folder but `records` names `wid` or one of `terminals`, else why. Searched under the policy's
-    records root and under the folder that holds `records`. Strict, unlike `elsewhere`: a skipped folder, a failed
-    search or a core with no `find --workspace` is a reason, since this answer alone lets a workspace go. An exit 1 is
-    a none only with `none` as its first line: a finder that crashed exits 1 too, with nothing to read."""
-    for root in (None, os.path.dirname(records)):
+    """"" when no records folder but `records` names `wid` or one of `terminals`, else why. Strict, unlike `elsewhere`:
+    a skipped folder, a failed search or a core with no `find --workspace` is a reason, since this answer alone lets a
+    workspace go."""
+    for root in search_roots(records):
         for flag, value in [("--workspace", wid)] + [("--terminal", tid) for tid in sorted(terminals)]:
-            cmd = ["orch-roster", "find", flag, value, "--except", records] + (["--root", root] if root else [])
-            try:
-                proc = call(cmd)
-            except Stop as stop:
-                return "the other records folders could not be searched for %s (%s)" % (value, flat(stop))
-            if proc.returncode == 2 and flag == "--workspace":
-                return "orch-roster find has no --workspace: update the orchestrator plugin"
-            lines = (proc.stdout or "").splitlines()
-            if proc.returncode not in (0, 1) or (proc.returncode == 1 and lines[:1] != ["none"]):
-                return "the other records folders could not be searched for %s (orch-roster find exited %s%s)" % (
-                    value, proc.returncode, "" if proc.returncode != 1 else " without a none line")
+            lines, why = strict_find(call, flag, value, root, records)
+            if why:
+                return why
             for line in lines:
                 if line.startswith("match ") or line.startswith("skipped "):
                     return "another records folder may name %s: %s" % (value, line)
@@ -561,17 +588,23 @@ def count_only_copies(where):
     return "branch %s has %s" % (branch, branchdelete.commits_phrase(count)) if count else ""
 
 
-# A stop once a launch terminal is closed: the listing no longer ties the workspace to its launch rows, so the launch
-# route refuses it from then on, and the closed-address sweep (`closeguard._archive`) is the route left.
-AFTER_LAUNCH_CLOSE = ("; a launch terminal is closed, so --archive refuses %s while the address is online: the effort's "
-                      "close-out archives it once the address is closed (copy out any work first)")
+# A stop once a route's terminal is closed names the route left, per route. Launch: the listing no longer ties the
+# workspace to its launch rows, so the launch route refuses it from then on, and the closed-address sweep
+# (`closeguard._archive`) is the route left. Setup: the workspace stays on its roster row, so with nothing live a
+# second run archives it.
+AFTER_CLOSE = {
+    "launch": ("; a launch terminal is closed, so --archive refuses {w} while the address is online: the effort's "
+               "close-out archives it once the address is closed (copy out any work first)"),
+    "setup": "; the setup terminal of {w} is closed: run orch-close --archive {w} again once nothing in it is live",
+}
 
 
-def close_launch_terminals(call, wid, tids, path):
-    """Close each launch terminal the judge named before the archive runs, then read the workspace again: it must list
-    no terminal and its worktree must still hold no work (an agent can write as it ends). Anything else is a Stop, and
-    the archive does not run; a Stop after the first close names the route left (AFTER_LAUNCH_CLOSE)."""
-    after = ": %s was not archived" % wid + AFTER_LAUNCH_CLOSE % wid
+def close_route_terminals(call, wid, tids, path, route):
+    """Close each terminal the judge named for `route` before the archive runs, then read the workspace again: the
+    launch route must list no terminal, the setup route no live one, and the worktree must still hold no work (an
+    agent can write as it ends). Anything else is a Stop, and the archive does not run; a Stop once a terminal is
+    closed names the route left (AFTER_CLOSE)."""
+    after = ": %s was not archived" % wid + AFTER_CLOSE[route].format(w=wid)
     panes = closeguard.Live(panes=closeguard.listed_panes(paradevws.panes_listing(wid)))
     for n, tid in enumerate(tids):
         close_one(call, wid, tid, pane_showing(panes, tid), after if n else ": %s was not archived" % wid)
@@ -580,6 +613,8 @@ def close_launch_terminals(call, wid, tids, path):
     except Stop as stop:
         raise Stop(stop.code, "closed %s, but the terminals of %s could not be listed again (%s)%s" % (
             ", ".join(tids), wid, flat(stop), after))
+    if route == "setup" and left is not None:
+        left = dict((t, v) for t, v in left.items() if not v["exited"])
     if left != {}:
         raise Stop(EXIT_REFUSED, "closed %s, but workspace %s %s%s" % (
             ", ".join(tids), wid, "lists %s" % ", ".join(sorted(left)) if left else "lists terminals of an unknown shape",
@@ -588,3 +623,75 @@ def close_launch_terminals(call, wid, tids, path):
     if held != "":
         raise Stop(EXIT_REFUSED, "closed %s, but the worktree of %s %s%s" % (
             ", ".join(tids), wid, "now holds work: %s" % held if held else "could not be read", after))
+
+
+# ---------------------------------------------------------------- the setup route of an archive
+
+def setup_others(call, records, tid):
+    """"" when the strict search finds `tid` named by this records folder and by no other, else why. Run without
+    `--except`, so this folder's own match is the positive control that the installed core reads `setup_terminal=`: a
+    core that does not would find nothing anywhere and read as clear."""
+    own, seen = os.path.realpath(records), False
+    for root in search_roots(records):
+        lines, why = strict_find(call, "--terminal", tid, root)
+        if why:
+            return why
+        for line in lines:
+            if line.startswith("skipped "):
+                return "a records folder could not be read in the search for %s: %s" % (tid, line)
+            if line.startswith("match "):
+                if os.path.realpath(line[len("match "):]) != own:
+                    return "another records folder names %s: %s" % (tid, line)
+                seen = True
+    if not seen:
+        return ("the search for %s did not find this records folder, which records it: the installed orchestrator "
+                "plugin does not read setup_terminal= (update it)" % tid)
+    return ""
+
+
+def setup_facts(call, records, tid, entry, listed):
+    """The `closeguard.SetupFacts` of an online archive whose workspace lists `tid`, the setup terminal a row records.
+    `listed` is the terminal listing the gather already read; the samples and the screen stay PENDING."""
+    rows = listed.get("sessions") if isinstance(listed, dict) else None
+    attached = dict((s.get("terminalId"), s.get("attached")) for s in rows or [] if isinstance(s, dict))
+    return closeguard.SetupFacts(listing=closeguard.listed_terminals_of(listed), attached=attached,
+                                 created=closeguard.parse_created(entry.get("created")), worktree=entry.get("path"),
+                                 others=setup_others(call, records, tid))
+
+
+def verdict_terminal(live):
+    """The setup terminal the facts were gathered for: the one live terminal of the workspace."""
+    return sorted(live.live_terminals)[0]
+
+
+def take_sample(call, created):
+    try:
+        return shellprocs.take(call, created, closeguard.CREATE_GAP_MS)
+    except Stop as stop:
+        return shellprocs.Sample(error=flat(stop), at=time.monotonic())
+
+
+def screen_text(wid, tid):
+    """The text of the screen of `tid`, or None when it cannot be read."""
+    try:
+        return paradevws.read_text(wid, tid)
+    except Stop:
+        return None
+
+
+def setup_samples(call, facts, tid, wid, sleep=time.sleep):
+    """Take the two process samples at least `SETUP_SAMPLE_GAP` apart, then read the screen."""
+    created = facts.listing[tid]["created"]
+    facts.first = take_sample(call, created)
+    sleep(max(0.0, closeguard.SETUP_SAMPLE_GAP - (time.monotonic() - facts.first.at)) + 0.05)
+    facts.second = take_sample(call, created)
+    facts.screen = screen_text(wid, tid)
+
+
+def setup_close_way(wid, tid):
+    """How the setup terminal's close would run: through the pane that shows it, else `terminals close`."""
+    try:
+        pane = pane_showing(closeguard.Live(panes=closeguard.listed_panes(paradevws.panes_listing(wid))), tid)
+    except Stop as stop:
+        return "the panes could not be listed: %s" % flat(stop)
+    return "through pane %s" % pane if pane else "terminals close"

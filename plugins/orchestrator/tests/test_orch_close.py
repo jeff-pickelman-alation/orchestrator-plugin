@@ -114,7 +114,7 @@ STUB = textwrap.dedent(r'''
             wid = opt("--workspace")
             print(json.dumps([c for c in st.get("chats", []) if c.get("workspace", wid) == wid]))
     elif op == "terminals read":
-        print(json.dumps({"text": ""}))
+        print(json.dumps({"text": st.get("screens", {}).get(opt("--terminal"), "")}))
     else:
         sys.stderr.write("stub: unexpected call %r\n" % args)
         sys.exit(99)
@@ -1050,6 +1050,163 @@ class LaunchArchiveTests(CloseCase):
         proc = self.close("--archive", WS_SEAT)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual([c for c in self.roster_calls() if "--workspace" in c and c[:1] == ["find"]], [])
+
+
+# The setup route: stubs for the process probe. `ps` prints the state's `ps` rows and a row for its caller (orch-close
+# itself, the own-pid control); `lsof` answers the cwd and tty-holder questions from the state's `lsof` map.
+PS_STUB = textwrap.dedent(r"""
+    #!/usr/bin/env python3
+    import json, os
+    with open(os.path.join(os.environ["STUB_DIR"], "state.json")) as fh:
+        st = json.load(fh)
+    own = os.getppid()
+    print("%5d     1 %5d %5d S+   ttys001    0:00.30 Mon Dec 21 21:00:00 2026     /usr/bin/python3" % (own, own, own))
+    for row in st.get("ps", []):
+        print(row)
+""").lstrip()
+LSOF_STUB = textwrap.dedent(r"""
+    #!/usr/bin/env python3
+    import json, os, sys
+    with open(os.path.join(os.environ["STUB_DIR"], "state.json")) as fh:
+        st = json.load(fh)
+    key = " ".join(sys.argv[1:])
+    if key not in st.get("lsof", {}):
+        sys.exit(1)
+    sys.stdout.write(st["lsof"][key])
+""").lstrip()
+T_SETUP = "t-setup"
+SETUP_WS_CREATED = "2026-12-21T20:09:26.015Z"
+SETUP_CREATED_MS = 1797883766015 + 334
+SETUP_SCREEN = "[u@h probe]$ sh ./setup.sh\nsetup-done\n[u@h probe]$ "
+
+
+class SetupArchiveTests(CloseCase):
+    """The setup route of an online archive: the seat's terminal is closed and the one live terminal left is the setup
+    terminal the create recorded as the row's `setup_terminal=`. A real `sleep` stands in for the shell (its pid and
+    cwd are real, so Linux reads its cwd from /proc); `ps` and `lsof` are stubs."""
+
+    def setUp(self):
+        super().setUp()
+        self.seat_terminals_exited()
+        for name, text in (("ps", PS_STUB), ("lsof", LSOF_STUB)):
+            path = os.path.join(self.stub, name)
+            with open(path, "w") as fh:
+                fh.write(text)
+            os.chmod(path, 0o755)
+        self.shell = subprocess.Popen(["sleep", "300"], cwd=self.trees[WS_SEAT])
+        self.addCleanup(self.shell.wait)
+        self.addCleanup(self.shell.kill)
+        pid = self.shell.pid
+        for w in self.state["workspaces"]:
+            if w["id"] == WS_SEAT:
+                w["createdAt"] = SETUP_WS_CREATED
+        self.state["terminals"][T_SETUP] = {"exited": False, "workspace": WS_SEAT, "createdAt": SETUP_CREATED_MS,
+                                            "attached": False}
+        for tid in (T_SEAT, T_UNSHOWN):  # the host gives every terminal a createdAt
+            self.state["terminals"][tid]["createdAt"] = SETUP_CREATED_MS - 48
+        self.state["ps"] = ["%5d   900 %5d %5d Ss+  ttys045    0:00.12 Mon Dec 21 20:09:26 2026     /bin/zsh"
+                            % (pid, pid, pid)]
+        self.state["lsof"] = {"-b -w -a -p %d -d cwd -Fn" % pid: "p%d\nfcwd\nn%s\n" % (pid, self.trees[WS_SEAT]),
+                              "-w -t /dev/ttys045": "%d\n" % pid}
+        self.state["screens"] = {T_SETUP: SETUP_SCREEN}
+        self.save_state()
+        self.core("orch-roster", "--dir", self.dir, "set", "seat-x", "setup_terminal=" + T_SETUP)
+
+    def test_the_idle_setup_terminal_is_closed_then_the_workspace_archived(self):
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNoTraceback(proc)
+        lines = proc.stdout.splitlines()
+        self.assertTrue(lines[0].startswith("allowed: workspace %s" % WS_SEAT), lines)
+        self.assertIn("closed: %s (terminal close)" % T_SETUP, lines)
+        self.assertIn("archived: %s" % WS_SEAT, lines)
+        self.assertEqual(self.mutating(), [
+            ["terminals", "close", "--workspace", WS_SEAT, "--local", "--terminal", T_SETUP, "--json"],
+            ["workspaces", "archive", WS_SEAT, "--local", "--json"]])
+
+    def test_a_pane_showing_the_idle_setup_terminal_is_closed_through_the_pane(self):
+        self.state["panes"].append({"id": "pane-setup", "terminalId": T_SETUP, "kind": "terminal"})
+        self.save_state()
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("closed: %s (pane pane-setup)" % T_SETUP, proc.stdout.splitlines())
+        self.assertEqual(self.mutating()[0], ["panes", "close", "--workspace", WS_SEAT, "--pane", "pane-setup", "--json"])
+        self.assertEqual(self.mutating()[-1], ["workspaces", "archive", WS_SEAT, "--local", "--json"])
+
+    def test_a_dry_run_names_the_close_and_changes_nothing(self):
+        self.state["panes"].append({"id": "pane-setup", "terminalId": T_SETUP, "kind": "terminal"})
+        self.save_state()
+        proc = self.close("--archive", WS_SEAT, "--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("dry run: the archive would first close the setup terminal %s (through pane pane-setup)" % T_SETUP,
+                      proc.stdout)
+        self.assertEqual(self.mutating(), [])
+
+    def assertRefused(self, proc, text):
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn(text, proc.stdout)
+        self.assertIn("partner: ! superset terminals close --workspace %s --local --terminal %s --json"
+                      % (WS_SEAT, T_SETUP), proc.stdout)
+        self.assertEqual(self.mutating(), [])
+        self.assertNoTraceback(proc)
+
+    def test_an_attached_setup_terminal_is_refused(self):
+        self.state["terminals"][T_SETUP]["attached"] = True
+        self.save_state()
+        self.assertRefused(self.close("--archive", WS_SEAT), "attached (true)")
+
+    def test_a_listing_without_attached_is_refused(self):
+        del self.state["terminals"][T_SETUP]["attached"]
+        self.save_state()
+        self.assertRefused(self.close("--archive", WS_SEAT), "attached (null)")
+
+    def test_a_running_setup_script_is_refused(self):
+        pid = self.shell.pid
+        self.state["ps"] = ["%5d   900 %5d %5d Ss   ttys045    0:00.12 Mon Dec 21 20:09:26 2026     /bin/zsh"
+                            % (pid, pid, pid + 1),
+                            "%5d %5d %5d %5d S+   ttys045    0:00.01 Mon Dec 21 20:09:27 2026     /bin/sh"
+                            % (pid + 1, pid, pid + 1, pid + 1)]
+        self.save_state()
+        self.assertRefused(self.close("--archive", WS_SEAT), "does not hold its tty's foreground")
+
+    def test_unsent_text_at_the_prompt_is_refused(self):
+        self.state["screens"] = {T_SETUP: SETUP_SCREEN + "rm -rf build"}
+        self.save_state()
+        self.assertRefused(self.close("--archive", WS_SEAT), "does not end at the prompt")
+
+    def test_another_records_folder_naming_it_is_refused(self):
+        other = os.path.join(self.tmp, "other-records")
+        os.mkdir(other)
+        with open(os.path.join(other, "roster"), "w") as fh:
+            fh.write("seat name=a from=a terminal=%s\n" % T_SETUP)
+        self.assertRefused(self.close("--archive", WS_SEAT), "another records folder names %s" % T_SETUP)
+
+    def test_a_terminal_close_of_it_is_refused_and_names_the_archive(self):
+        proc = self.close("--workspace", WS_SEAT, "--terminal", T_SETUP)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("orch-close --archive %s closes it" % WS_SEAT, proc.stdout)
+        self.assertEqual(self.mutating(), [])
+
+    def test_a_closed_address_closes_nothing_and_names_it_live(self):
+        self.close_address()
+        proc = self.close("--archive", WS_SEAT, token=False)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("terminal: live %s (untitled) when archived" % T_SETUP, proc.stdout.splitlines())
+        self.assertEqual([c[:2] for c in self.mutating()], [["workspaces", "archive"], ["workspaces", "update"]])
+
+    def test_a_terminal_started_as_it_closes_stops_before_the_archive_and_names_the_rerun(self):
+        proc = self.close("--archive", WS_SEAT, env=dict(self.env, STUB_SPAWN_ON_CLOSE="t-new@" + WS_SEAT))
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("lists t-new", proc.stderr + proc.stdout)
+        self.assertIn("run orch-close --archive %s again" % WS_SEAT, proc.stderr + proc.stdout)
+        self.assertNotIn(["workspaces", "archive", WS_SEAT, "--local", "--json"], self.calls())
+
+    def test_a_row_without_setup_terminal_keeps_todays_refusal(self):
+        self.core("orch-roster", "--dir", self.dir, "set", "seat-x", "setup_terminal=-")
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("terminal %s (untitled) is live in workspace %s and on no seat-side row: your partner's to close"
+                      % (T_SETUP, WS_SEAT), proc.stdout)
 
 
 WS_SESSION = "ws-session"

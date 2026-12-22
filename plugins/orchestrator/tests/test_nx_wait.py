@@ -24,6 +24,17 @@ sys.path.insert(0, os.path.join(NX, "lib"))
 sys.dont_write_bytecode = True
 import nxmatch  # (the pure functions: analyse, pieces)
 
+# The lane's own settings. A session that sets one (a machine's settings.json `env` does) would change what every test
+# in a module that runs the lane decides, so each such module strips them for its run and puts them back after; a test
+# that wants one sets it for its own call.
+LANE_VARS = ("ORCH_NX_LANE_TARGETS", "ORCH_NX_LANE_SLOTS")
+
+
+def setUpModule():
+    saved = {k: os.environ.pop(k) for k in LANE_VARS if k in os.environ}
+    unittest.addModuleCleanup(os.environ.update, saved)
+
+
 with open(os.path.join(NX, ".claude-plugin", "plugin.json"), encoding="utf-8") as _fh:
     CFG = json.load(_fh)["userConfig"]
 with open(os.path.join(NX, "hooks", "hooks.json"), encoding="utf-8") as _fh:

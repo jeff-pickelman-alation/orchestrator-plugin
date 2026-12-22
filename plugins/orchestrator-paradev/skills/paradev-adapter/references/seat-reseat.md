@@ -108,7 +108,9 @@ not the banner's.
   message wakes the old session, and its turn no longer ends on the path.
 - **`--ignore-terminal <id>`** passes the fence for a live terminal that is not a session for this seat (your
   partner's shell). Pass it only after you have read that terminal: a successor an earlier run or a by-hand re-seat
-  started looks exactly like it, and the fence refuses both so that a seat never gets two successors.
+  started looks exactly like it, and the fence refuses both so that a seat never gets two successors. The row's own
+  `setup_terminal=` passes without it: the create started that shell with the workspace, before any session, and the
+  re-seat leaves it open for the archive.
 - **A refusal that says the input box rules are missing** is a read that lost them, usually a background pane's. It
   says what stands where the two rules belong (`blank` for a lost read, or a rule's `─` count, width and the classes of
   any other characters; never a title or other text), so quote that part when you report it. Run the `panes focus`

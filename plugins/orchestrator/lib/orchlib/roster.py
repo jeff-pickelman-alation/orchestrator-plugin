@@ -10,7 +10,9 @@ hex digits is a parse error.
          cache-ttl=
          [pane=]                                (kept by hand; `orch-seat-reseat` sets it to `-` as it moves `terminal=`,
                                                  then to the successor's pane once shown)
-    retired name= workspace= terminal= archived=
+         [setup_terminal=]                      (the terminal the create ran the project's setup script in, written
+                                                 with `terminal=`; the workspace's archive closes it when idle)
+    retired name= workspace= terminal= [setup_terminal=] archived=
     retired-terminal terminal= of= [handed=]  (the orchestrator's own replaced terminal; `handed=<time>` only when it
                                               was the address's prev_terminal as `me` replaced it: a hand-over, not
                                               a `handover_by: hand` one)
@@ -523,11 +525,11 @@ def _scan(root, readers, wanted, except_records=None):
 
 def _roster_ids(r):
     """Every terminal id a parsed roster names: `terminal=` of an orchestrator, seat, retired or retired-terminal row,
-    and a seat's `successor=`."""
+    and a seat's `successor=` and a seat or retired row's `setup_terminal=`."""
     ids = []
     for kind, row in r.rows:
         if kind in ("orchestrator", "seat", "retired", "retired-terminal"):
-            ids.extend(row[k] for k in ("terminal", "successor") if row.get(k))
+            ids.extend(row[k] for k in ("terminal", "successor", "setup_terminal") if row.get(k))
     return ids
 
 
@@ -542,7 +544,7 @@ def _address_terminals(folder):
 
 def find_terminal(root, terminal, except_records=None):
     """The records folders under `root` that name `terminal`, as `(matches, skipped)`: on a roster row (`terminal=` of
-    an orchestrator, seat, retired or retired-terminal row, or a seat's `successor=`) or as the address's
+    an orchestrator, seat, retired or retired-terminal row, a seat's `successor=`, a `setup_terminal=`) or as the address's
     `prev_terminal`. `except_records` is the caller's own folder, left out by realpath. A roster or address that
     cannot be read or parsed is a skip, so one broken folder neither ends the scan nor stands for an answer."""
     return _scan(root, [(ROSTER_NAME, _roster_terminals), (address.FILE_NAME, _address_terminals)], terminal,
@@ -568,7 +570,7 @@ def retire(r, name, archived=None):
     if r.retired_row(name) is not None:
         raise EditRefused(_retired_exists(name))
     new = {"name": name}
-    for key in ("workspace", "terminal"):
+    for key in ("workspace", "terminal", "setup_terminal"):
         if key in row:
             new[key] = row[key]
     if archived is not None:

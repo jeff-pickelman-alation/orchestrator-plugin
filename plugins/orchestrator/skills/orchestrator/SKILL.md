@@ -380,7 +380,8 @@ Several orchestrators can share one machine, and every seat shows up in one agen
   session), and takes a seat whose session still runs only from the row's terminal or workspace (a re-seat's
   successor): a worktree or branch match comes from the current directory, so it never displaces a running one.
 - **`retire` keeps a retired seat's `workspace` and `terminal`** in the file's `retired` row: the only terminals a
-  workspace reconcile may close (the boot step below, "after a restart").
+  workspace reconcile may close (the boot step below, "after a restart"). It keeps `setup_terminal=` too, which only
+  the workspace's archive closes (the workspace adapter's archive step).
 - **Off the roster means hands off, even when idle:** don't dispatch to it, re-seat it, close it or message it. Need
   capacity? Ask your partner; an idle seat in another pool is another orchestrator's spare. The one write into another
   effort's records folder is an inbox item through `orch-notify`, and the one message is the doorbell line it prints,
@@ -725,8 +726,8 @@ plan names each one. By case:
 
 - **The seat is live** (its row has `worktree=`): read `worktree=` first and write it in your notes and continuation,
   since the retired row no longer has it. Reset with `--path` left to the row: `--ttl unset --dir <records> --seat
-  <name>`, and retire the row after. `orch-roster retire` keeps only `name`, `workspace`, `terminal` and `archived`, so
-  afterwards `--dir --seat` exits 3 and `cache-ttl=` is gone.
+  <name>`, and retire the row after. `orch-roster retire` keeps only `name`, `workspace`, `terminal`,
+  `setup_terminal` and `archived`, so afterwards `--dir --seat` exits 3 and `cache-ttl=` is gone.
 - **The seat is already retired, and its folder stays:** `--path <worktree> --ttl unset` alone, with the `worktree=` you
   wrote down before retiring; the record is found by the folder.
 - **The close-out deletes the folder,** for a row with any `cache-ttl=` value, `5m` included, since every apply that
