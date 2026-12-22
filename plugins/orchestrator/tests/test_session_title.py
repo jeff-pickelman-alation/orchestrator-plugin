@@ -23,7 +23,8 @@ def marker(title):
 
 
 def submit(prompt, **extra):
-    payload = {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": prompt}
+    payload = {"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": prompt,
+               "transcript_path": os.path.join(tempfile.gettempdir(), "orch-no-such-transcript-dir", "t.jsonl")}
     payload.update(extra)
     return payload
 
@@ -47,10 +48,37 @@ class LibTests(unittest.TestCase):
         self.assertIsNone(sessiontitle.hook_output(dict(submit("go (orch-session-title=t)"), hook_event_name="Stop")))
 
     def test_an_unusable_title_is_dropped(self):
-        for bad in ("", "  ", "a(b", "a)b", "x" * 81, "a\x07b", None, 5):
+        for bad in ("", "  ", "a(b", "a)b", "x" * (sessiontitle.MAX_TITLE + 1), "a\x07b", None, 5):
             self.assertIsNone(sessiontitle.clean(bad), repr(bad))
         self.assertIsNone(sessiontitle.title_from_prompt("go (orch-session-title=)"))
         self.assertIsNone(sessiontitle.title_from_prompt(7))
+
+    def test_a_title_the_hook_takes_is_a_title_the_preset_emits(self):
+        """The hook refuses what `orch-reseat --domain` could never emit: another bracket (a look-alike ref tail), a pane
+        glyph, a look-alike letter, an edge space, a title over the limit. Control: what the preset emits passes."""
+        for ok in ("[orc] my-effort", "[orc] orch plugin.dev_2", "[orc] a", "plain name", "x" * sessiontitle.MAX_TITLE):
+            self.assertEqual(sessiontitle.clean(ok), ok, ok)
+        for bad in ("[orc] d [abc123]", "[orc] [x] d", "[orc]  d", "[orc] d ", " [orc] d", "[orc] \u2502d", "[orc] d\u2500",
+                    "[orc] caf\u00e9", "[orc] \u0434", "[orc] d\u200b", "[a-very-long-label-x] d", "[] d", "[orc] -",
+                    "[orc] " + "x" * sessiontitle.MAX_TITLE):
+            self.assertIsNone(sessiontitle.clean(bad), repr(bad))
+
+    def test_only_the_sessions_first_prompt_can_title_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prompt = "go " + marker("[orc] d")
+            transcript = os.path.join(tmp, "t.jsonl")
+            self.assertIsNotNone(sessiontitle.hook_output(submit(prompt, transcript_path=transcript)))  # control: none yet
+            with open(transcript, "w") as fh:  # only bookkeeping rows so far: still the first prompt
+                fh.write(json.dumps({"type": "permission-mode"}) + "\nnot json\n")
+                fh.write(json.dumps({"type": "api-request-blob", "message": {"role": "user", "content": []}}) + "\n")
+            self.assertIsNotNone(sessiontitle.hook_output(submit(prompt, transcript_path=transcript)))
+            with open(transcript, "a") as fh:
+                fh.write(json.dumps({"type": "user", "message": {"role": "user", "content": "hello"}}) + "\n")
+            self.assertIsNone(sessiontitle.hook_output(submit(prompt, transcript_path=transcript)))  # a later turn
+            self.assertIsNone(sessiontitle.hook_output(submit(prompt, transcript_path=tmp)))  # unreadable: not shown first
+            payload = submit(prompt)
+            del payload["transcript_path"]
+            self.assertIsNone(sessiontitle.hook_output(payload))  # no path: not shown first
 
     def test_only_a_closing_marker_counts(self):
         quoted = "Here is the launch text: (orch-session-title=[orc] d) and more words after it"
@@ -100,6 +128,34 @@ class HookTests(unittest.TestCase):
         payload = submit("go " + marker("[orc] d"), session_id="once")
         self.assertIn("sessionTitle", self.run_hook(payload).stdout)
         self.assertEqual(self.run_hook(payload).stdout, "")
+
+    def test_a_title_whose_record_cannot_be_written_is_not_printed(self):
+        os.symlink(self.data, os.path.join(self.data, "elsewhere"))
+        os.symlink(os.path.join(self.data, "elsewhere"), os.path.join(self.data, "titled"))  # a symlinked records folder
+        proc = self.run_hook(submit("go " + marker("[orc] d"), session_id="linked"))
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+        self.assertEqual(os.listdir(os.path.join(self.data, "elsewhere")).count("linked"), 0)
+        proc = self.run_hook(submit("go " + marker("[orc] d"), session_id="bad/id"))  # an id that names no file
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+        proc = self.run_hook(submit("go " + marker("[orc] d"), session_id="good-1"))  # control: still no title here
+        self.assertEqual(proc.stdout, "")
+
+    def test_a_later_turn_through_the_hook_prints_nothing(self):
+        transcript = os.path.join(self.data, "t.jsonl")
+        with open(transcript, "w") as fh:
+            fh.write(json.dumps({"type": "user", "message": {"role": "user", "content": "hello"}}) + "\n")
+        proc = self.run_hook(submit("go " + marker("[orc] d"), transcript_path=transcript))
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+
+    def test_no_python3_on_the_path_exits_0_and_blocks_nothing(self):
+        bindir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, bindir, True)
+        for tool in ("cat", "sh"):
+            os.symlink(shutil.which(tool), os.path.join(bindir, tool))
+        proc = subprocess.run([shutil.which("sh"), GATE, "title", HOOK], input=json.dumps(submit("go " + marker("t"))),
+                              capture_output=True, text=True, timeout=30,
+                              env={"PATH": bindir, "CLAUDE_PLUGIN_DATA": self.data})
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
 
     def test_the_gate_starts_python_only_for_the_marker(self):
         with_marker = self.run_hook(submit("go " + marker("[orc] d")), via_gate=True)

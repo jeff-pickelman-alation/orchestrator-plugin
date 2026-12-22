@@ -300,17 +300,24 @@ Probed on Claude Code 2.1.350 (the hook) and 2.1.354 (the launcher), with scratc
   therefore titles from a prompt (`orchlib.sessiontitle`, `hooks/session_title.py`): the launch prompt, which ends with
   the marker.
 - The launcher keeps the marker: `superset agents create --local --agent claude --prompt "... (orch-session-title=[orc]
-  f4-probe)"` started `claude` with the prompt intact, and `ListAgents` then showed `[orc] f4-probe [<ref>]`.
+  probe)"` started `claude` with the prompt intact, and `ListAgents` then showed `[orc] probe [<ref>]`. The session's input box
+  then carried the title in its top rule (`... [orc] probe ─`, 120 columns), which `orch-own-workspace` reads as an idle box.
 - A `SendMessage` to `<title> [<ref>]` also resolves to the session (same hold) when the title has brackets and a space
   (`[orc] <domain> [<ref>]`).
 - A session given a title by `-n` or `/rename` has it in the hook input as `session_title`; a session with none has no
   such key. The plugin never overrides one.
 - `claude --resume <id>` keeps the session id and the title and gives a new `ListAgents` ref; a resumed holder
   re-stamps its address (`orchestrator` skill; `orch-notify send` prints a `check:` line).
-- The marker is not authenticated, by decision: a prompt that ends with it can rename a session that has no title yet,
-  once, and nothing else (with no plugin data directory nothing records the first title, so there each such prompt
-  renames it again). `ListAgents` shows the title, so a session titled by another's text can share a name with a
-  real orchestrator; senders send as `orch-notify` prints the address, never to a name picked from `ListAgents`.
+- The hook sees the session's transcript path. At a session's first prompt the transcript file does not exist yet; at the
+  second prompt it exists and holds the first user turn (probed on 2.1.354). The hook uses that to title only a first prompt.
+- The marker is not authenticated, and the owner accepted that (no secret, no new command). Its reach is three limits:
+  only a session's first prompt counts (a cron fire, a paste or a peer message on a later turn does not), the title is a
+  plain name (`orchlib.sessiontitle.clean`: an optional `[label] ` then letters, digits, `.`, `-`, `_` and inner spaces,
+  at most 48 characters, the shape `orch-reseat --domain` produces), and the hook records the session before it names
+  it, so a title whose record cannot be written is not printed. With no plugin data directory there is no record to
+  write, so the title is printed, and the first-prompt limit is the only one left. Whoever can launch a session can still
+  pick its name, so a session can share a name with a real orchestrator; senders send as `orch-notify` prints the
+  address, never to a name picked from `ListAgents`.
 
 ## Sessions and the Superset CLI (probed)
 

@@ -29,11 +29,15 @@ def main():
     except (ValueError, OSError):
         return 0
     data_dir = pointer.data_dir_for(None, os.environ, __file__)
-    out = sessiontitle.hook_output(payload, data_dir)  # no data dir: titled, with no once-only record
-    if out is not None:
-        json.dump(out, sys.stdout)
-        sys.stdout.flush()
-        sessiontitle.claim(data_dir, payload.get("session_id"))
+    out = sessiontitle.hook_output(payload, data_dir)
+    if out is None:
+        return 0
+    # Claim first: a title is printed only when its once-only record was written. With no data dir there is no record
+    # to write, so the title is printed (docs/reference.md, Session title row).
+    if data_dir and not sessiontitle.claim(data_dir, payload.get("session_id")):
+        return 0
+    json.dump(out, sys.stdout)
+    sys.stdout.flush()
     return 0
 
 

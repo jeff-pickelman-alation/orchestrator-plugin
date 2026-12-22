@@ -459,6 +459,20 @@ class OwnCase(unittest.TestCase):
         self.setUp_reset()
         self.assert_class(titled_box(self.region_screen([RESTORED, self.right(self.NOTICE_TASK)])), "finished")
 
+    def test_a_hook_titled_top_rule_reads_finished_at_the_width_it_was_captured_and_at_a_narrow_one(self):
+        """A re-seated orchestrator carries `[orc] <domain>` (orchlib.sessiontitle). REAL capture shape, Claude Code 2.1.354,
+        120 columns, a session titled by the hook: one long run of `─`, the title, one closing `─`. The 80-column
+        rows are the same shape drawn narrower (not captured), with the longest title the hook takes."""
+        real = "─" * (120 - len(" [orc] probe ─")) + " [orc] probe ─"
+        self.assertEqual(len(real), 120)
+        plain = self.region_screen([])
+        self.assert_class(plain.replace("─" * 120, real, 1), "finished")
+        self.setUp_reset()
+        longest = "[orc] " + "x" * (48 - len("[orc] "))
+        narrow = "─" * (80 - len(" %s ─" % longest)) + " %s ─" % longest
+        self.assertEqual(len(narrow), 80)
+        self.assert_class(plain.replace("─" * 120, "─" * 80).replace("─" * 80, narrow, 1), "finished")
+
     def test_a_titled_bottom_rule_or_a_short_titled_line_reads_other_on_the_strict_path(self):
         plain = titled_box(self.region_screen([]), PLAIN150)
         bottom = plain[:plain.rindex(PLAIN150)] + TITLED150 + plain[plain.rindex(PLAIN150) + 150:]

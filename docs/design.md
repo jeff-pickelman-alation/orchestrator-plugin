@@ -156,7 +156,8 @@ skill" table becomes the profile's role map.
 
 Enabling the plugin turns its hooks on in every Claude Code session, but almost every session is neither an
 orchestrator's nor a seat's. The hooks therefore start their Python only where they act, and a plain session pays one
-`sh` start per gated hook and leaves no file.
+`sh` start per gated hook and leaves no file, except the session-title hook, which writes one empty record for a session
+whose first prompt asks for a title (`docs/reference.md`, Session title row).
 
 - **One rule, in one place.** Each gated hook's command is `sh hooks/gate.sh <mode> <script>`. The gate tests for a
   file under the plugin data directory and `exec`s the script only on a hit; the scripts do not re-check it. Modes:

@@ -168,7 +168,7 @@ def address_get(records, token=None, timeout=None):
 
 
 TITLE_MARKER = "orch-session-title="  # the core plugin's hook reads it (orchlib.sessiontitle); plugins install separately
-MAX_TITLE = 80
+MAX_TITLE = 48
 
 
 def session_title(domain):

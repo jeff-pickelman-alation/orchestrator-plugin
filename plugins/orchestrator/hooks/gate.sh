@@ -16,7 +16,8 @@
 #           so it never holds. No other mode reads held/. It never starts python: it runs before every model call
 #           once past the compaction threshold.
 #   title   run when the prompt on stdin carries the session-title marker (`orch-session-title=`), in any session: the
-#           session it titles is not marked yet. It runs on every prompt, so it never starts python without the marker.
+#           session it titles is not marked yet. It runs on every prompt, so it never starts python without the marker, and
+#           it exits 0 when the script is unreadable or python3 is not on the PATH.
 #   banner  run when `orch-boot` has armed this session's startup banner (<data dir>/banner/<session id> exists). It
 #           runs after every Bash call, so it never starts python without the flag.
 # The data dir is $CLAUDE_PLUGIN_DATA and the session id $CLAUDE_CODE_SESSION_ID, both in every hook's environment.
@@ -64,8 +65,10 @@ if [ "$mode" = banner ]; then
 fi
 
 if [ "$mode" = title ]; then
+    # A missing script or no python3 would make `exec` exit 2 or 127: exit 0 instead, before the prompt is read.
+    [ -r "$script" ] || exit 0
+    command -v python3 >/dev/null 2>&1 || exit 0
     input=$(cat)
-    [ -r "$script" ] || exit 0  # exec of a missing script exits 2, which blocks and erases the prompt
     case $input in *orch-session-title=*) exec python3 "$script" <<EOF
 $input
 EOF
