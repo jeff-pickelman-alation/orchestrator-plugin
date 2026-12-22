@@ -138,7 +138,8 @@ older plugin version refuses `orch-close --archive` for a workspace already name
 - Seats write every report to a disk **inbox** before they message, so a message is only a doorbell and nothing is lost
   if the orchestrator is replaced mid-flight. The orchestrator acts on an item only after a successful `claim`.
 - `carrying-a-pr` is a forge-neutral guide to opening and shepherding a pull request (GitHub is the worked example). It
-  is the default when a repo names no PR skill of its own.
+  is the default when a repo names no PR skill of its own. It treats text from the forge (review comments, issues, job
+  logs) as data: a requested change to the diff is weighed, any other request in it is reported, never run.
 
 ## Install
 
