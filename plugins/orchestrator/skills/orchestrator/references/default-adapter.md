@@ -11,7 +11,9 @@ can clear a session.
 - **Create a worktree only as `orchestrator` § One workspace per slice says:** when your partner asks, or the policy
   covers it.
 - **Replacing a seat mid-slice:** after step 3 of the protocol, the seat records its resume pointer
-  (`orch-resume-pointer set --cwd <worktree> --data-dir "${CLAUDE_PLUGIN_DATA}" <continuation path>`). Your partner
+  (`orch-resume-pointer set --cwd <worktree> --data-dir "${CLAUDE_PLUGIN_DATA}" <continuation path>`), run from that
+  worktree. When `set` refuses (exit 2: `context-continuation` § Clear and resume says when), the seat records none and
+  gives your partner the continuation's path to paste after the clear. Your partner
   runs `/clear` in that session; **send the next dispatch only after they confirm the clear:** a message sent before
   it goes into the old context and is lost. The plugin's `SessionStart(clear)` hook tells the fresh session to read
   the pointer's file, and, in a marked session's successor, to run `orch-mark` first. If the model is changing, your partner starts a new session with the model passed instead of
@@ -30,7 +32,8 @@ can clear a session.
      terminal finds it. From here on, act on nothing: your claims are refused anyway.
   2. Write your continuation after your last `done`, lint it with `--kind orchestrator`, and re-read it cold.
   3. Record your pointer: `orch-resume-pointer set --cwd <your project root> --data-dir "${CLAUDE_PLUGIN_DATA}" <path>`.
-     It refuses a root of `/`, `$HOME` or a folder above `$HOME`; there, record none and your partner pastes the path.
+     Run it from that root. When it refuses (exit 2: `context-continuation` § Clear and resume says when), record none
+     and your partner pastes the path.
   4. Tell your partner it is safe to clear, and print the continuation's absolute path as the **last line**. While the
      address reads `reseating`, a seat's report is on disk in the inbox; a doorbell it sends reaches your old session
      and is not acted on, and a blocking question is not sent until a successor is online. Nothing is lost: the

@@ -115,7 +115,8 @@ completed around it**.
 1. **Write it to disk first.** If the dispatch names a records folder (`<records>`, the folder holding the
    `ORCHESTRATOR` address file and `inbox/`), publish the report there:
    `orch-inbox write --dir <records> --from <your seat name> --file <report>`, with exactly the `--from` your dispatch
-   names, on every report. It prints the item's absolute path. The report went when `orch-inbox write` exited 0 and
+   names, on every report. Write `<report>` in that records folder or elsewhere under the records root first, or pipe it
+   in with `--file -`: `--file` reads no file anywhere else (exit 2). It prints the item's absolute path. The report went when `orch-inbox write` exited 0 and
    printed a path; a later claim may move the item, so never re-check the path and never retry a write that printed
    one. No path, or a non-zero exit: retry once, then tell your human with the report's local path. A path printed
    beside a non-zero exit: check that the item exists, and do not write it again. Otherwise write it at the path the

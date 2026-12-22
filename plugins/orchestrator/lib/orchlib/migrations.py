@@ -27,7 +27,7 @@ import hashlib
 import json
 import os
 
-from orchlib import allowrules, config, sessionstate
+from orchlib import allowrules, config, private, sessionstate
 
 ALLOW_IDENTS = {"allow-rules-plugin": "plugin", "allow-rules-general": "general"}
 IDENTS = ("autocompact-global",) + tuple(ALLOW_IDENTS)
@@ -270,21 +270,10 @@ def keep(data_dir, ident, seen_path, now, latest=None):
     if not sessionstate.safe_dir(directory):
         raise OSError("cannot use %s" % directory)
     stamp = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    tmp = "%s.tmp.%d" % (path, os.getpid())
-    try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            record = {"at": stamp, "path": seen_path}
-            if latest is not None:
-                record["latest"] = latest
-            json.dump(record, fh)
-        os.replace(tmp, path)
-    except OSError:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
-        raise
+    record = {"at": stamp, "path": seen_path}
+    if latest is not None:
+        record["latest"] = latest
+    private.write_replace(path, json.dumps(record).encode("utf-8"))
     return path
 
 

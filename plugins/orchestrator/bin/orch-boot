@@ -11,6 +11,12 @@ goes to stdout, one item per line; the token is printed once, in line 1, and onl
 line under a row says what to do with it. On a closed address it stops (exit 3) and goes online only with
 `--reopen`, which is the partner's call.
 
+Before the `previous:` lines, when the records folder lies under the records root, it makes that folder owner-only
+(0700) if anyone else could enter it, and the records root too when the folder sits directly in it (a
+records root that is `/`, `$HOME`, the config dir or a folder above one changes nothing, and a `->` line says so when
+other users can enter the folder), with one `records: <folder> made owner-only (0700)` line per folder it changed: files a
+session writes there with its own tools take the umask's mode, and an owner-only folder keeps them from other users.
+
 When `previous:` is online with the same name and ref but another session id, a `->` line after it says the name may
 be the pre-clear one (ListAgents can lag a `/clear`) and prints the `orch-inbox address rename` form.
 
@@ -28,7 +34,6 @@ Exit codes: 0 done; 1 a step after `online` failed (the line `stopped at <step>:
 or the effort is closed, so stop and tell your partner (not the moved-epoch case).
 """
 import os
-import re
 import sys
 import time
 
@@ -57,11 +62,6 @@ UNREADABLE_NEXT = ("  -> a question file this tool cannot read: tell your partne
 BOOT_NOTES = ("footer-not-seen", "footer-unreachable", "mode-unknown")
 
 
-def stem(name):
-    """A session name without its last `-<hex>` suffix."""
-    return re.sub(r"-[0-9a-fA-F]+$", "", name or "")
-
-
 def parser():
     p = cliargs.Parser(prog="orch-boot", description="An orchestrator's inbox boot in one call.")
     p.add_argument("--dir", required=True, help="the records dir")
@@ -77,39 +77,10 @@ def parser():
     return p
 
 
-def validate(args):
-    """The folder check; `address.set_state` rejects an empty or multi-line name and a ref or session with spaces
-    (BadInput, nothing written), which `orch-boot` reports as exit 2."""
-    records = os.path.abspath(args.dir)
-    if not os.path.isdir(records):
-        raise address.BadInput("--dir is not a directory: %s" % args.dir)
-    return records
-
-
-def previous_lines(before, name, ref=None, session=None):
-    if before is None:
-        return ["previous: none (no address file)"]
-    who = before["name"] + (" [%s]" % before["ref"] if before.get("ref") else "")
-    line = "previous: %s%s state=%s since=%s" % (
-        who, " session=%s" % before["session"] if before.get("session") else "", before["state"] or "unknown",
-        before.get("since") or "?")
-    out = [line]
-    if before["state"] == "online":
-        out.append("WARNING the address was online: if this is not a restart or a cleared session of that "
-                   "orchestrator, tell your partner now, two orchestrators may be acting")
-        if stem(before["name"]) != stem(name):
-            out.append("WARNING the previous holder's name has a different stem (%s vs %s): this may be the wrong "
-                       "records folder; tell your partner before acting" % (stem(before["name"]), stem(name)))
-    hint = bootrows.stale_name_line(before, name, ref, session)
-    if hint:
-        out.append(hint)
-    return out
-
-
 def main(argv):
     args = parser().parse_args(argv)
     try:
-        records = validate(args)
+        records = cliargs.records_dir(args.dir)
     except address.BadInput as exc:
         sys.stderr.write("orch-boot: %s\n" % exc)
         return EXIT_BAD
@@ -143,7 +114,12 @@ def main(argv):
     print("epoch: %d (was %d)" % (new["epoch"], was))
     print("online: %s%s" % (args.name, " [%s]" % args.ref if args.ref else ""))
     print("session: %s" % session if session else NO_SESSION)
-    for line in previous_lines(before, args.name, args.ref, session):
+    try:  # only once online is written (exit 2 writes nothing), before `previous:` and the lines that read under it
+        for line in bootrows.tighten_lines(records, os.environ):
+            print(line)
+    except Exception as exc:
+        print("-> could not check the records folder's mode (%s)" % exc.__class__.__name__)
+    for line in bootrows.previous_lines(before, args.name, args.ref, session):
         print(line)
     try:  # a second folder naming this session loses the ? mark, the footer's here-part and the form: say so
         for line in bootrows.other_folder_lines(records, session, os.environ):

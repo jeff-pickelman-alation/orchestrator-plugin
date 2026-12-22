@@ -78,7 +78,8 @@ Facts re-checked: each brief fact, holds or fails, with its stamp.
 ### The stop rule
 
 The stretch stops when every Dn is settled, the partner says "pause" or "done" (or opts out), the partner cancels, or a
-seam notice arrives. The seat then makes the file current, writes its report draft outside the tree, and sends an inbox
+seam notice arrives. The seat then makes the file current, writes its report draft outside the tree in the records
+folder (`orch-inbox write --file` reads only there or under the records root), and sends an inbox
 item whose **first line is `cause: <all settled|done|pause|cancel|seam>`** (this departs from the Report contract's part
 order; the doorbell repeats it after the path, and the footer's permission mode is read before it: `orchestrated-seat`
 § One turn, one report, step 2), then the counts (settled, open, outside the brief), the file's path

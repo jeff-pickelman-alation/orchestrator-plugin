@@ -158,6 +158,24 @@ class KeepTests(MigrationCase):
         self.assertEqual(self.pending(), [IDENT])
         self.assertFalse(migrations.unkeep(self.data, IDENT))  # nothing left to remove
 
+    def test_keep_never_writes_through_a_link_at_a_temp_name(self):
+        """The record is staged under an unpredictable name and never opened through a link: a link planted at the
+        predictable name (`<record>.tmp.<pid>`) is left alone, and so is the file it points at."""
+        path = migrations.keep_path(self.data, IDENT)
+        os.makedirs(os.path.dirname(path), mode=0o700)
+        target = os.path.join(self.tmp, "elsewhere")
+        with open(target, "w") as fh:
+            fh.write("untouched")
+        planted = "%s.tmp.%d" % (path, os.getpid())
+        os.symlink(target, planted)
+        self.assertEqual(migrations.keep(self.data, IDENT, self.settings(), 1700000000), path)
+        with open(target) as fh:
+            self.assertEqual(fh.read(), "untouched")
+        self.assertTrue(os.path.islink(planted))
+        self.assertFalse(os.path.islink(path))
+        with open(path) as fh:
+            self.assertEqual(json.load(fh)["path"], self.settings())  # control: the record itself was written
+
     def test_unknown_ident_is_refused(self):
         with self.assertRaises(ValueError):
             migrations.keep(self.data, "nonsense", "x", 0)

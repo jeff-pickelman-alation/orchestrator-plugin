@@ -49,6 +49,34 @@ WIDE = {
 ANYQ = {"any_question": r"\?\W*$"}
 FAMILIES = {"core": CORE, "wide": WIDE, "anyq": ANYQ}
 RX = {(fam, k): re.compile(v, re.I | re.M) for fam, d in FAMILIES.items() for k, v in d.items()}
+NON_WORD_RUN = re.compile(r"\W+")
+
+
+class _Hit(object):
+    def __init__(self, start):
+        self._start = start
+
+    def start(self):
+        return self._start
+
+
+class _AnyQuestion(object):
+    r"""`ANYQ`'s pattern, `\?\W*$` under `re.M`, found in linear time. The regex retries `\W*` from every `?` and
+    backtracks over the rest of its run of non-word characters, so a long run of `? ` or `?!` costs time quadratic in
+    its length (17 s and 50 s over 20 000 characters, past the Stop hook's timeout). The same match, run by run: a `?`
+    matches when the run of non-word characters after it reaches a newline (`\W` takes `\n`, and `$` matches before
+    it) or the end of the text. In one run the first `?` has the longest tail, so if it fails every later one does."""
+    pattern = ANYQ["any_question"]
+
+    def search(self, text):
+        for run in NON_WORD_RUN.finditer(text):
+            first = text.find("?", run.start(), run.end())
+            if first >= 0 and (run.end() == len(text) or text.find("\n", first + 1, run.end()) >= 0):
+                return _Hit(first)
+        return None
+
+
+RX[("anyq", "any_question")] = _AnyQuestion()
 BASE = ("core", "wide")
 WITH_ANYQ = ("core", "wide", "anyq")
 
@@ -56,7 +84,24 @@ NEG = re.compile(r"\b(?:nothing|no|not|none|never|without|neither|nor)\b|n't\b",
 PAST_GOV = re.compile(r"\b(?:was|were|had been|wasn't|weren't)\s+(?:still\s+|also\s+)?$", re.I)  # right before the match
 PAST_CL = re.compile(
     r"\b(?:earlier|already answered|you answered|you said|you gave|you chose|you picked|answered)\b", re.I)
-COND_CL = re.compile(r"\b(?:if|when|after|once)\b.*\bI(?:'ll| will)\b", re.I)
+COND_WORD = re.compile(r"\b(?:if|when|after|once)\b", re.I)
+WILL_I = re.compile(r"\bI(?:'ll| will)\b", re.I)
+
+
+def conditional(clause):
+    """Whether a line of `clause` has a conditional word (`if`, `when`, `after`, `once`) and a later `I'll` or `I will`:
+    `\b(?:if|when|after|once)\b.*\bI(?:'ll| will)\b` (re.I), in linear time. The regex retries `.*` from every
+    conditional word and backtracks to it, quadratic in the line's length. Per line (`.` does not cross `\n`, and only
+    `\n`: `str.splitlines` would split on more), the leftmost conditional word ends first, so a later `I'll` after any
+    of them is after it too; `pos=` keeps the text before it, so `\b` still sees the real previous character.
+    `units` already splits on `\n`, so a clause holds none today: the split keeps the meaning if that changes."""
+    for line in clause.split("\n"):
+        word = COND_WORD.search(line)
+        if word and WILL_I.search(line, word.end()):
+            return True
+    return False
+
+
 CLAUSE_SPLIT = re.compile(r";|:\s|, but\b|\band\b|\s[—–-]{1,2}\s", re.I)
 FENCE = re.compile(r"```.*?```", re.S)
 QUOTE_LINE = re.compile(r"^\s*>.*$", re.M)
@@ -163,7 +208,7 @@ def detect(text, fams=BASE):
                 continue
             cs, ce = _clause_of(u, hit.start())
             pre, clause = u[cs:hit.start()], u[cs:ce]
-            if NEG.search(pre) or PAST_GOV.search(pre) or PAST_CL.search(clause) or COND_CL.search(clause):
+            if NEG.search(pre) or PAST_GOV.search(pre) or PAST_CL.search(clause) or conditional(clause):
                 continue
             out.append(("%s:%s" % (fam, k), u))
             break

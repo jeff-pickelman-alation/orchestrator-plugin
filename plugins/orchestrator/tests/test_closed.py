@@ -51,7 +51,7 @@ class ClosedCase(unittest.TestCase):
         os.makedirs(self.env["CLAUDE_CONFIG_DIR"])
         with open(os.path.join(self.env["CLAUDE_CONFIG_DIR"], "orchestrator-policy.md"), "w") as fh:
             fh.write("- records-root: %s\n" % self.root)
-        self.report = os.path.join(self.tmp, "report.md")
+        self.report = os.path.join(self.records, "report.md")  # `write --file` reads only below --dir or the records root
         with open(self.report, "w") as fh:
             fh.write("# Report\n")
 

@@ -8,6 +8,8 @@ never the helpers themselves). A problem is:
     parent at the umask's default, which is the gap `make_dirs` closes;
   - `os.mkdir` whose mode is not `0o700`;
   - `os.open` with `O_CREAT` whose mode argument is absent or not `0o600`;
+  - `os.open` with `O_CREAT` and neither `O_EXCL` nor a `NOFOLLOW` name in its flags: it writes through a symlink
+    planted at the name (`O_CREAT | O_EXCL` fails on one);
   - a `.tmp.` name formatted with `os.getpid()` (a predictable temp name; `write_replace` uses `mkstemp`).
 
 A deliberate plain writer goes in ALLOWED as `(file, function, reason)`; a row that excuses nothing fails, so it cannot
@@ -37,8 +39,6 @@ ALLOWED = [
     # uid can plant a file or link there. The open flags differ per site and are not the protection.
     ("plugins/orchestrator/lib/orchlib/activation.py", "watch",
      "folder: `os.mkdir(tmp, 0o700)` under a root that passed `safe_dir` (:160) before the name is built"),
-    ("plugins/orchestrator/lib/orchlib/migrations.py", "keep",
-     "0600 O_TRUNC temp file (no O_EXCL, no O_NOFOLLOW) in a folder that passed `safe_dir` (:101) before the name is built"),
     ("plugins/orchestrator/lib/orchlib/proseask.py", "_prune_locked",
      "temp file in the log folder that `prune_log` passed through `safe_dir` (:346) before this name is built"),
     ("plugins/orchestrator/lib/orchlib/proseask.py", "_write_pending",
@@ -113,6 +113,9 @@ def reasons(node):
             flags = arg(node, 1, "flags")
             if flags is not None and has_name(flags, "O_CREAT") and literal(arg(node, 2, "mode")) != 0o600:
                 out.append("os.open with O_CREAT and no 0o600 mode")
+            if (flags is not None and has_name(flags, "O_CREAT") and not has_name(flags, "O_EXCL")
+                    and not has_name(flags, "O_NOFOLLOW") and not has_name(flags, "NOFOLLOW")):
+                out.append("os.open with O_CREAT follows a symlink at its name (add O_EXCL or NOFOLLOW)")
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod) and isinstance(literal(node.left), str):
         if ".tmp." in node.left.value and calls_getpid(node.right):
             out.append("a predictable .tmp.<pid> name")
@@ -218,9 +221,20 @@ class PlantedTests(unittest.TestCase):
 
     def test_a_planted_modeless_os_open_fails(self):
         self.assertEqual(1, len(one("import os\ndef f(p):\n    os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY)\n")))
-        self.assertEqual(1, len(one("import os\ndef f(p):\n    os.open(p, os.O_CREAT | os.O_WRONLY, 0o644)\n")))
-        self.assertEqual([], one("import os\ndef f(p):\n    os.open(p, os.O_CREAT | os.O_WRONLY, 0o600)\n"))
+        self.assertEqual(1, len(one("import os\ndef f(p):\n    os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)\n")))
+        self.assertEqual([], one("import os\ndef f(p):\n    os.open(p, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)\n"))
         self.assertEqual([], one("import os\ndef f(p):\n    os.open(p, os.O_RDONLY)\n"))
+
+    def test_a_planted_os_open_that_follows_a_link_fails(self):
+        planted = one("import os\ndef f(p):\n    os.open(p, os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)\n")
+        self.assertEqual(1, len(planted), planted)
+        self.assertIn("follows a symlink", planted[0])
+        both = one("import os\ndef f(p):\n    os.open(p, os.O_CREAT | os.O_WRONLY, 0o644)\n")
+        self.assertEqual(2, len(both), both)  # no 0o600 and no NOFOLLOW: one line per reason
+        for flags in ("os.O_CREAT | os.O_EXCL | os.O_WRONLY", "os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW",
+                      "os.O_CREAT | os.O_WRONLY | private.NOFOLLOW", "os.O_CREAT | os.O_RDWR | NOFOLLOW"):
+            with self.subTest(flags):
+                self.assertEqual([], one("import os\ndef f(p):\n    os.open(p, %s, 0o600)\n" % flags))
 
     def test_a_planted_pid_temp_name_fails(self):
         self.assertEqual(1, len(one('import os\ndef f(p):\n    return "%s.tmp.%d" % (p, os.getpid())\n')))

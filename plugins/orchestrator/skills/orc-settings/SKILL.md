@@ -66,6 +66,25 @@ directories). A write there asks as a write in the working folder does, and an i
 separately. Say this, so the person knows what they are agreeing to; the key widens every future session's working
 scope to that folder.
 
+Say also what the key lets a write do, since it sits in the user `settings.json` and so reaches every session in every
+project. In accept-edits mode a Write, an Edit, a shell redirect and `mkdir` into a listed folder run with no prompt
+(`docs/platform-notes.md` § Shell forms that ask); auto mode was not probed. So a session in accept-edits mode
+anywhere on the machine, one a prompt injection steers included, can create or rewrite any effort's records unasked; `rm`, `mv` and `sed` were not probed and may run unasked there too.
+Name what the plugin does not check there:
+
+- dispatches and continuations, which seats and resumed sessions are told to read and follow;
+- roster rows, which the session-start hook and `orch-check-in` act on (a planted row can get a session watched at its
+  start, and the pre-allowed `orch-check-in` then marks it);
+- inbox items and `waiting/` entries, which the orchestrator is told to claim and act on and which drive the footer and a seat's marks;
+- question and answer files, which the question hooks report into the orchestrator's session;
+- the address file, whose `session:` line points an orchestrator's question hooks and footer at a folder, and whose
+  `token:` line is a hash kept in that same file, so whoever rewrites it holds the address. An address naming a
+  session does not mark it: only `orch-boot` marks an orchestrator.
+
+A session started in `$HOME`, or in any folder that holds the records root, has the root inside its working folder
+whether or not it is listed, so the same holds there without the key. On default permissions every such write asks;
+with permissions bypassed nothing asks anyway.
+
 Resolve the root: the `records-root` answer setup just collected, when setup runs this, else the `records-root` line in
 the policy file, else `$HOME/orch-records`, as an absolute path (expand `$HOME`; never write a variable or `~`; symlinks
 are not resolved, and whether a listed symlink covers its target was not probed). Then
@@ -136,9 +155,14 @@ Tell the person why it is shaped this way:
   `--data-dir` (pr-watch; mark and check-in only in the plugin's own data dir when they can find it, else they write
   but remove nothing in the folder named, `docs/reference.md` § Which sessions the hooks run in), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope), and
   `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given.
-- `inbox write --file <path>` copies any file the account can read into the records folder's inbox, which step 1 lets
-  every session read without asking, so a file a session would be asked about before reading can reach a folder it is
-  not asked about, and the orchestrator's session reads it.
+- `inbox write --file <path>` and `questions add --file <path>` copy a file into the records folder, which step 1 lets
+  every session read without asking. They read only a regular file of the account's own, with one link, in the `--dir`
+  folder or under the records root once symlinks are resolved (never `/`, `$HOME` or the config dir), so a file a
+  session would be asked about before reading cannot reach a folder it is not asked about; a report written elsewhere
+  is refused, and `--file -` pipes it in. `--dir` is taken as given: naming another folder reads a file there, or
+  one under the records root, and writes the copy to that folder's `inbox/` or `questions/`, whoever can read it.
+- `skill-diff` prints the skills of two plugin folders it is given, and reads nothing through a symlink, so a link
+  planted in a version folder prints nothing from outside it, only a `skipped` line.
 - `prereqs --profile` runs `claude mcp list`, which starts the MCP servers already approved for that folder to check
   them; a repo's `.mcp.json` server that was never approved is not started (`docs/platform-notes.md` § MCP list).
 - A rule names the command as typed, so the `orc-` short name needs its own rule; both are written.

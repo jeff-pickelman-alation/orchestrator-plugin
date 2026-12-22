@@ -42,7 +42,7 @@ class InboxCase(unittest.TestCase):
         os.makedirs(self.records)
         self.inbox = os.path.join(self.records, "inbox")
         self.address = os.path.join(self.records, "ORCHESTRATOR")
-        self.report = os.path.join(self.tmp, "report.md")
+        self.report = os.path.join(self.records, "report.md")  # `write --file` reads only below --dir or the records root
         with open(self.report, "w", encoding="utf-8") as fh:
             fh.write("# Report\n\nOutcome: fixture.\n")
 
@@ -680,10 +680,27 @@ class ReviewFixTests(InboxCase):
         self.address_cli("set", "--token", "t1", "--epoch", "1", "--state", "online", expect=0)
         self.assertNotIn("handover_since", self.address_fields())
 
+    def test_write_reads_a_file_only_below_the_folder_or_the_records_root(self):
+        outside = os.path.join(self.tmp, "outside.md")
+        with open(outside, "w") as fh:
+            fh.write("not for the inbox\n")
+        link = os.path.join(self.records, "link.md")
+        os.symlink(outside, link)
+        for path in (outside, link, os.path.join(self.records, "..", "outside.md")):
+            with self.subTest(path=path):
+                proc = self.cli("write", "--from", "seat-a", "--file", path, expect=2)
+                self.assertEqual(proc.stdout, "")
+                self.assertEqual(len(proc.stderr.splitlines()), 1, proc.stderr)
+                self.assertIn("records folder or under the records root", proc.stderr)
+        self.assertEqual(self.published(), [])
+        self.write_item("seat-a")  # control: the report inside the folder publishes
+        self.assertEqual(len(self.published()), 1)
+
     def test_seat_name_with_a_trailing_newline_is_refused(self):
         for bad in ("seat-a\n", "seat-a\r\n", ""):
             with self.subTest(seat=bad):
-                self.cli("write", "--from", bad, "--file", self.report, expect=2)
+                proc = self.cli("write", "--from", bad, "--file", self.report, expect=2)
+                self.assertIn("--from must be letters", proc.stderr)  # refused for the name, before the file is read
         self.assertEqual(self.published(), [])
         self.write_item("seat-a")  # positive control: the same name without the newline publishes
         self.assertEqual(len(self.published()), 1)

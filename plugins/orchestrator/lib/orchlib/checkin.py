@@ -13,7 +13,6 @@ import re
 import shlex
 import subprocess
 import sys
-import tempfile
 import time
 
 from orchlib import (activation, address, config, contextseam, ghrun, inbox, private, procs, prwatchstate, roster,
@@ -711,38 +710,46 @@ def _load_last(records):
 
 
 def _save(records, now, rows, detached, log_lines):
-    """last.json and the log, under the records lock, held only around these two writes."""
-    directory = os.path.join(records, "check-in")
+    """last.json and the log, under the records lock, held only around these two writes. Both are written through an
+    fd on `check-in/` from `private.open_own_dir`, so a `check-in` folder that is a link, or a link at `log`, is
+    refused (one line), never written through."""
     state = {"v": 1, "at": prwatchstate.iso(now),
              "rows": {r["id"]: {"key": r["key"], "flags": r["flags"]} for r in rows}, "detached": detached}
     try:
         with address.locked(records):
-            private.make_dirs(directory)
-            fd, tmp = tempfile.mkstemp(dir=directory, prefix="last-", suffix=".tmp")
+            folder = private.open_own_dir(os.path.join(records, "check-in"), root=records, create=True)
             try:
-                with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    json.dump(state, fh)
-                os.replace(tmp, os.path.join(directory, "last.json"))
-            except BaseException:
-                try:
-                    os.unlink(tmp)
-                except OSError:
-                    pass
-                raise
-            log = os.path.join(directory, "log")
-            try:
-                if os.path.getsize(log) > LOG_MAX_BYTES:
-                    os.replace(log, log + ".1")  # one older generation: the log never grows without bound
-            except OSError:
-                pass
-            fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-            with os.fdopen(fd, "a", encoding="utf-8") as fh:
-                stamp = prwatchstate.iso(now)
-                for line in log_lines:
-                    fh.write("%s %s\n" % (stamp, line))
+                _save_in(folder, state, now, log_lines)
+            finally:
+                os.close(folder)
     except OSError as exc:
         return "check-in: could not save its state: %s" % _clean(exc.strerror or exc.__class__.__name__, 40)
     return None
+
+
+def _save_in(folder, state, now, log_lines):
+    tmp = "last-%s.tmp" % os.urandom(8).hex()
+    fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | private.NOFOLLOW, 0o600, dir_fd=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(state, fh)
+        os.replace(tmp, "last.json", src_dir_fd=folder, dst_dir_fd=folder)
+    except BaseException:
+        try:
+            os.unlink(tmp, dir_fd=folder)
+        except OSError:
+            pass
+        raise
+    try:
+        if os.stat("log", dir_fd=folder, follow_symlinks=False).st_size > LOG_MAX_BYTES:
+            # one older generation: the log never grows without bound
+            os.replace("log", "log.1", src_dir_fd=folder, dst_dir_fd=folder)
+    except OSError:
+        pass
+    with os.fdopen(private.open_append("log", dir_fd=folder), "a", encoding="utf-8") as fh:
+        stamp = prwatchstate.iso(now)
+        for line in log_lines:
+            fh.write("%s %s\n" % (stamp, line))
 
 
 def run(records, data_dir, now, full, long_minutes, idle_minutes, quiet_minutes, runner=subprocess.run, env=None,
