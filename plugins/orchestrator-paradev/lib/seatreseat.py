@@ -165,7 +165,7 @@ def preflight(ctx):
     if not 0 <= opts.read_gap <= 60:
         raise Stop(EXIT_BAD, "--read-gap must be 0 to 60 seconds")
     launcher.budget([("launch", opts.launch_timeout), ("banner", opts.banner_timeout),
-                     (None, launcher.BANNER_ALLOWANCE), ("landed", opts.landed_timeout)])
+                     (None, launcher.BANNER_ALLOWANCE), ("landed", opts.landed_timeout), ("open fallback", paradevws.OPEN_ALLOWANCE)])
     missing = [name for name in COMMANDS if shutil.which(name) is None]
     if missing:
         raise Stop(EXIT_BAD, "command not found on PATH: %s. Nothing was done" % ", ".join(missing))
@@ -884,18 +884,72 @@ def cleanup_panes(ctx, closed_pane):
 
 # ---------------------------------------------------------------- show and roster (exit 7)
 
+NO_LAYOUT = "no pane layout"  # the substring of `panes new-tab`'s error on a workspace the app never opened
+
+
 def show(ctx, listing):
     """Focus the successor's pane, opening one when none shows it. `listing` is the re-list after the close, or None
     when it failed: then this lists the panes itself, so a pane that already shows the successor is not doubled.
     Returns (None, the pane focused), or (what to do by hand, None)."""
     focus = None
+    opened = False
     try:
         if listing is None:
             listing = paradevws.panes_listing(ctx.workspace)
         pane = paradevws.first_pane(listing, ctx.successor)
         if pane is None:
-            out = paradevws.json_of(paradevws.new_tab_cmd(ctx.workspace, ctx.successor), "superset panes new-tab")
-            pane = out.get("paneId") if isinstance(out, dict) else None
+            new_tab = paradevws.new_tab_cmd(ctx.workspace, ctx.successor)
+            try:
+                out = paradevws.json_of(new_tab, "superset panes new-tab")
+            except Stop as stop:
+                if NO_LAYOUT not in str(stop):
+                    raise
+                # A workspace the app never opened has no layout; opening it is a deep link that pulls the app
+                # forward, so it runs only on this error. Only its exit code is read: its output is not probed. The
+                # link returns before the app has acted, so each try lists the panes (the open may have put one on
+                # the terminal) and retries new-tab. Right after the open any call may fail while the app starts, so
+                # a failed try is another try; the last one's failure is the one reported.
+                proc = ctx.call(paradevws.open_cmd(ctx.workspace), timeout=paradevws.OPEN_CALL_TIMEOUT,
+                                failed=EXIT_FOLLOWUP)
+                if proc.returncode != 0:
+                    # A timeout (exit 124) says nothing about the link: it may have been delivered and raised the app,
+                    # so the hand text must not read as if the open never ran.
+                    late = " (the link may still have been delivered: look at the app before opening again)" \
+                        if proc.returncode == 124 else ""
+                    raise Stop(EXIT_FOLLOWUP, "workspaces open failed: %s%s" % (
+                        (proc.stderr or "").strip() or proc.returncode, late))
+                opened = True
+                out = None
+                for attempt in range(paradevws.OPEN_TRIES):
+                    last = attempt == paradevws.OPEN_TRIES - 1
+                    try:
+                        pane = paradevws.first_pane(paradevws.panes_listing(
+                            ctx.workspace, timeout=paradevws.OPEN_CALL_TIMEOUT), ctx.successor)
+                    except Stop:  # a listing changes nothing, so a failed one is simply another try
+                        if last:
+                            raise
+                        time.sleep(paradevws.OPEN_WAIT)
+                        continue
+                    if pane:
+                        break
+                    try:
+                        out = paradevws.json_of(new_tab, "superset panes new-tab", timeout=paradevws.OPEN_CALL_TIMEOUT)
+                        break
+                    except Stop as again:
+                        if NO_LAYOUT in str(again) and not last:
+                            time.sleep(paradevws.OPEN_WAIT)
+                            continue
+                        # Any other failure (a timeout included) may have made the pane anyway, and a second new-tab
+                        # would put two panes on the terminal: list once more and focus a pane that shows, and stop
+                        # only when none does.
+                        pane = settled_pane(ctx, None)
+                        if pane is None:
+                            raise
+                        break
+                if out is not None:
+                    pane = settled_pane(ctx, out)
+            if pane is None:
+                pane = out.get("paneId") if isinstance(out, dict) else None
             if not pane:
                 raise Stop(EXIT_FOLLOWUP, "panes new-tab returned no paneId")
         focus = paradevws.focus_cmd(ctx.workspace, pane)
@@ -903,10 +957,34 @@ def show(ctx, listing):
         if proc.returncode != 0:
             raise Stop(EXIT_FOLLOWUP, "panes focus failed: %s" % ((proc.stderr or "").strip() or proc.returncode))
     except Stop as stop:
-        return "showing it failed (%s): show it as references/create.md § Make a session visible says%s" % (
-            stop, " (%s)" % quoted(focus) if focus else ""), None
+        ran = ""
+        if opened:
+            next_step = "focus pane %s" % pane if pane else (
+                "list the panes and focus one that shows %s; run `panes new-tab` only if none does" % ctx.successor)
+            ran = "; `workspaces open` already ran and raises the app, so do not run it again: %s" % next_step
+        return "showing it failed (%s)%s: show it as references/create.md § Make a session visible says%s" % (
+            stop, ran, " (%s)" % quoted(focus) if focus else ""), None
     verdict("shown: pane %s focused" % pane)
     return None, pane
+
+
+def settled_pane(ctx, out):
+    """The pane to focus after a `new-tab` that followed the open: the first pane `panes list` now shows on the
+    successor, so a pane the app added by itself is the one focused, or None to keep the new-tab's own. Two panes on
+    one terminal are reported, not closed: closing either ends the session."""
+    try:
+        shown = paradevws.panes_of(paradevws.panes_listing(
+            ctx.workspace, timeout=paradevws.OPEN_CALL_TIMEOUT)).get(ctx.successor) or []
+    except Stop:
+        return None  # the listing is a check on a pane that exists; its failure does not undo the show
+    # The pane `new-tab` returned counts too when the listing does not show it yet: that pane exists, so a pane of the
+    # app's own in the listing makes two.
+    made = out.get("paneId") if isinstance(out, dict) else None
+    count = len(shown) + (1 if made and made not in shown else 0)
+    if count > 1:
+        verdict("note: %d panes show the successor %s after the open (the app may have added its own): closing any one "
+                "ends the session, so close none until you have looked" % (count, ctx.successor))
+    return shown[0] if shown else None
 
 
 def record_pane(ctx, pane):

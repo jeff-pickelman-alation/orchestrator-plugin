@@ -311,6 +311,26 @@ Probed with scratch workspaces and sessions (Claude Code 2.1.327, superset CLI 2
 - `agents create --json` returns `{kind, sessionId, label}`, and `sessionId` is the terminal id. A terminal launched
   from the CLI is not shown in a pane (`attached: false`) until `panes new-tab --terminal <id>`. `new-tab --focus` is rejected by some CLI versions (reported, not probed
   here); `panes focus --pane <id>` after the `new-tab` is the portable form.
+- `panes new-tab` can fail on a workspace created from the CLI with "This workspace has no pane layout in the desktop
+  app yet. Open it there once, then retry." Observed 2026-12-16 on two workspaces created back to back with `--agent`
+  (the CLI version was not recorded; 2.0.16 was installed on 2026-12-18): the human's sidebar did not list them and
+  `panes list` was empty. `workspaces open <id> --local`, the plain form run by hand, fixed it: the workspace came up
+  with a pane already on the seat's terminal. The date and CLI version of that by-hand run were not recorded (it
+  followed the 2026-12-16 observation), and it was not re-run on 2.0.22. The `--json` form and the command's output
+  were never run or seen.
+  Probed 2026-12-18 on 2.0.16: a workspace created with `--command` and no agent had an empty `panes list`, yet
+  `new-tab` succeeded with no open. Not re-probed on 2.0.22. What triggers the error is unknown.
+- `workspaces open` is a deep link (`--print` prints it, `paradev://v2-workspace/<id>`: seen 2026-12-18 on CLI 2.0.16
+  only), and it brings the app to the front (from the undated, unversioned by-hand run above; the probe below saw it
+  after `open -g`). Neither was re-run on 2.0.22. `open -g <url>` on macOS does not stop that: probed 2026-12-18 on CLI 2.0.16 only, with Finder frontmost, the
+  frontmost process read `Superset` three seconds after `open -g` exited 0. Not re-probed on 2.0.22.
+- `workspaces create --agent`, `agents create`, `panes new-tab` and `panes focus` do not bring the app to the front.
+  Probed 2026-12-18 (`agents create`, `panes new-tab`) and 2026-12-21 (`workspaces create --agent`, `panes focus`),
+  CLI 2.0.16 only, with Finder frontmost: the frontmost process, read each second for 20 to 30 seconds after each,
+  stayed Finder, and the human saw no flash and no Dock bounce (sound on, for `panes focus`). Not re-probed on 2.0.22.
+- A failed `--json` call prints its error on stderr and exits 1 with empty stdout: probed with a missing terminal on
+  2.0.16 (2026-12-21) and again on 2.0.22 (2026-12-21). The no-layout error's own stream was not seen, so
+  `seatreseat.show` matches it in stderr, else in stdout.
 - The screen's banner line carries `Claude Code v<version>`; `terminals wait --match 'Claude Code v[0-9]'` exits 0 on
   a match. It proves a Claude Code screen drew, not that the session read its prompt.
 - `panes close --pane <id>` ends the pane's terminal; `terminals close` returns `status: disposed`.
