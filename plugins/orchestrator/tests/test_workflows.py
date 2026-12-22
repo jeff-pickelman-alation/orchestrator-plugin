@@ -106,7 +106,45 @@ def dependabot_problems(lines):
         for key, want in (("interval", "monthly"), ("prefix", "ci")):
             if e.get(key) != want:
                 problems.append("%s %s: want %r, found %r" % (e.get("package-ecosystem"), key, want, e.get(key)))
-    return problems
+    # the parser's own messages say what is wrong; the exact-text check backstops every line it skipped
+    return problems or dependabot_shape_problems(lines)
+
+
+DEPENDABOT_TEXT = """version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope
+  - package-ecosystem: pip
+    directory: /tools
+    schedule:
+      interval: monthly
+    groups:
+      lint-tools:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope""".splitlines()
+
+
+def dependabot_shape_problems(lines):
+    """The parser above skips a line it cannot read, so a config it misreads can pass it. This check reads nothing: the
+    non-blank, non-comment lines must equal DEPENDABOT_TEXT, so any other key, quoting, flow style or duplicate is a
+    problem. A deliberate edit of the config edits DEPENDABOT_TEXT in the same change."""
+    kept = [(n, l.rstrip(" ")) for n, l in enumerate(lines, 1) if l.strip() and not l.lstrip().startswith("#")]
+    if [l for _, l in kept] == DEPENDABOT_TEXT:
+        return []
+    differs = [n for (n, l), want in zip(kept, DEPENDABOT_TEXT) if l != want]
+    at = differs[0] if differs else (kept[len(DEPENDABOT_TEXT)][0] if len(kept) > len(DEPENDABOT_TEXT) else len(lines))
+    return ["dependabot.yml differs from the shape this test pins (edit DEPENDABOT_TEXT with the config): "
+            "first difference at line %d" % at]
 
 
 def container_pin_problems(lines, name):
@@ -212,6 +250,37 @@ class WorkflowRuleTests(unittest.TestCase):
         self.assertEqual(len(dependabot_problems([l for l in good[:cut] if not l.lstrip().startswith("#")])), 1)
         moved = [l.replace("directory: /tools", "directory: /") for l in good]
         self.assertEqual(len(dependabot_problems(moved)), 1)
+
+    def test_a_dependabot_config_the_line_parser_misreads_is_reported(self):
+        good = read(DEPENDABOT)
+        tail = ["    schedule:", "      interval: monthly", "    commit-message:", "      prefix: ci"]
+        i = good.index("    directory: /tools")
+        planted = {
+            "quoted key with directories": ['  - "package-ecosystem": npm', '    directories: ["/"]'] + tail,
+            "item starting with another key": ['  - directories: ["/"]', "    package-ecosystem: npm"] + tail,
+            "flow item": ["  - {package-ecosystem: npm, directory: /, schedule: {interval: monthly}, "
+                          "commit-message: {prefix: ci}}"],
+            "directories in place of directory": ["  - package-ecosystem: npm", '    directories: ["/"]'] + tail,
+            "a key given twice": ["  - package-ecosystem: npm", "    directory: /", "    directory: /x"] + tail,
+        }
+        self.assertEqual(dependabot_problems(good), [])
+        for name, extra in planted.items():
+            self.assertTrue(dependabot_problems(good + extra), name)
+            self.assertTrue(dependabot_shape_problems(good + extra), name)
+        # a key given twice inside a wanted entry, the first value the parser's last-wins read overwrites
+        twice = good[:i] + ["    directory: /other"] + good[i:]
+        self.assertTrue(dependabot_problems(twice), "duplicate before the real directory")
+        self.assertTrue(dependabot_shape_problems(twice))
+        twice = good[:i + 1] + ["    directory: /other"] + good[i + 1:]
+        self.assertTrue(dependabot_problems(twice), "duplicate after the real directory")
+        self.assertTrue(dependabot_shape_problems(twice))
+        # a trailing no-break space is part of a YAML value, so it is not ignored like an ASCII space
+        nbsp = [l + "\u00a0" if l == "      prefix: ci" else l for l in good]
+        self.assertTrue(dependabot_problems(nbsp))
+        self.assertEqual(dependabot_shape_problems([l + "  " for l in good]), [])
+        # the message names the line of the file, comments and blank lines counted
+        edited = [l.replace('patterns: ["*"]', 'patterns: ["x"]') if i == 19 else l for i, l in enumerate(good)]
+        self.assertIn("at line 20", dependabot_shape_problems(edited)[0])
 
     def test_every_container_is_pinned_to_a_digest(self):
         seen = 0
