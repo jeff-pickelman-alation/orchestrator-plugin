@@ -23,7 +23,6 @@ def retry_phrase():
     return "up to %d times, %d s apart" % (paradevws.OPEN_TRIES, paradevws.OPEN_WAIT)
 
 
-RETRY = retry_phrase()
 ERROR = "no pane layout in the desktop app yet"
 OPEN_FIRST = "0. `superset workspaces open <id> --local --json` first. "
 
@@ -77,21 +76,24 @@ class RetryRuleMatchesTheCode(unittest.TestCase):
     def collapsed(self, path):
         return " ".join(mdtext.read(path).split())
 
+    def says_retry(self, path):
+        """The one check the guard and its plant share: the text says the retry as the constants now in force do."""
+        return retry_phrase() in self.collapsed(path)
+
     def test_each_place_says_the_numbers_the_code_uses(self):
         for path in (CREATE, SKILL, USAGE):
-            self.assertIn(RETRY, self.collapsed(path), path)
+            self.assertTrue(self.says_retry(path), path)
 
     def test_the_usage_text_states_the_budget_allowance(self):
-        self.assertIn("landed + %d (the open fallback" % paradevws.OPEN_ALLOWANCE, self.collapsed(USAGE))
+        # the number after `landed +`, not the words around it, so rewording the usage text does not break this
+        self.assertRegex(self.collapsed(USAGE), r"landed \+ %d\b" % paradevws.OPEN_ALLOWANCE)
 
     def test_a_changed_constant_fails_it(self):
         # the planted violation: with a constant changed, the phrase the check looks for is not in the text
-        with unittest.mock.patch.object(paradevws, "OPEN_TRIES", paradevws.OPEN_TRIES + 1):
-            changed = retry_phrase()
-        self.assertNotEqual(changed, RETRY)
         for path in (CREATE, SKILL, USAGE):
-            self.assertNotIn(changed, self.collapsed(path), path)
-            self.assertIn(RETRY, self.collapsed(path), path)  # the check passes on the real constant and fails on the planted one
+            self.assertTrue(self.says_retry(path), path)  # passes on the real constants
+            with unittest.mock.patch.object(paradevws, "OPEN_TRIES", paradevws.OPEN_TRIES + 1):
+                self.assertFalse(self.says_retry(path), path)  # the same check fails on the planted one
 
 
 if __name__ == "__main__":
