@@ -5,6 +5,7 @@ import calendar
 import datetime
 import os
 import re
+import shlex
 
 from orchlib import config, pluginskills, private, questioncount, questions
 
@@ -79,7 +80,9 @@ def previous_lines(before, name, ref=None, session=None):
 
 def tighten_lines(records, env):
     """Make the records folder owner-only, and the records root when the folder sits directly in it; one line per
-    folder whose mode changed, or that could not be checked. Only a folder under the records root is touched: one
+    folder whose mode changed, or that could not be checked. A root that looks shared on purpose (`private.looks_shared`)
+    keeps its mode, since a group or a sync job may read it: one line says so and names the command for the partner,
+    never for the booting session, which acts on what a boot prints. The records folder itself is always tightened. Only a folder under the records root is touched: one
     elsewhere may be shared or synced on purpose. A root that is `/`, `$HOME`, the config dir or a folder above one is no
     root here (`config.allow_roots`): any project may lie below it, so nothing is touched, and one line says so when
     other users can enter the folder. Files a session writes with its own tools take the umask's mode (0644); a 0700
@@ -100,7 +103,12 @@ def tighten_lines(records, env):
     out = []
     for folder in folders:
         try:
-            if private.tighten_own_dir(folder):
+            changed = private.tighten_own_dir(folder, keep_shared=folder == root)
+            if changed == private.KEPT:
+                out.append("-> %s keeps its mode, which lets other users in: it looks shared on purpose (setgid or "
+                           "group-writable). Leave it as it is and tell your partner, who can run chmod 700 %s if it is "
+                           "not shared" % (folder, shlex.quote(folder)))
+            elif changed:
                 out.append("records: %s made owner-only (0700)" % folder)
         except OSError as exc:
             out.append("-> could not make %s owner-only: %s" % (folder, exc.strerror or exc.__class__.__name__))

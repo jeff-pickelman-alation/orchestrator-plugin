@@ -175,6 +175,21 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/gate.sh",
+              "kill",
+              "${CLAUDE_PLUGIN_ROOT}/hooks/kill_guard.py"
+            ],
+            "timeout": 10
+          }
+        ]
       }
     ],
     "PreCompact": [

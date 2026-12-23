@@ -190,6 +190,13 @@ class LineCase(unittest.TestCase):
         self.assertLess(len(text), 260)
         self.assertIn("not in /orch-questions", text)
 
+    def test_a_character_with_no_glyph_reaches_neither_the_warning_nor_the_log(self):
+        unit = "Shall I\u00ad\u061c\U000e0041 merge\ufe0f it?"
+        self.assertIn('"Shall I merge it?"', proseask.warning(unit))
+        opened = [{"id": "q-1", "header": "Me\u00adrge", "question": "x"}]
+        line = proseask.fire_line(({g: True for g in proseask.GATE_ORDER}, "anyq", unit), opened, JUDGED, 0, "s", "i")
+        self.assertEqual((line["unit"], line["open"]), ("Shall I merge it?", ["Merge"]))
+
 
 class FiledSinceCase(unittest.TestCase):
     def setUp(self):

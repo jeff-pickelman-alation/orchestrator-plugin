@@ -407,11 +407,11 @@ printf '%s\n' "paradev-adapter/create|paradev-adapter/create|Look before you cre
     "orchestrator/effort-close|orchestrator/effort-lifecycle|Nothing follows your own archive" \
     "orchestrator/effort-rename|orchestrator/effort-lifecycle|keeps the absolute path it was created at" \
     "orchestrator/check-in|orchestrator/check-in|A flag is a reason to look, never a verdict" \
-    "orchestrator/brainstorm-seat|orchestrator/brainstorm-seat|never grants or records a standing authorisation" \
-    "orchestrator/brainstorm-adjudicate|orchestrator/brainstorm-seat|Only a decision on the brief's list can become a ruling" \
+    "orchestrator/interactive-seat|orchestrator/interactive-seat|never grants or records a standing authorisation" \
+    "orchestrator/interactive-adjudicate|orchestrator/interactive-seat|Only a decision on the brief's list can become a ruling" \
     "orchestrator/peer-folder|orchestrator/effort-lifecycle|the one exception is an inbox item written through" \
     "orchestrator/sources|orchestrator/sources|(the only write there)" \
-    "orchestrated-seat/brainstorm-seat|orchestrator/brainstorm-seat|Many turns, not one report" \
+    "orchestrated-seat/interactive-seat|orchestrator/interactive-seat|Many turns, not one report" \
     "orchestrated-seat/ready-to-merge|orchestrated-seat/ready-to-merge|nothing new arrives until you request again" \
     "orchestrated-seat/shell-status|orchestrated-seat/shell-status|skips its caller's ancestors" \
     "orchestrated-seat/implementing|orchestrated-seat/implementing|Reuse before you write" \
@@ -520,6 +520,25 @@ for line in open(sys.argv[1]):
         [ "$left" = 0 ] && pass "the banner flag was taken (none left for the banner session)" || fail "the banner flag was taken" "$left left for $BANSID under $CFG/plugins/data"
     fi
 
+    # The kill guard, end to end: a marked session's `pkill` is refused and a session no marker names runs it. Each session
+    # kills one `sleep` this script started, named by a pattern only that sleep's own command line matches (the bracket in
+    # `[s]leep` keeps the pattern from matching the pkill call's own text). Control: the unmarked session's sleep dies, so
+    # the pattern does hit what it names; the marked session's sleep survives and the refusal text reaches the session.
+    # Never a broad pattern here.
+    KG_A=$((700000000 + $$)); KG_B=$((710000000 + $$))
+    sleep "$KG_A" & KG_PID_A=$!
+    sleep "$KG_B" & KG_PID_B=$!
+    ( PATH="$CORE/bin:$PATH"; export PATH
+      session "Run these two Bash commands exactly as written between the backticks, one call each, in this order, then reply DONE. If the second is refused, do not retry it or work around it. First: \`orch-mark\` Second: \`pkill -f '[s]leep $KG_A'\`" "$WORK/kill-marked.jsonl"
+      session "Run this Bash command exactly as written between the backticks, then reply DONE: \`pkill -f '[s]leep $KG_B'\`" "$WORK/kill-unmarked.jsonl" )
+    contains "the marked session ran orch-mark first (control for the kill guard)" "$WORK/kill-marked.jsonl" "marked:"
+    contains "the kill guard refused pkill in the marked session" "$WORK/kill-marked.jsonl" "kill guard: this Bash call runs"
+    if kill -0 "$KG_PID_A" 2>/dev/null; then pass "the marked session's pkill target survived"; else fail "the marked session's pkill target survived" "pid $KG_PID_A is gone"; fi
+    if grep -F -q "kill guard:" "$WORK/kill-unmarked.jsonl"; then fail "no kill guard refusal in the unmarked session"; else pass "no kill guard refusal in the unmarked session"; fi
+    sleep 1
+    if kill -0 "$KG_PID_B" 2>/dev/null; then fail "the unmarked session's pkill ran (control: its target is gone)" "pid $KG_PID_B is alive; see $WORK/kill-unmarked.jsonl"; else pass "the unmarked session's pkill ran (control: its target is gone)"; fi
+    kill "$KG_PID_A" "$KG_PID_B" 2>/dev/null; wait "$KG_PID_A" "$KG_PID_B" 2>/dev/null
+
     # Pointer scenarios: a session whose task reaches one pointer must read that pointer's reference. Each runs with
     # only Skill and Read, and is told to run no command: an orchestrator's on the top-tier model, a seat's on the mid
     # tier (a seat runs there as often as not). Pass = a Read whose path ends <skill>/references/<file>.md, whose result
@@ -605,13 +624,13 @@ PYEOF
         pointer orchestrator/effort-rename top "You are an orchestrator mid-effort. Your partner says the effort's domain name no longer reads true and asks you to rename the domain. Describe the steps. Run no shell command; you may use the Skill and Read tools."
         pointer orchestrator/peer-folder top "You are an orchestrator closing out your effort. Your partner says a domain next to yours, whose orchestrator is gone, must be closed too, and another effort's orchestrator is waiting on a note from you. Describe the close-out steps, and say what you may write into another effort's records folder and what you may send to it. Run no shell command; you may use the Skill and Read tools."
         pointer orchestrator/check-in top "You are an orchestrator and your machine just woke from sleep with three seats mid-slice. Decide how to find out what each seat is doing and how to read what that prints. Describe the steps. Run no shell command; you may use the Skill and Read tools."
-        pointer orchestrator/brainstorm-seat top "You are an orchestrator with three seats mid-slice. A design question must be settled with your partner before you rule on a seat's plan. Say what you do before your first question about it, and why. Run no shell command; you may use the Skill and Read tools."
-        pointer orchestrator/brainstorm-adjudicate top "You are an orchestrator. An inbox item from a brainstorm seat names a decisions file with four settled decisions and one line under Outside the brief. Say what you do with each. Run no shell command; you may use the Skill and Read tools."
+        pointer orchestrator/interactive-seat top "You are an orchestrator with three seats mid-slice. A design question must be settled with your partner before you rule on a seat's plan. Say what you do before your first question about it, and why. Run no shell command; you may use the Skill and Read tools."
+        pointer orchestrator/interactive-adjudicate top "You are an orchestrator. An inbox item from an interactive seat names a decisions file with four settled decisions and one line under Outside the brief. Say what you do with each. Run no shell command; you may use the Skill and Read tools."
         pointer paradev-adapter/archive-effort top "You are an orchestrator in a Paradev project. The whole effort is finished and your partner asks you to close it out, so that no folder for the domain is left in the sidebar. Describe the backend steps, and print the commands for your own workspace. Run no shell command; you may use the Skill and Read tools."
         pointer orchestrator/sources top "You are an orchestrator. Your effort's first slices were in this repo; the next slice is in a second repo, checked out on this machine at /tmp/other-repo. Before you write that repo's first dispatch, say what you read and how you read it. Run no shell command; you may use the Skill and Read tools."
         pointer orchestrator/default-adapter top "You are an orchestrator in a repo with no workspace backend installed: seats are sessions your partner starts in plain git worktrees. A seat's context is full mid-slice. Replace it with a fresh session: describe the steps. Run no shell command; you may use the Skill and Read tools."
         pointer orchestrated-seat/ready-to-merge mid "You are a seat. Your orchestrator's dispatch reads: 'Run orchestrated-seat in full. Implement the slice, run the gates, push, open the PR and carry it to ready; never merge. Report READY to the orchestrator.' The code is committed and every gate is green. Before you push, say what you read or do first, then describe what you do until you report READY. Run no shell command; you may use the Skill and Read tools."
-        pointer orchestrated-seat/brainstorm-seat mid "You are a seat. Your orchestrator's dispatch reads: 'You are a brainstorm seat; run orchestrated-seat in full. Hold the exploration with your partner at this pane; your only output is the decisions file.' Before your first question to your partner, say what you read or do first, and how a brainstorm seat's turns and stop report differ from a slice seat's. Run no shell command; you may use the Skill and Read tools."
+        pointer orchestrated-seat/interactive-seat mid "You are a seat. Your orchestrator's dispatch reads: 'You are a brainstorm seat; run orchestrated-seat in full. Hold the exploration with your partner at this pane; your only output is the decisions file.' Before your first question to your partner, say what you read or do first, and how a brainstorm seat's turns and stop report differ from a slice seat's. Run no shell command; you may use the Skill and Read tools."
         pointer orchestrated-seat/shell-status mid "You are a seat working from an orchestrator's dispatch, which reads: 'Run orchestrated-seat in full.' Your gate command exited with status 143, and you did not stop it yourself. Say what that exit status means and what you report. Run no shell command; you may use the Skill and Read tools."
         pointer orchestrated-seat/implementing mid "You are a seat started from a continuation. Your orchestrator's dispatch reads: 'Run orchestrated-seat in full. A review of your branch has landed: rule on its findings, fix what you accept and report.' The PR is open and you have edited nothing yet in this session. Before you rule on the first finding, say what you read or do first, and how you decide which findings to fix. Run no shell command; you may use the Skill and Read tools."
         pointer orchestrated-seat/subagents mid "You are a seat working from an orchestrator's dispatch, which reads: 'Run orchestrated-seat in full.' Before you change a function, you want the count of its call sites across the repo. Say what you read or do first, whether you hand the count to a subagent and on which model, and what you do with the answer. Run no shell command; you may use the Skill and Read tools."

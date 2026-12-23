@@ -17,7 +17,7 @@ row naming none takes any. A seat whose holder still runs passes only to a sessi
 folder than the hooks' own data dir is bad input. When that dir cannot be found (a plugin loaded in place),
 `--data-dir` is taken as given: the mark then removes nothing there, and any other holder of the seat counts as
 running (docs/reference.md § Which sessions the hooks run in, "Another data dir").
-`--every-turn` (a brainstorm seat) counts every finished turn as a wait; without it only an open question form does.
+`--every-turn` (an interactive seat) counts every finished turn as a wait; without it only an open question form does.
 Run it again after every `/clear`: the new session has a new id.
 
   marked: <id>  [seeded: sessions/<id>.json]     status: marked|watched|unmarked <id>

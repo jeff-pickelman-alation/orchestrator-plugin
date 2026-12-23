@@ -15,7 +15,7 @@ import re
 import subprocess
 import time
 
-from . import config, private, seatwait
+from . import config, pointer, private, seatwait
 
 VERSION = 1
 SESSION_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
@@ -69,14 +69,27 @@ def sessions_dir(data_dir):
     return os.path.join(data_dir, "sessions")
 
 
-def sanitise(text, limit):
-    """Control characters and ANSI escape sequences removed, truncated with an ellipsis to `limit` characters."""
+def _cleaned(text, pattern, limit):
     if not isinstance(text, str):
         return ""
-    text = _CONTROL.sub("", _ANSI.sub("", text))
+    text = pattern.sub("", _ANSI.sub("", text))
     if len(text) > limit:
         text = text[: max(limit - 1, 0)] + "\u2026"
     return text
+
+
+def sanitise(text, limit):
+    """`text` to show: ANSI escape sequences, control characters and every character with no glyph (`pointer.HIDDEN`)
+    removed, then cut with an ellipsis to `limit` characters. A removed character takes no room in the limit. An emoji
+    spelled with a variation selector or a joiner loses it. A value that is compared or opened later goes through
+    `stored`."""
+    return _cleaned(text, pointer.HIDDEN, limit)
+
+
+def stored(text, limit):
+    """`text` to keep and compare later (a folder, a terminal id, an entrypoint): as `sanitise`, but only the characters of
+    `_CONTROL` are removed, so a folder whose name holds a variation selector, as many emoji do, still names it."""
+    return _cleaned(text, _CONTROL, limit)
 
 
 def _iso(ts):
@@ -178,7 +191,7 @@ def _normalise(prior):
             out["cron_prompts"] = kept
     before = prior.get("terminals_before")
     if isinstance(before, list):
-        kept = [{"id": sanitise(t["id"], 128), "until": t["until"]} for t in before
+        kept = [{"id": stored(t["id"], 128), "until": t["until"]} for t in before
                 if isinstance(t, dict) and isinstance(t.get("id"), str) and isinstance(t.get("until"), str)]
         if kept:
             out["terminals_before"] = kept
@@ -229,8 +242,9 @@ def _build(prior, payload, env, at, event, found):
         state.pop("last", None)  # the latest Stop's line, or none
         if isinstance(message, str):
             for line in message[:4096].splitlines():
-                if line.strip():
-                    state["last"] = sanitise(line, 80)
+                line = sanitise(line, 80)
+                if line.strip():  # tested once cleaned: a line may hold only characters that show nothing
+                    state["last"] = line
                     break
     if event == "stop":
         for key in ("background_tasks", "session_crons"):  # from the latest Stop: absent there, absent here
@@ -251,9 +265,9 @@ def _build(prior, payload, env, at, event, found):
         # kept as given (a path is compared and opened later), length-capped; the check-in sanitises it on print
         state["transcript_path"] = payload["transcript_path"][:1024]
     if isinstance(payload.get("cwd"), str):
-        state["cwd"] = sanitise(payload["cwd"], 512)
+        state["cwd"] = stored(payload["cwd"], 512)
 
-    terminal = sanitise(config.backend_terminal(env) or "", 128) or None
+    terminal = stored(config.backend_terminal(env) or "", 128) or None
     before = list(prior.get("terminals_before", []))
     old = prior.get("terminal")
     if terminal and old and old != terminal:
@@ -285,7 +299,7 @@ def _build(prior, payload, env, at, event, found):
         # by an earlier version is recomputed here on the session's next hook event; there is no migration.
         scratchpad = None
     state["marker"] = {"scratchpad": scratchpad,
-                       "entrypoint": sanitise(entry, 64) if entry else None}
+                       "entrypoint": stored(entry, 64) if entry else None}
     return state
 
 

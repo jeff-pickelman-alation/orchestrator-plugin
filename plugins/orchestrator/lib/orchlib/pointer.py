@@ -1,9 +1,9 @@
 """The resume pointer: a one-shot note, keyed by project directory, saying which continuation to read next.
 
 `orch-resume-pointer set` writes it before a human /clear; the SessionStart hook (`hooks/session_start.py`, on
-`clear`) reads it, injects "Read <path> and continue from it", and deletes it. A pointer set by a marked session
-carries `"marked": true`, which marks the cleared session. Pointers live under <plugin data dir>/pointers and expire
-after 24 hours.
+`clear`) reads it, tells the session to read that file and continue from it (`activation.pointer_text`), and deletes
+it. A pointer set by a marked session carries `"marked": true`, which marks the cleared session. Pointers live under
+<plugin data dir>/pointers and expire after 24 hours.
 """
 from __future__ import annotations
 
@@ -19,8 +19,9 @@ MAX_AGE_SECONDS = 24 * 3600
 # What a path put into a session as text may not hold, since its reader would not see it: C0 and C1 controls, line and
 # paragraph separators, bidi controls, every code point Unicode calls default-ignorable (a closed set: no glyph, and the
 # variation selectors and tags in it can spell a whole sentence), annotation marks, and a byte that is not UTF-8
-# (a surrogate). `sessionstate._CONTROL` is narrower on purpose: it rewrites names and folders that are compared later.
-_HIDDEN = re.compile(
+# (a surrogate). `sessionstate.sanitise` strips the same set from text it shows; `sessionstate._CONTROL` is narrower on
+# purpose, for a folder or an id that is compared later (`sessionstate.stored`, `procs._clean`).
+HIDDEN = re.compile(
     "[\\x00-\\x1f\\x7f-\\x9f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180b-\\u180f\\u200b-\\u200f\\u2028-\\u202e"
     "\\u2060-\\u206f\\u3164\\ud800-\\udfff\\ufe00-\\ufe0f\\ufeff\\uffa0\\ufff0-\\ufffb"
     "\\U0001bca0-\\U0001bca3\\U0001d173-\\U0001d17a\\U000e0000-\\U000e0fff]")
@@ -109,31 +110,33 @@ def check_cwd(cwd):
 
 def target_roots(env, data_dir):
     """The resolved folders a continuation a pointer names may lie under: the records root and the plugin data dir,
-    neither of them too broad (`config.allow_roots`)."""
+    neither of them too broad (`config.allow_roots`). `data_dir` is taken as the caller gives it, so
+    `orch-resume-pointer set --data-dir <folder>` makes that folder a root for `set`; the hook tests the path again
+    against its own data dir and never reads a pointer written elsewhere."""
     from orchlib import questioncount
     return config.allow_roots((questioncount.records_root(env), data_dir), env)
 
 
 def _control_path(target):
     """`target` as given or resolved, whichever first holds a control, line-separator or hidden character
-    (`_HIDDEN`), else None. The resolved path is what a session is shown, and a link with a clean name can resolve to a
+    (`HIDDEN`), else None. The resolved path is what a session is shown, and a link with a clean name can resolve to a
     name that holds a line of its own."""
-    if _HIDDEN.search(target):
+    if HIDDEN.search(target):
         return target
     real = os.path.realpath(target)
-    return real if _HIDDEN.search(real) else None
+    return real if HIDDEN.search(real) else None
 
 
 def allowed_target(target, env, data_dir):
     """The resolved path a pointer naming `target` may send a session to, else None: `target` is absolute, neither it nor
-    its resolved path holds a control, line-separator or hidden character (`_HIDDEN`; the resolved path goes into a
+    its resolved path holds a control, line-separator or hidden character (`HIDDEN`; the resolved path goes into a
     session's context as text), and it resolves below one of `target_roots`. A caller names the path returned, never
     one it resolves again. It keeps a pointer from naming a file outside the folders the plugin and its records use, such as
     another project's file or a secret; it says nothing of what a file inside them holds."""
-    if not isinstance(target, str) or not os.path.isabs(target) or _HIDDEN.search(target):
+    if not isinstance(target, str) or not os.path.isabs(target) or HIDDEN.search(target):
         return None
     real = os.path.realpath(target)
-    if _HIDDEN.search(real):
+    if HIDDEN.search(real):
         return None
     return real if any(real != root and config.resolved_inside(real, root)
                        for root in target_roots(env, data_dir)) else None

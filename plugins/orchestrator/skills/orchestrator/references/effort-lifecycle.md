@@ -24,7 +24,8 @@ While `online`, in this order:
    name any left in the final report, since an archive may leave its session running. Name each kept seat in the
    final report and say its watcher is now your partner's to read: no orchestrator will. A folder you set to 1h with
    `orch-cache-ttl` (your own, or a kept seat's) is reset as `orchestrator` § A seat's prompt-cache TTL says, or named
-   in the report as still on 1h.
+   in the report as still on 1h. A seat row that records `mcp-off=` is emptied with `orch-seat-mcp clear` before its
+   `orch-roster retire` (`references/seat-mcp.md` § Close-out); `retire` refuses until it is.
 3. **Durable records re-read:** close any state that decays (project memory, hand-over notes that read as live).
 4. **Every parked item** ruled, filed, or put to your partner now.
 5. **Your own workspace's only copies.** The slice conditions "the PR has merged" and "`git status --porcelain` is

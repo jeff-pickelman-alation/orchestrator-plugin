@@ -61,11 +61,21 @@ release gate depends on.
 | Contents | read and write | `git push` and merging a pull request (the permission GitHub's REST merge endpoint needs; the `gh pr merge` GraphQL path was not probed) | A session can push any branch the rulesets allow and merge its own change, so the "never merge your own pull request" rule is not enforced (§ What this does not protect against) |
 | Pull requests | read and write | Opening, editing and reviewing pull requests | Comments and reviews under your name |
 | Issues | read and write | Filing and commenting on issues | Comments under your name |
-| Actions | read | Reading workflow runs, jobs and logs | A session cannot re-run or cancel a run (those are Actions write); you re-run from the browser |
+| Actions | read | Reading workflow runs, jobs and logs | A session cannot re-run or cancel a run (those are Actions write); you re-run from the browser. Write is an option (below) |
 | Commit statuses | read | Reading a commit's statuses, which the watcher's fallback below reads | Nothing |
 | Workflows | none, or write only if sessions edit workflows | GitHub documents it for the API's file and ref endpoints that change `.github/workflows/` | Leaving it off keeps a session from pushing a workflow change that the release job would later run with the App's key; a plain push of a workflow change without it was not probed |
 | Administration | none | | A session cannot change repository settings, rulesets or collaborators |
 | Deployments | none | | A session cannot approve a pending deployment (§ The release gate) |
+
+**If you give it Actions write.** Read is the narrower choice and the one this guide recommends. Write buys re-running
+failed jobs, cancelling a run and starting a `workflow_dispatch` run from a session, so a flaky job needs no trip to
+the browser. It also lets a session approve a fork pull request's run that your repository's approval setting holds
+for an outside contributor, re-run or cancel any run, enable or disable a workflow, delete runs, run logs, artifacts
+and caches, and change the repository's OIDC subject-claim template, which matters where a cloud provider trusts its
+workflow tokens (all Actions write, per GitHub's permission reference). A dispatched run starts any
+`workflow_dispatch` workflow on a ref and with inputs the session chooses, with that workflow's permissions and
+secrets, so a manually started publish or deploy workflow needs an environment with a required reviewer and a
+deployment-branch rule. § The release gate says what a re-run of a release run does.
 
 Fine-grained tokens have documented limits beyond one owner: they cannot call the Checks API, and they cannot
 contribute to public repositories you are not a member of, or to repositories where you are an outside collaborator.
@@ -116,9 +126,14 @@ Four parts do it, and each is a setting you make on your own repository:
   App's key stored on the environment, not as a repository secret, so that it reaches only a run you approved. Another
   mechanism that holds the release key until a person approves works too; the point is that no session can supply
   the approval.
-- **A session cannot approve.** Approving a pending deployment is a Deployments-write action, which the token above
-  does not hold. If the account that triggers a release is also the one that approves it, GitHub's "prevent
-  self-review" must be off for that approval to work; turn it on only when a second account approves.
+- **A session cannot approve a deployment.** Approving a pending deployment is a Deployments-write action, which the
+  token above does not hold. With Actions write, a session can also re-run an approved release run; whether that
+  re-run's release job asks for approval again is not verified (GitHub's documentation does not say, and a run's
+  history does not show whether a second approval was asked). If you give it write, treat a re-run as possibly
+  reaching the release key without a new approval. The next bullet's refusal when the default branch has moved is
+  needed either way: it is what keeps an old approved run from releasing an old commit again. If the account that
+  triggers a release is also the one that approves it, GitHub's "prevent self-review" must be off for that approval to
+  work; turn it on only when a second account approves.
 - **A run releases only the commit it tested.** Make the job release nothing when the default branch has moved since,
   and ask for approval only when the merge releases something; however your project decides whether a merge releases
   (a commit or title convention, a label), check who can set it.

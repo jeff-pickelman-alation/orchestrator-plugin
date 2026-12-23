@@ -401,6 +401,11 @@ class ExplicitTests(Case):
         self.assertEqual(rows[1], "seat-b waiting since=1970-01-01T00:16:40Z age=10m mode=ask session=%s" % S2)
         self.assertEqual(seatreg.list_rows(self.records("empty")), ["none"])
 
+    def test_a_character_with_no_glyph_is_not_shown_in_a_row(self):
+        entry = ("seat-a", "waiting", {"mode": "a\u00ads\U000e0041k", "session": "s\ufe0f1"}, 1000)
+        with mock.patch.object(seatreg.seatwait, "entries", return_value=[entry]):
+            self.assertTrue(seatreg.list_rows(self.rec, now=1000)[0].endswith("mode=ask session=s1"))
+
 
 class WaitingCliTests(Case):
     def cli(self, *args, session=S1, expect=0):

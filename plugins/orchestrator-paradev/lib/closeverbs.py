@@ -64,8 +64,11 @@ ALWAYS_RAW = frozenset(("eval", "xargs", "parallel", "watch", "script", "trap", 
 INTERPRETERS = frozenset(("node", "ruby", "perl", "php"))
 INLINE_FLAGS = frozenset(("-c", "-e", "-E", "-", "-p", "-pe", "-ne", "--eval"))
 FIND_EXEC = frozenset(("-exec", "-execdir", "-ok", "-okdir"))
-# Programs whose arguments and heredoc bodies are data: they print, list, copy or search and never run what they are given.
-DATA = frozenset("cat tee echo printf grep rg head tail wc sort uniq diff jq ls".split())
+# Programs whose arguments and heredoc bodies are data: they print, list, copy, search or file it and never run what they
+# are given. The core's two that take a report or a question on stdin are here under both their names. A substitution in
+# an unquoted heredoc is run by the shell, so `shellsplit.scan` sends that call to the raw read whoever owns the body.
+DATA = frozenset("cat tee echo printf grep rg head tail wc sort uniq diff jq ls "
+                 "orch-inbox orc-inbox orch-questions orc-questions".split())
 
 Pair = collections.namedtuple("Pair", "group verb form")
 

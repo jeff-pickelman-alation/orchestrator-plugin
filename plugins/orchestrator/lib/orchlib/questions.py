@@ -357,6 +357,27 @@ def _answer_locked(records, name, addr, picks, notes, other, ts):
     return _move(records, name, "open", "answered", mutate)
 
 
+def read_question(records, qid):
+    """(folder, data) of an answered question, looked for in `answered`, then `acted` (a move publishes the target before
+    it removes the source, so a read between the two sees one of them). Reads only: no lock (`address.locked` is not
+    re-entrant, and a caller may hold it) and no repair. A malformed id is `BadInput`; an id in neither folder, a file
+    that cannot be read, or one with no answer (an acknowledged orphan withdrawal sits in `acted` without one) is
+    `Refused`: no answer is no yes."""
+    name = _name(qid)
+    for folder in ("answered", "acted"):
+        path = os.path.join(_dir(records, folder), name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            data = _question_file(path)
+        except BadInput as exc:
+            raise Refused(str(exc))
+        if not isinstance(data.get("answer"), dict) or not isinstance(data.get("question"), dict):
+            raise Refused("%s holds no answer" % name)
+        return folder, data
+    raise Refused("%s is not an answered question" % name)
+
+
 def acted(records, qid, token, now=None):
     name = _name(qid)
     ts = _now(now)
@@ -532,9 +553,9 @@ def how_steps(records, lines, blocking, env=None):
                    "first (do what it prints, except ending the turn and any notify step), then put up the form with the same question "
                    "object and a one-line prose mirror; record each reply with orch-questions answer" % reason)
     else:
-        way = ("-> write the question file (the form's own shape; one question per file) in the records folder, since "
-               "--file reads nothing outside it and the records root, then run orch-questions add "
-               "--dir %s --token <yours> --file <question.json>%s --context \"<what each answer unblocks>\" and do "
+        way = ("-> pipe the question (the form's own shape; one per call) to orch-questions add with --file -, or write it "
+               "to a file in the records folder first, since --file reads nothing outside it and the records root: "
+               "orch-questions add --dir %s --token <yours> --file <json|->%s --context \"<what each answer unblocks>\" and do "
                "what `add` prints" % (records, " --blocking" if blocking else ""))
     return [way] + [text for _kind, text in how_notes(lines)]
 
@@ -703,7 +724,9 @@ class FormFilingError(Exception):
         self.filed = filed
 
 
-def _shape(question):
+def shape(question):
+    """The question object a form and an `add` agree on: text, header, each option's label and description, and whether
+    it is a pick list. Two questions of one shape are the same question, whatever else a file around them holds."""
     options = question.get("options") if isinstance(question, dict) else None
     if not isinstance(options, list):
         return None
@@ -745,7 +768,7 @@ def file_form(records, session, call, items, now=None):
             if open_rows is None:
                 open_rows = [r for r in _list(records, "open") if isinstance(r.get("question"), dict)]
             same_text = [r for r in open_rows if r["question"].get("question") == text and r["id"] not in taken]
-            matches = [r for r in same_text if _shape(r["question"]) == _shape(item)]
+            matches = [r for r in same_text if shape(r["question"]) == shape(item)]
             if len(matches) > 1:  # which file the form shows is not decidable here: bind none, file nothing new
                 row.update(status="ambiguous", reason="ambiguous: %d open files hold this question (%s)"
                            % (len(matches), ", ".join(r["id"] for r in matches)))

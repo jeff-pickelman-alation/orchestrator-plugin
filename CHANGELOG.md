@@ -2,6 +2,15 @@
 
 Versions start at 1.0.0. Each release lists its user-facing changes; the tag is the source of truth.
 
+## 3.12.3 (2026-12-22)
+
+### Fixes
+
+- confine file reads, resume pointers and record writes to their own folders ([10728fc](https://github.com/ryan-mcginty/orchestrator-plugin/commit/10728fc21cd02b5d7ad02488e889b9633fe2d654))
+- stop marking a session an address file names, and disclose the records folder's write reach ([50af9b9](https://github.com/ryan-mcginty/orchestrator-plugin/commit/50af9b9c891b89ad207bbcbb8d8e165001e8b29b))
+
+Full changelog: https://github.com/ryan-mcginty/orchestrator-plugin/compare/v3.12.2...v3.12.3
+
 ## 3.12.2 (2026-12-22)
 
 ### Fixes

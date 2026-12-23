@@ -11,8 +11,11 @@ list` gives id, createdAt, title, customTitle, attached, exited; a pane's `agent
 orchestrator-opened tabs alike), so nothing on the screen says whose a terminal is. **Off the records means the
 owner's.**
 
-**A restored session keeps its old context** (it may be well past its seam): never dispatch into it. Re-seat it as a
-fresh session (`references/reseat.md` § *Re-seat a seat*, under the same authorisation as any re-seat).
+**A restored session keeps its old context** (it may be well past its seam): never dispatch into a RETIRED seat's
+restored session, or one past its soft seam, or one whose context you cannot read. Re-seat it as a fresh session
+(`references/reseat.md` § *Re-seat a seat*, under the same authorisation as any re-seat; a retired seat's session is handled by step 2, never re-seated). **The one exception is a live
+seat's own latest session** that step 3 positively identifies and that is under its seam (the context figure on its
+screen, read now and stamped, with no soft seam notice shown): it is adopted and woken by one message (step 3), whether it resumed in a new terminal or in the seat's own roster terminal. Where the context cannot be read, or the soft seam notice shows, adopt the row and re-seat; send nothing.
 
 For each `seat` row of the roster file, re-run it until a pass changes nothing:
 
@@ -36,7 +39,13 @@ For each `seat` row of the roster file, re-run it until a pass changes nothing:
    session name, from the first line of its own `ListAgents`, matches the `seat` row's `session` key, or your partner says so. Only
    then adopt it (`orch-roster set <name> terminal=<id> session=<name>`, keeping the row's `workspace=`, by which the
    adopted session registers) instead of creating a second session; if you can't tell, hold and ask your partner
-   before any create or send. When none shows the seat's session, create a fresh
+   before any create or send. A row whose `session` is `pending`, or a resumed session under a new name, has nothing
+   to match: that is the "can't tell" case, so ask your partner once for all such seats; a screen that looks right is
+   not identification. Before adopting, check that no other process holds that session or the worktree: an `ambiguous(<n>)` activity on
+   the seat's check-in row, or your partner saying they resumed it, blocks the adoption and goes to them as a question. **Wake an adopted seat with one message, only after the seam read above shows it under its seam,** that says its terminal was restarted and tells it to find
+   what was cut off (its screen and task list), to check for an in-place change before re-running anything, and to take
+   any machine-wide lane as on any run; it is not told what was killed, which you do not know. An interactive seat
+   (`role=interactive` or `role=brainstorm`) is adopted and not messaged: tell your partner. When none shows the seat's session, create a fresh
    session in the same workspace from the seat's continuation or dispatch (`references/reseat.md` § *Re-seat a seat* steps 2-3), then close
    the dead pane. Read the seat's work back from the worktree, not from the dead session.
 4. `orch-roster set` per seat with the new session names and terminal ids, then re-list as in § *Close through the pane* in `SKILL.md`

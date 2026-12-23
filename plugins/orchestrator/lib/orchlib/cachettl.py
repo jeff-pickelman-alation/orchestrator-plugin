@@ -56,7 +56,7 @@ def _ttl(value, flag):
     return value
 
 
-def _gone(path):
+def path_gone(path):
     """True when nothing exists at `path`: `stat` says no such file, or a parent is not a directory. Any other error (a
     parent this user cannot search, an I/O error) is exit 2, since a folder that cannot be reached may still be there.
     `stat` follows a symlink, so one left dangling by its folder's delete counts as gone, and resolves to that folder."""
@@ -72,7 +72,7 @@ def _gone(path):
 def _folder(path, env, gone_ok=False):
     """`path` made absolute; exit 2 when it is not a directory (with `gone_ok`, a path where nothing exists passes) or
     covers every project."""
-    if not path or not (os.path.isdir(path) or (gone_ok and _gone(path))):
+    if not path or not (os.path.isdir(path) or (gone_ok and path_gone(path))):
         raise address.BadInput("--path is not a directory: %s" % path)
     if config.too_broad_worktree(path, env):
         raise address.BadInput("--path covers every project (the home folder, the config folder, / or a folder above "
@@ -296,10 +296,7 @@ def prepare(env, path, ttl, subagents=None, records=None, seat=None, idle_compac
     prior = rec.prior if rec is not None else None
     (p.target, p.old, p.new), = settingsmerge.plan_cache_ttl(p.folder, main, sub, p.idle_off, prior,
                                                               rec is not None and rec.idle_written)
-    p.expect_real = os.path.join(os.path.realpath(p.folder), settingsmerge.LOCAL_SETTINGS_REL)
-    if os.path.realpath(p.target) != p.expect_real:
-        raise settingsmerge.Refused("%s resolves to %s, outside this folder's own %s; nothing was changed" % (
-            p.target, os.path.realpath(p.target), settingsmerge.LOCAL_SETTINGS_REL))
+    _, p.expect_real = settingsmerge.local_settings_target(p.folder)
     p.managed = settingsmerge.managed_paths(None)
     settingsmerge.refuse_managed([(p.target, p.old, p.new)], p.managed)
     data = settingsmerge.parse_settings(p.target, p.old)
@@ -347,15 +344,7 @@ def prepare(env, path, ttl, subagents=None, records=None, seat=None, idle_compac
     p.ignore = None
     owns = any(k in data for k in settingsmerge.TTL_KEYS)
     if p.wrote or owns:
-        planned = settingsmerge.plan_local_settings_ignore(p.folder)
-        if planned is not None:
-            exclude, line = planned
-            settingsmerge.check_exclude_writable(exclude)
-            before = settingsmerge.read_text(exclude)
-            if line in (before or "").splitlines():
-                raise settingsmerge.Refused("%s already holds %s and git still does not ignore %s; nothing was "
-                                            "changed" % (exclude, line, settingsmerge.LOCAL_SETTINGS_REL))
-            p.ignore = (exclude, line, before)
+        p.ignore = settingsmerge.plan_exclude_line(p.folder)
     if records is not None:
         if not settingsmerge.writable(roster.path(records)):
             raise settingsmerge.Refused("%s is not writable; nothing was changed" % roster.path(records))

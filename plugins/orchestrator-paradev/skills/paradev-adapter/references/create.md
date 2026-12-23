@@ -42,10 +42,10 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    `git -C <new worktree> merge-base --is-ancestor origin/<base> HEAD` holds (`<base>` is the `--base-branch` you
    passed, else the default branch), and record the base SHA (`git -C <new worktree> rev-parse HEAD`) as `base=<sha>` on the `seat` row
    (`orch-roster set`) and in the dispatch. If it fails, tell your partner; don't reset a seat's tree yourself.
-   **A brainstorm seat** (the `orchestrator` skill's `references/brainstorm-seat.md`): the project is the repo the
-   decisions concern most, else your own; the branch is `<domain>-brainstorm-<topic>-<n>`, still with
+   **An interactive seat** (the `orchestrator` skill's `references/interactive-seat.md`; a row or branch from before the rename says brainstorm, `role=brainstorm`):
+   the project is the repo the decisions or steps concern most, else your own; the branch is `<domain>-interactive-<topic>-<n>`, still with
    `--skip-branch-prefix`, and a later stretch is created only after the earlier seat is closed out; the base assert and
-   `base=` stay; add `role=brainstorm` to the row. Make it visible and focus it (§ Make a session visible), and tell
+   `base=` stay; add `role=interactive` to the row. Make it visible and focus it (§ Make a session visible), and tell
    your partner which workspace to open. The landed check is the seat's first reply on screen; once your partner may be
    at the pane, resend nothing. After that first reply, write `git status --porcelain --ignored` to a file beside the
    brief as its close-out baseline, and name the file on the roster row as `baseline=<path>` and in your *Carried to the partner*. Never
@@ -128,6 +128,15 @@ partner is asked first. The launcher has no TTL option, so how the seat is creat
   without a yes. A workspace this create made (`alreadyExists: false`) holds no session; leave it for the close-out
   archive and name it to your partner.
 
+**Heavy MCP servers.** When your partner's policy has a `seat-mcp-off` line (the core's `orchestrator` skill,
+`references/seat-mcp.md`), the create is the two-call path above whatever the TTL is, with one more step: at item 4, run
+`orch-seat-mcp set --dir <records> --seat <name> --path <new worktree>` BEFORE the TTL plan (the plan then finds the
+settings file already ignored), then `orch-seat-mcp on <server> --dir <records> --seat <name> --path <new worktree>` for
+each plain server the dispatch names, and ask for each ask-first one as that reference says; item 5's launch follows. A
+refused `set` does not stop the launch: the seat starts every server, as without the line, and your partner is told. A
+stop with no seat runs `orch-seat-mcp clear --dir <records> --seat <name> --path <new worktree>` before the row's
+`orch-roster retire`, which refuses while `mcp-off=` is set. A re-seat in the same worktree needs nothing.
+
 The setting outlasts the seat: the core section says how and when to reset it, and `archive.md` what to run before an
 archive.
 
@@ -140,7 +149,7 @@ for a human and can expire unseen, which is one reason the inbox, not the messag
 **When.** A slice that reads and writes nothing in any repository (a watcher that polls a channel and writes to the
 records folder, a relay, a read-only pass over external APIs) runs in a session workspace: a project-less folder the
 host makes outside every project, so no project setup runs and no project's `CLAUDE.md` loads. A slice that edits,
-tests or opens a PR keeps the project workspace above, and so do a review seat and a brainstorm seat: both read a
+tests or opens a PR keeps the project workspace above, and so do a review seat and an interactive seat: both read a
 repository's tree.
 
 **What the folder is** (`docs/platform-notes.md` § Session workspaces): a repository of its own, with its `.git`
@@ -182,7 +191,7 @@ with the folder, so a seat in one writes everything it keeps to the records or e
   that name a branch, a checkout, a PR or a task) and `--tag`: a session takes none of them. `--tag` is refused
   (`--tag requires --project`), so the tag is item 3.
 - The base assert and `base=`: the folder's repository has no remote and nothing to be an ancestor of.
-- The brainstorm-seat and review-seat paragraphs: those seats keep a project workspace.
+- The interactive-seat and review-seat paragraphs: those seats keep a project workspace.
 - Step 5's `alreadyExists` reuse by branch: a session create has no branch to reuse (not seen on a session create).
   Read the result anyway.
 - Step 7's name prediction: the session name is still `<folder name>-<2 hex>`, and since the folder name is cut, the
@@ -191,7 +200,7 @@ with the folder, so a seat in one writes everything it keeps to the records or e
 **Not skipped: the cache TTL.** A session seat takes the 1h TTL like any other. Its create is already two calls, so
 under `decide` the apply goes between item 5 and item 6 (`--dir <records> --seat <name>` with no `--path`: the row
 already names the folder), and under `ask` after item 6 leaves its session standing (the project path's "after step
-5"). `orch-cache-ttl apply` writes its settings file into the session folder and its exclude line into the folder's own
+5"). With a `seat-mcp-off` line, `orch-seat-mcp set --dir <records> --seat <name>` (no `--path`: the row names the folder) goes between items 5 and 6, before that apply, and a stop with no seat runs `clear` before `retire`. `orch-cache-ttl apply` writes its settings file into the session folder and its exclude line into the folder's own
 `.git/info/exclude`; the archive leaves that one file out of what it counts as work (`references/archive.md` § A
 session workspace), and the reset follows the archive as for any seat.
 
@@ -207,3 +216,17 @@ A session launched from the CLI runs in a terminal that no pane shows (`attached
 2. `superset terminals list --workspace <id> --local --json` and pick the terminal by `terminalId`.
 3. `superset panes new-tab --workspace <id> --terminal <terminalId> --json`, then `superset panes focus --workspace <id> --pane <paneId> --json`, with `paneId` from the `new-tab` output (if it carries none, `panes list` and take the pane whose `terminalId` is the terminal, as in step 1). The new tab opens behind the active one, so focus it;
    the `--focus` flag on that command is not accepted by every CLI version.
+4. If `new-tab` fails with "This workspace has no pane layout in the desktop app yet. Open it there once, then
+   retry.": run `superset workspaces open <id> --local`, then list the panes again and retry `new-tab`, up to 5
+   times, 1 s apart. If a pane now shows the terminal, focus it instead of running `new-tab` again. The app may
+   act a moment after the command returns, so the first retries can still report no layout. If all 5 do, the open has
+   already run and raised the app: do not run it again; tell the human, or list the panes later and run `new-tab` only if none shows the terminal. A `new-tab`
+   that fails any other way (a timeout, or no `paneId`) may still have made its pane: list the panes and focus one that
+   shows the terminal before any second `new-tab`. The error was seen on
+   workspaces created from the CLI that the desktop app had never opened. Run the open when that error appears, not
+   before it: `workspaces open` is a deep link, and it brings the Paradev app to the front over whatever the human is
+   working in (`open -g` on the link does not stop it), so an open you did not need costs them their focus.
+   `orch-seat-reseat` does this in code with three differences: it lists the panes once more after a `new-tab` that
+   worked, focusing the first pane shown and noting when more than one shows the terminal; a list that fails uses up a try; and
+   where a person may run a second `new-tab` when no pane shows, it stops (exit 7) and says what to run.
+   Each call in it has a 10 s limit.

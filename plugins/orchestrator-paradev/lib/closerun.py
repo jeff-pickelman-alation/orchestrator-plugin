@@ -612,7 +612,8 @@ def close_route_terminals(call, wid, tids, path, route, setup=None):
         why = setup_changed(call, wid, tids[0], setup)
         if why:
             raise Stop(EXIT_REFUSED, "the setup terminal %s was not closed: %s. %s was not archived: run orch-close "
-                                     "--archive %s again once nothing in it is in use" % (tids[0], why, wid, wid))
+                                     "--archive %s again once nothing in it is in use; %s"
+                       % (tids[0], why, wid, wid, closeguard.KEEP_ROW))
     for n, tid in enumerate(tids):
         close_one(call, wid, tid, pane_showing(panes, tid), after if n else ": %s was not archived" % wid)
     try:
@@ -671,7 +672,7 @@ def verdict_terminal(live):
 
 def take_sample(call, created):
     try:
-        return shellprocs.take(call, created, closeguard.CREATE_GAP_MS)
+        return shellprocs.take(call, created, closeguard.CREATE_GAP_MS, daemons=True)
     except Stop as stop:
         return shellprocs.Sample(error=flat(stop), at=time.monotonic())
 
@@ -685,12 +686,18 @@ def screen_text(wid, tid):
 
 
 def setup_samples(call, facts, tid, wid, sleep=time.sleep):
-    """Take the two process samples at least `SETUP_SAMPLE_GAP` apart, then read the screen."""
-    created = facts.listing[tid]["created"]
-    facts.first = take_sample(call, created)
+    """Take the two process samples at least `SETUP_SAMPLE_GAP` apart, read the screen, then list the terminals again: on
+    a host that restarted since the create, that read is the touch that stamps the terminal again, and `setup_changed`
+    refuses any stamp but the judged one. A listing that fails is an unread one, which the judge refuses."""
+    facts.first = take_sample(call, facts.created)
     sleep(max(0.0, closeguard.SETUP_SAMPLE_GAP - (time.monotonic() - facts.first.at)) + 0.05)
-    facts.second = take_sample(call, created)
+    facts.second = take_sample(call, facts.created)
     facts.screen = screen_text(wid, tid)
+    try:
+        listed = paradevws.terminals_list(wid)
+    except Stop:
+        listed = None
+    facts.listing, facts.attached = closeguard.listed_terminals_of(listed), closeguard.attached_of(listed)
 
 
 def setup_changed(call, wid, tid, facts):
@@ -703,9 +710,9 @@ def setup_changed(call, wid, tid, facts):
         chats = live_chats(wid, False)
         if chats:
             return "%s is live now" % closeguard.chat_label(sorted(chats)[0], chats[sorted(chats)[0]])
-        judged = shellprocs.idle_reason(facts.second, created, closeguard.CREATE_GAP_MS, facts.worktree)[0]
-        shell, why = shellprocs.idle_reason(take_sample(call, created), created, closeguard.CREATE_GAP_MS, facts.worktree)
-        why = why or shellprocs.same_idle(judged, shell)
+        judged = closeguard.setup_shell_of(facts.second, facts, created)[0]
+        shell, why = closeguard.setup_shell_of(take_sample(call, facts.created), facts, created)
+        why = why or closeguard.same_setup_shell(judged, shell, facts, created)
         if why:
             return why
         listed = paradevws.terminals_list(wid)

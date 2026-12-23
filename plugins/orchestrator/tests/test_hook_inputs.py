@@ -15,7 +15,7 @@ an empty payload (read settings files, run `ps`, write state), so the isolation 
 Seven inputs, each in two states (unmarked; marked, with the nx hook enabled): `""`, `{not json`, `[]`, `null`, invalid
 UTF-8, an object with every field wrongly typed, and a well-typed object naming paths that do not exist. The first four
 only prove a catch-all wrapper exists; the other three catch a hook that handles `JSONDecodeError` and then indexes a
-field. A hook that blocks does so only on a well-formed payload, so no exception is made for `nx_wait` or `close_guard`
+field. A hook that blocks does so only on a well-formed payload, so no exception is made for `nx_wait`, `close_guard` or `kill_guard`
 here: their own tests cover the block.
 
 Not caught: a failure that needs a well-formed payload of a shape not listed, state a hook reads from a real session

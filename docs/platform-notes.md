@@ -349,6 +349,26 @@ Probed with scratch workspaces and sessions (Claude Code 2.1.327, superset CLI 2
 - `agents create --json` returns `{kind, sessionId, label}`, and `sessionId` is the terminal id. A terminal launched
   from the CLI is not shown in a pane (`attached: false`) until `panes new-tab --terminal <id>`. `new-tab --focus` is rejected by some CLI versions (reported, not probed
   here); `panes focus --pane <id>` after the `new-tab` is the portable form.
+- `panes new-tab` can fail on a workspace created from the CLI with "This workspace has no pane layout in the desktop
+  app yet. Open it there once, then retry." Observed 2026-12-16 on two workspaces created back to back with `--agent`
+  (the CLI version was not recorded; 2.0.16 was installed on 2026-12-18): the human's sidebar did not list them and
+  `panes list` was empty. `workspaces open <id> --local`, the plain form run by hand, fixed it: the workspace came up
+  with a pane already on the seat's terminal. The date and CLI version of that by-hand run were not recorded (it
+  followed the 2026-12-16 observation), and it was not re-run on 2.0.22. The `--json` form and the command's output
+  were never run or seen.
+  Probed 2026-12-18 on 2.0.16: a workspace created with `--command` and no agent had an empty `panes list`, yet
+  `new-tab` succeeded with no open. Not re-probed on 2.0.22. What triggers the error is unknown.
+- `workspaces open` is a deep link (`--print` prints it, `paradev://v2-workspace/<id>`: seen 2026-12-18 on CLI 2.0.16
+  only), and it brings the app to the front (from the undated, unversioned by-hand run above; the probe below saw it
+  after `open -g`). Neither was re-run on 2.0.22. `open -g <url>` on macOS does not stop that: probed 2026-12-18 on CLI 2.0.16 only, with Finder frontmost, the
+  frontmost process read `Superset` three seconds after `open -g` exited 0. Not re-probed on 2.0.22.
+- `workspaces create --agent`, `agents create`, `panes new-tab` and `panes focus` do not bring the app to the front.
+  Probed 2026-12-18 (`agents create`, `panes new-tab`) and 2026-12-21 (`workspaces create --agent`, `panes focus`),
+  CLI 2.0.16 only, with Finder frontmost: the frontmost process, read each second for 20 to 30 seconds after each,
+  stayed Finder, and the human saw no flash and no Dock bounce (sound on, for `panes focus`). Not re-probed on 2.0.22.
+- A failed `--json` call prints its error on stderr and exits 1 with empty stdout: probed with a missing terminal on
+  2.0.16 (2026-12-21) and again on 2.0.22 (2026-12-21). The no-layout error's own stream was not seen, so
+  `seatreseat.show` matches it in stderr, else in stdout.
 - The screen's banner line carries `Claude Code v<version>`; `terminals wait --match 'Claude Code v[0-9]'` exits 0 on
   a match. It proves a Claude Code screen drew, not that the session read its prompt.
 - `panes close --pane <id>` ends the pane's terminal; `terminals close` returns `status: disposed`.
@@ -459,7 +479,8 @@ What the close guard hook (`orchestrator-paradev/hooks/close_guard.py`) rests on
   call holds something that can run text the parse did not read (a shell it cannot unwrap, a pipe into one, `xargs`,
   `find -exec`, `eval`, `sudo`, `timeout`, `watch`, `script`, `trap`, an inline interpreter, a heredoc fed to a program
   that is not data, a substitution or variable in program position) and that text names a destructive pair. A heredoc body
-  owned by `cat`, `tee`, `echo` and the like is data.
+  owned by `cat`, `tee`, `echo` and the like, or by `orch-inbox` or `orch-questions`, is data, unless its delimiter is
+  unquoted and it holds a substitution, which the shell runs.
 - **What it cannot see:** a close inside a program the call runs that is not a shell and whose text does not name the verb
   (a script file, `make`, a binary, an interpreter that builds the verb at run time); the host service's HTTP endpoint; a
   `!` command; a program word the word test cannot see (`super''set`, a glob); tools other than Bash and Monitor that run a
@@ -478,6 +499,22 @@ What the close guard hook (`orchestrator-paradev/hooks/close_guard.py`) rests on
     in these runs carried a `command`; other command-carrying tools were not probed.
   - The word test sent 18.7 % of 87,424 Bash calls in one machine's transcripts (16,320) to the parser, 1,060 of them with a
     destructive pair and 62 read raw; the detector raised on none. A count only: no transcript text is kept.
+
+## Kill guard hook (read, and probed by `tools/acceptance.sh`)
+
+What the kill guard hook (`orchestrator/hooks/kill_guard.py`, started by `hooks/gate.sh kill`) rests on.
+
+- **Exit 2 on a PreToolUse Bash hook refuses the call and its stderr reaches the model**, the same fact the close guard
+  and the Nx wait hook rest on (§ Close guard hook, § Nx wait hook). A `!` command typed at the prompt never reaches
+  PreToolUse (§ Close guard hook), so it is the human's way round.
+- **A subagent's Bash call reaches PreToolUse with the parent's `session_id`** (§ Close guard hook, probed 2026-12-08 on
+  2.1.339), so the marker `active/<session id>` guards a subagent with no rule of its own.
+- **A seat is guarded from its `orch-mark`**, not from its session start: the marker is written by the seat's own first
+  `orch-mark` call (or the start-time recognition `docs/design.md` § Which sessions the hooks act in names), and the call
+  that runs `orch-mark` is itself unguarded. A call before that, and a session with no marker, runs as before.
+- **The gate's text test reads the JSON text of the payload**, which holds a command verbatim except where the harness
+  escapes a character (`\uXXXX`): a program name spelled with such an escape inside the payload is not seen (not observed;
+  the harness has no reason to write one).
 
 ## Close guard facts (probed)
 
@@ -537,7 +574,7 @@ throwaway project with a setup script (one that ends in 3 s, one that runs 15 mi
   by the script's output and the same prompt again.
 - **The terminal id cannot be read off the shell.** `ps -E` shows no environment for `/bin/zsh`, `/bin/sh` or
   `/bin/sleep` (macOS hides it for platform binaries), and the terminal listing has no pid, so the shell is found by
-  host facts: its start second against the terminal's `createdAt` and its working folder against the worktree. The
+  host facts: its start second against the workspace's `createdAt` and its working folder against the worktree. The
   seat's own shell starts in the same second with the same folder, so the two are told apart only once the seat's
   terminal is closed.
 - **`attached` says whether something has the terminal on screen; a pane does not.** A `terminals attach` running in
@@ -545,6 +582,36 @@ throwaway project with a setup script (one that ends in 3 s, one that runs 15 mi
   pane in the workspace. Opening the workspace in the app made a tab for each terminal, the setup terminal's included,
   and `attached` was `true` only for the terminal of the active tab. So a pane showing the setup terminal is the app's
   own doing, and `attached: false` is the sign that nobody is looking at it.
+
+### A terminal's `createdAt` moves, and its id can get another shell (CLI and app 2.0.22, macOS, 2026-12-22)
+
+Why the archive's setup route matches a setup terminal by its shell's start against the workspace's `createdAt`, and asks
+for the pty daemon as the shell's parent once the terminal's own value moved. The re-seat fence does neither: the seat's
+own terminal is live there, so a moved value refuses and `--ignore-terminal` is for after a look.
+
+- **What moves it (read in the app's host code).** The host keeps its terminals in memory; a restart of the host starts
+  that list empty, and a lost connection to the pty daemon clears it, while the daemon keeps the shells. The first
+  `terminals read`, `terminals send`, `terminals attach` or tab that touches a terminal missing from the list registers it
+  again and sets its `createdAt` to that moment, in the host's database too. Until then `terminals list` shows the old
+  value. So the screen read of an `orch-close --archive --dry-run` can itself move the value the next run reads.
+- **The same shell under a moved value is not reproduced live** (that needs the host alone to restart). One machine's host
+  log and database agree with the source: of 47 terminals the host had registered again, none was still listed within 5 s
+  of its workspace; 77 it never had were.
+- **What does not move it** while the host has the terminal in memory: 20 s of nothing, `terminals read`, `terminals
+  attach` (started and ended), `panes new-tab`. The shell's pid and start stayed the same throughout.
+- **The same id can get a new shell.** When a tab attaches to a terminal whose shell the daemon no longer has, the host
+  starts a new shell under the same id, in the worktree, and logs `respawning lost session` (51 times in the same log). Seen
+  live after a restart of the Mac: a setup terminal was listed under its old id with a new `createdAt` and a shell started
+  in that second, under a new daemon. So neither the id nor a moved `createdAt` says which shell it is.
+- **An idle shell ends with its pty:** `zsh`, `bash` and `sh` at a prompt each exited when the pty's master side closed.
+- **One daemon holds one live session per id, in its records** (read in the daemon's code). So an old idle shell beside a
+  newer one under its id needs a second daemon that still holds the old pty. It is not quite so of the processes: a close
+  frees the id at once, while the old shell is still being ended (about 6 s at most). Harmless to the guard, since only an
+  idle shell can be its match, and that one ends as its pty closes.
+- **How the daemon is found:** `ps` `comm` shows only the app's binary, so it is matched on `pty-daemon.js` in the
+  arguments. One ran on the machine, the parent of 33 of the 34 tty session leaders.
+- **An app update can hand the terminals to a new daemon** (read in the code). The shells then keep another parent than
+  the running daemon, so a moved value refuses. Inferred, not probed.
 
 ## GitHub reads (probed)
 
@@ -945,6 +1012,26 @@ Recipe for the reactive row: a throwaway plugin registering only the `PreCompact
 (`sh gate.sh block`); a first call that marks the session and writes `seam/<session id>.soft` in its data dir; then
 the Reads above, under `claude -p ... --model claude-haiku-4-5 --settings '{"autoCompactEnabled":true}'
 --output-format stream-json --verbose --debug-file <file>`, counting `compact_boundary` in the output.
+
+## Heavy MCP servers off in a seat (probed on Claude Code 2.1.355, 2026-12-22)
+
+What `orch-seat-mcp` rests on. Probed in interactive sessions on a pty with an isolated config dir; the stand-in
+servers were small local ones, one declared in a repo's `.mcp.json` and one as a project entry in the config.
+
+- **`deniedMcpServers` by name in the worktree's `.claude/settings.local.json` keeps a server from starting** (both
+  kinds: a `.mcp.json` server and a project entry). Entries of the form `{"serverName": name}`. In a worktree's local
+  file, `disabledMcpjsonServers` and `disabledMcpServers` did not stop the server (it connected), so they are not what
+  this uses.
+- **Taken off the list in a running idle session, a denied server starts within 9 s** (both kinds), with no restart.
+  Claude Code re-reads the settings file before a turn.
+- **A model can take a server off the list and call its tool in the same turn**: its tools were found and the call
+  succeeded 48 s into the turn (haiku, `.mcp.json` server).
+- **The docs disagree about the file.** The settings reference names managed, user and `--settings` as the places for
+  this key; the MCP page says any settings file. The local file worked on this version; if a later version ignores it,
+  seats start every server, as without the line. `orch-seat-mcp show` reads the file, not the session, so it cannot see
+  that: a seat that finds a listed server's tools present has been given it by the version.
+- **Not probed:** a connector or plugin server's name (the line accepts any name; setup says so), and a server
+  switched off for the project in `/mcp`, which cannot be turned on from the file.
 
 ## Status line (probed)
 

@@ -159,11 +159,28 @@ def check_seat(seat):
 
 
 def report_roots(records, env):
-    """The resolved folders a report file may be read from: the records folder `records` and the records root, none of
-    them too broad (`config.allow_roots`). `records` is the caller's `--dir`, wherever it points, and the copy is
-    written to its `inbox/`. A temp folder is not a root (it holds other sessions' and other programs' files)."""
+    """The resolved folders a report file may be read from: the records root, and `records` when it is a records folder,
+    neither of them too broad (`config.allow_roots`). `records` is the caller's `--dir`, which may name any folder, so it
+    counts only when it lies below that records root or holds an address (`_holds_address`): a project folder does not,
+    and a file the project denies is not copied to a name none of its rules match. The test stops an ordinary folder,
+    not a prepared one: whoever can write in a folder, or a repo that ships the file, can give it an address. A temp
+    folder is a root only the same way (it holds other sessions' and other programs' files)."""
     from orchlib import config, questioncount
-    return config.allow_roots((records, questioncount.records_root(env)), env)
+    top = config.allow_roots((questioncount.records_root(env),), env)
+    if any(config.resolved_inside(records, root) for root in top) or _holds_address(records):
+        return config.allow_roots([records] + top, env)
+    return top
+
+
+def _holds_address(records):
+    """Whether `records` holds an address file a session went online with: it parses and carries a token. A file only
+    called so does not count: on a case-insensitive volume a project's own `orchestrator` answers to the name, and
+    `address.parse` reads any one-line text as a tokenless address. An unreadable one is none, which only refuses more."""
+    try:
+        addr = address.read(records)
+    except (address.BadInput, OSError, ValueError):
+        return False
+    return addr is not None and not addr["legacy"]
 
 
 def read_report(path, records, env):
@@ -180,7 +197,9 @@ def read_report(path, records, env):
             except OSError as exc:
                 raise address.BadInput("--file %s: %s" % (path, exc.strerror or exc.__class__.__name__))
     raise address.BadInput("--file must lie in the records folder or under the records root (a file of yours, not a "
-                           "link): %s; write the report there, or pipe it in with --file -" % path)
+                           "link): %s; pipe it in with --file -, or write it there first (a --dir outside the records "
+                           "root is a records folder only once a session went online in it: its ORCHESTRATOR file)"
+                           % path)
 
 
 def write_item(records, seat, data, log=None):

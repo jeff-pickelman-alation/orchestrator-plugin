@@ -38,16 +38,22 @@ archive itself on an older CLI:
    - exactly one roster row names it as `setup_terminal=`, with this `workspace=`, and no other row of this folder
      names it; no other records folder names it, and the search finds this folder's own row (an orchestrator plugin
      too old to read the field refuses here);
-   - the host lists it live, started within 5 s of the workspace's own `createdAt` (one create made both), with `attached` exactly
+   - the host lists it live, its `createdAt` not over 5 s before the workspace's (a later one is judged by the shell, in
+     the next item: a restarted host stamps a running terminal again when something reads or shows it), with `attached` exactly
      `false` (a terminal a `terminals attach` or the app has on screen is `true`; a missing value refuses) and no live
      chat session in the workspace (with a chat on the setup terminal itself, the refusal's `partner:` line closes it). `false` does not rule out a pane in a background tab, and such a pane is not
      by itself a sign of use: the app opens a tab on the setup terminal when your partner opens the workspace;
-   - two process samples at least a second apart each find exactly one shell, started with the terminal, in the
+   - two process samples at least a second apart each find exactly one shell, started within 5 s of the workspace's own
+     `createdAt` (so the create started it), in the
      worktree, holding its tty's foreground, with no child and nothing else on its tty, and the same shell with
-     unchanged CPU time in both: a setup script, or anything started from that shell, still running refuses;
+     unchanged CPU time in both: a setup script, or anything started from that shell, still running refuses. When the
+     terminal's `createdAt` is over 5 s after the workspace's, the shell must also be a child of the one pty daemon on the
+     machine, the same daemon in both: the host starts a new shell under the same id when it lost the first, so the start
+     alone no longer proves the shell is this terminal's. No daemon, several, or another parent (expected after an app
+     update hands the terminals to a new daemon) refuses;
    - its screen ends at the prompt the setup command was typed after: text typed at that prompt and not sent refuses;
    - all but the rows, the other folders and the screen is read a second time right before the close: no live chat, the
-     same idle shell with unchanged CPU time, then, last, the terminal still the only live one and `attached` still
+     same idle shell with unchanged CPU time (and the same one daemon, where it was asked for), then, last, the terminal still the only live one and `attached` still
      `false`. A change, or a read that fails, refuses with nothing closed.
 
    What it cannot see: a key typed, or the terminal opened in the app, between that last listing and the close, a command that already finished in that
@@ -57,14 +63,18 @@ archive itself on an older CLI:
    terminal is not closed: it is one more `terminal: live` line (§ Closing out the effort). `orch-close --terminal`
    on it refuses and names the archive.
 
-A seat with no PR (a review seat, a brainstorm seat): conditions 1 and the PR-head half of 4 do not apply;
-the worktree holds no work (the `--dry-run` of condition 4) and every local commit is on a remote ref; a brainstorm seat's `git -C
-<worktree> rev-parse HEAD` must also equal the `base=` on its roster row (it commits nothing). A brainstorm seat's `git status --porcelain --ignored` equals the baseline file written at its start; on a
+A seat with no PR (a review seat, an interactive seat): conditions 1 and the PR-head half of 4 do not apply;
+the worktree holds no work (the `--dry-run` of condition 4) and every local commit is on a remote ref; an interactive seat's `git -C
+<worktree> rev-parse HEAD` must also equal the `base=` on its roster row (it commits nothing). An interactive seat's `git status --porcelain --ignored` equals the baseline file written at its start; on a
 difference in the `--ignored` listing alone, read each new entry and copy out any only copy first.
 
 A seat whose roster row has `cache-ttl=`: write down the row's `worktree=` now, and after `orch-close` below follow
 `orchestrator` § A seat's prompt-cache TTL, Resetting, keyed on the `worktree:` line it prints: `gone` is the case
 where the close-out deletes the folder, `kept` the case where the folder stays.
+
+A seat whose roster row has `mcp-off=`: after the archive, and whether the folder stayed or went, run `orch-seat-mcp
+clear --dir <records> --seat <name>` before `orch-roster retire`, which refuses a row that still records it
+(`orchestrator`'s `references/seat-mcp.md` § Close-out).
 
 Then `orch-close --dir <records> --token <yours> --archive <workspace id>`, as a background task when the worktree
 holds large dependency trees: an older CLI's archive deletes the folder, and a large delete blocks your session for its
@@ -74,7 +84,8 @@ workspace), a worktree holding no work
 that `failed` is empty (exit 6 otherwise), and clears the tags only when the address is `closed`. It prints one
 `worktree:` line: `gone <path>`, or `kept <path>: the host archive leaves the folder on disk until the host deletes the
 workspace` (CLI 2.0.19). A kept folder is not an error: removing it sooner deletes what the host would keep for 15
-days, so it is your partner's call, never a step you add. Then run `orch-roster retire --dir <records> <name> archived=<iso>`, which keeps the workspace id in the file's `retired` row; copy it to the history file under its own `##` heading when the record is trimmed (`orchestrator` § *Writing the record*): an
+days, so it is your partner's call, never a step you add. Then, once `orch-close` printed `archived:` (a refused or failed archive leaves the workspace in place, so its row stays
+as it is; joined with `;` the retire would run anyway), run `orch-roster retire --dir <records> <name> archived=<iso>`, which keeps the workspace id in the file's `retired` row; copy it to the history file under its own `##` heading when the record is trimmed (`orchestrator` § *Writing the record*): an
 effort's close-out finds archived workspaces only by those ids. The archive keeps the branch on purpose, and `orch-close` deletes it for you afterwards when that is safe: the folder
 is gone and every commit on it is on a remote ref, after it fetched the branch's remote (a push URL the branch tracks is
 mapped to the remote that names the same repository; a remote git does not know keeps the branch) and the head of the
@@ -84,7 +95,7 @@ checked out, so the line is `branch: kept <name>: its worktree at <path> remains
 on a remote ref, so the branch can go once the folder does. The branch is the roster row's `branch=` (the worktree's checked-out branch when the row names none); a worktree on a different branch than the row names keeps it. The remote's default branch is never deleted. It prints one
 line, `branch: deleted <name>` or `branch: kept <name>: <why>` (commits on no remote ref, still checked out in another
 worktree, no such branch, the remote could not be fetched); a kept branch is not an error. `--keep-branch` opts out.
-A brainstorm seat's branch holds only its base commit, so the same check deletes it once the folder is gone; it needs
+An interactive seat's branch holds only its base commit, so the same check deletes it once the folder is gone; it needs
 no exception.
 
 ## A session workspace
@@ -98,7 +109,7 @@ no PR, and its folder is a repository of its own whose `.git` goes with the fold
   **the folder's repository holds nothing beyond the host's empty first commit:** no other commit on any branch, tag,
   stash or detached HEAD, no files in that one commit, no other worktree of it, no path a `.gitignore` inside the
   folder ignores (no reviewed tree keeps such a file), and no file the folder's own `.git/info/exclude` hides (that
-  file is inside the folder too), except the settings file `orch-cache-ttl` writes and excludes there. `orch-close --archive` reads all of it, for the workspaces
+  file is inside the folder too), except the settings file `orch-cache-ttl` and `orch-seat-mcp` write and exclude there. `orch-close --archive` reads all of it, for the workspaces
   `superset workspaces list` shows as `type: session` or with a null `projectId`, under `--own` too, and refuses
   the archive while any of it holds, naming what; a `--dry-run` shows the verdict. It also refuses when another
   listed workspace names the same folder. A file an exclude rule outside the folder (`core.excludesFile`) hides is

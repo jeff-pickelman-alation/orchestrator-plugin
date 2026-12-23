@@ -114,7 +114,7 @@ Each rule names what enforces it; "review" means judgement only. The table in `C
   writes to stderr; an unknown flag is ignored. (`test_cli_bad_input` for an unknown flag, the no-arguments run, a
   subcommand's own error and a parser built another way; review for the rest)
 - **Hooks.** A plugin hook's own failure never blocks or breaks the session (exit 0); a hook blocks only as its documented
-  function (`nx_wait` exit 2, `close_guard` exit 2 in its `refuse` mode, the `PreCompact` hold's `gate.sh block` exit 2). The pre-push hook (§ Leak check) is not a
+  function (`nx_wait` exit 2, `close_guard` exit 2 in its `refuse` mode, `kill_guard` exit 2, the `PreCompact` hold's `gate.sh block` exit 2). The pre-push hook (§ Leak check) is not a
   plugin hook: it fails closed by design, refusing the push when its check cannot run. (`test_hook_inputs` for fail-open
   on malformed input; review for the rest)
 

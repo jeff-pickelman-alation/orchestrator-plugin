@@ -8,6 +8,10 @@ hex digits is a parse error.
     orchestrator name= terminal= workspace= pane=          (0 or 1, the first row)
     seat name= from= session= workspace= terminal= worktree= branch= base= dispatch= dispatched= model= effort= slice=
          cache-ttl=
+         [mcp-off=] [mcp-on=] [mcp-since=]      (`orch-seat-mcp`: the MCP servers it switched off in the seat's
+                                                 folder, a trailing `!` marking an ask-first one; the ones turned
+                                                 on there since; the UTC time of its first `set` on the row. `-`
+                                                 when empty)
          [pane=]                                (kept by hand; `orch-seat-reseat` sets it to `-` as it moves `terminal=`,
                                                  then to the successor's pane once shown)
          [setup_terminal=]                      (the terminal the create ran the project's setup script in, written
@@ -569,6 +573,12 @@ def retire(r, name, archived=None):
         raise EditRefused("no seat named %r" % name)
     if r.retired_row(name) is not None:
         raise EditRefused(_retired_exists(name))
+    off = row.get("mcp-off")
+    if off and off != "-":
+        raise EditRefused("seat %r still records MCP servers it switched off (mcp-off=%s): run `orch-seat-mcp clear` "
+                          "first; when that cannot run (a settings file it refuses, a folder git no longer reads), "
+                          "tell the partner, who may run `orch-roster set %s mcp-off=-` once the folder's "
+                          "deniedMcpServers entries are dealt with" % (name, off, name))
     new = {"name": name}
     for key in ("workspace", "terminal", "setup_terminal"):
         if key in row:

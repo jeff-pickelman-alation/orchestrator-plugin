@@ -80,8 +80,8 @@ the seat's repo, and items 1 and 3 are read once per repo, before its first disp
 - **Record a standing authorisation where it survives a clear** (your continuation's *Standing authorisations*): one
   held only in chat is gone after a clear, so a successor re-asks or acts without it.
 - **Planning judgement is yours; editing a document to apply it is a seat's.** What to accept and how to rule is
-  adjudication. An exploration with your partner may be held by a brainstorm seat they chose; ruling on what it
-  decided stays yours (`references/brainstorm-seat.md` § A brainstorm seat). Editing a spec or plan to apply a ruling,
+  adjudication. An exploration with your partner may be held by an interactive seat they chose; ruling on what it
+  decided stays yours (`references/interactive-seat.md` § An interactive seat). Editing a spec or plan to apply a ruling,
   applying review findings to a document and running re-review rounds go to a seat with a dispatch file. An
   in-process subagent is for a short read-only check whose loss at a seam costs nothing (a builder check, one review
   whose report goes to disk).
@@ -222,9 +222,9 @@ for that way, and what each note on the `footer:` or `mode:` line asks you to te
   no `on disk before the form showed` line before the form, nothing was filed: `add` each question still open. With
   no `recorded` line after it, nothing was recorded: `orch-questions list`, then record each reply with `answer`.
 - `disk`: seats are running and the partner may be away, or the mode is `footer` and the footer is showing. Record
-  each question with `orch-questions add --dir <records> --token <yours> --file <question.json> [--blocking] --context
-  "<what each answer unblocks, with pointers>"`. Write the file in the records folder or elsewhere under the records
-  root (`--file` reads nothing outside them, exit 2; `--file -` reads stdin). It holds the form's own shape, one question per file: a
+  each question with `orch-questions add --dir <records> --token <yours> --file - [--blocking] --context
+  "<what each answer unblocks, with pointers>"`, the question on stdin (quote a heredoc's delimiter, `<<'EOF'`). `--file <question.json>` reads a file in the
+  records folder or elsewhere under the records root and nothing else (exit 2), and writing it there may ask. The JSON holds the form's own shape, one question per file: a
   `question` ending in `?`, a `header` of 1-12 characters, 2-4 `options` each with a `label` and a `description`, no
   label repeated and no comma or edge space in a label of a pick list. `add` prints any refusal (exit 2) and, on
   success, the steps after it: keep the prose mirror and **end the turn**. Never sit waiting for the answer.
@@ -239,12 +239,12 @@ for that way, and what each note on the `footer:` or `mode:` line asks you to te
   word naming the mode.
 - **`/orch-questions` puts up questions that are already on disk** (your partner asked for it). Every question another
   skill's step has *you* put to your partner, a brainstorm's clarifying questions included, goes the way `how` says: a
-  prose question is re-pasted in report after report and answered only once it is a form or a disk question. A
-  brainstorm seat asks at its own pane (`references/brainstorm-seat.md` § A brainstorm seat).
+  prose question is re-pasted in report after report and answered only once it is a form or a disk question. An
+  interactive seat asks at its own pane (`references/interactive-seat.md` § An interactive seat).
 - **One case goes to disk in every mode, `form` included: a to-do that is your partner's to do** (an action in an app,
   a sheet run on another machine) **that your work or the record waits on, and that carries no decision.** File it with
   `add` as a question with options such as Done / Won't do / Later: your partner does it later, away from the form,
-  and answers with `/orch-questions` once it is done. This is the stated exception to "you never choose a way to ask
+  and answers with `/orch-questions` once it is done (with a `seat` row live, a walkthrough whose steps need a conversation is offered an interactive seat instead: `references/interactive-seat.md` § The offer; with none live you hold it yourself). This is the stated exception to "you never choose a way to ask
   yourself" and to `form` always putting up the form. The merge hand-off, a mode switch, the footer snippet and the
   commands that close out an effort are not this case (a `! <command>` the partner types is, below): they follow `how` or stay prose. On "Later", re-file it as a
   new question in the same turn you read the answer (an answered question stays in `list` but the footer counts only
@@ -325,8 +325,9 @@ them either stalls work or hands back what is yours.
 - **A request for where a secret lives says "type the path as plain text, with no leading `@`"** (an `@` mention
   loads the file into the session), or you find the file by listing names and ask for nothing
   (`orchestrated-seat` § Project standards).
-- **Give the options real trade-offs, including cost; put a recommendation first and label it** (a brainstorm seat's
-  confirmation recommends nothing: `references/brainstorm-seat.md` § Adjudicating a decisions file). Options without
+- **Give the options real trade-offs, including cost; put a recommendation first and label it** (an interactive seat's
+  confirmation recommends nothing: `references/interactive-seat.md` § Adjudicating a decisions file; nor does a seat's
+  MCP-server question, `references/seat-mcp.md`). Options without
   costs make your partner re-derive them.
 - **Batch non-blocking decisions.** One form with several choices is one interruption; five forms is five.
 - **Never use the form to ask whether to proceed, whether the plan is good, or for anything already yours:** it
@@ -446,7 +447,8 @@ moment it starts. It contains:
    seat must wait for CI on GitHub, name `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --until green
    --max-minutes <n>`: the plain `--watch` never ends on green.
 6. **The seat model**, its effort when the policy has an `effort-tiers` line, its prompt-cache TTL, and the models
-   for its subagents (§ The seat's model, § A seat's prompt-cache TTL), and **where the slice ends**. A stop
+   for its subagents (§ The seat's model, § A seat's prompt-cache TTL), **which MCP servers it needs** when the
+   policy has a `seat-mcp-off` line (`references/seat-mcp.md`), and **where the slice ends**. A stop
    clause triggered by a severity ("a finding rated High") counts a finding the seat declines or re-rates too
    (the seat's rule is `orchestrated-seat` § Escalate): a clause that means only a finding still standing after the
    seat's own ruling says so, since the seat's adjudication is otherwise its own (`orchestrated-seat`'s
@@ -516,8 +518,8 @@ moment it starts. It contains:
     "you" to them, not echo "your partner" at them (`orchestrated-seat` § Who is typing).
 
 When your partner settles a ruling that a live dispatch calls pending, correct the dispatch file (one home per fact)
-and tell each running seat in one line naming the file and the changed part (a brainstorm seat excepted: your partner
-tells it; `references/brainstorm-seat.md` § While it is live). Use an override file only when the dispatch must stay
+and tell each running seat in one line naming the file and the changed part (an interactive seat excepted: your partner
+tells it; `references/interactive-seat.md` § While it is live). Use an override file only when the dispatch must stay
 as sent, and then give the dispatch a pointer to it.
 
 **Before commissioning work, check worktrees and branches, not only open PRs:** a concurrent session's unpushed work
@@ -772,9 +774,10 @@ job in this repo. The rows that are the same in every repo:
 | --- | --- |
 | Any dispatched work | A seat, running `orchestrated-seat` (required in the dispatch, not retyped) |
 | Filing a tracker ticket | You, once your partner rules it should exist (`references/filing-a-ticket.md` § Filing a ticket) |
-| Planning, writing the plan, and ruling on what a brainstorm decided | You, with the planning skills: it is the judgement you don't delegate. The brainstorm itself is yours with your partner, or a brainstorm seat's when your partner chooses one |
+| Planning, writing the plan, and ruling on what a brainstorm decided | You, with the planning skills: it is the judgement you don't delegate. The brainstorm itself is yours with your partner, or an interactive seat's when your partner chooses one |
 
-- **A brainstorm seat.** Read `references/brainstorm-seat.md` (§ A brainstorm seat) when a brainstorm is due and a
+- **An interactive seat.** Read `references/interactive-seat.md` (§ An interactive seat) when a brainstorm is due, or a
+  walkthrough of steps your partner performs needs a conversation, and a
   `seat` row is live, before your first question; before you brief one; and when an inbox item or your *Carried to the
   partner* names a decisions file.
 - **A skill step that says "ask the user" may be asking the wrong person.** Decide whether it's yours; if so, make the
@@ -874,7 +877,7 @@ the rushed continuation that omits the dead ends; deciding early makes a clean b
   and readiness).
 - **Before starting in-process work, ask whether it can end before the next seam.** If it can't, it is a seat's work.
 - **Not a boundary:** mid review round, gates running, a required check pending with no recorded re-check, a question
-  out to your partner mid-brainstorm (in your own session; one a brainstorm seat holds is carried by its decisions
+  out to your partner mid-brainstorm (in your own session; one an interactive seat holds is carried by its decisions
   file and your *Carried to the partner*, and does not block your clear). A successor would have to re-derive live
   state. A question recorded on disk is not "out": it is in the records folder, a successor lists it, and it does not
   block a clear. A pending check, or other forge or disk state that one later command re-reads in full, whose
@@ -963,7 +966,7 @@ the rushed continuation that omits the dead ends; deciding early makes a clean b
 | Finished slice (merged, or nothing left to hand over). **A ready PR that hasn't merged isn't finished:** its seat holds the post-readiness watch (`carrying-a-pr`), so don't retire it | The seat retires for good. Close out its workspace (§ One workspace per slice) and start the next slice in a new one from the fresh default branch, from a dispatch. Reusing it carries stale context and a stale base into new work |
 | Mid-slice | Replace the session and keep the worktree. The successor starts from the seat's validated continuation, with a short override dispatch on top only when needed (a model change, a new ruling, a narrower stop). The branch, ignored state files and uncommitted work live in that worktree |
 | Mid-slice, no workspace backend | Your partner clears the seat and gives it the one-line pointer (`references/default-adapter.md` § Default adapter) |
-| A brainstorm seat whose decisions file is adjudicated or whose brainstorm is cancelled | "Nothing left to hand over": steps 1-5 below do not apply. A later stretch is a new seat (`references/brainstorm-seat.md` § Closing it out) |
+| An interactive seat whose decisions file is adjudicated or whose stretch is cancelled | "Nothing left to hand over": steps 1-5 below do not apply. A later stretch is a new seat (`references/interactive-seat.md` § Closing it out) |
 
 - **Never create a new workspace to continue a half-done slice;** it starts without the branch state, plan files and
   uncommitted work. **Never brief a finished slice's seat with the next slice.**
@@ -1117,9 +1120,9 @@ context and stale bases. **Re-seat only when one slice outgrows one session, and
 - **A review seat closes out when its review is posted and verified** (the review id, its event and its comment
   count read back), not at merge. You read it back from the forge, filtered by the review id: the posting seat's own
   read-back has been wrong. Close it out then; don't keep it "for the next review".
-- **A seat with no PR of its own (a review seat, a brainstorm seat) closes out on conditions 2, 3 and 5, on `git status
+- **A seat with no PR of its own (a review seat, an interactive seat) closes out on conditions 2, 3 and 5, on `git status
   --porcelain` being empty (the first half of condition 4) and on having no commit of its own: every commit on its
-  local head is on a remote ref.** A brainstorm seat adds its own conditions (`references/brainstorm-seat.md` §
+  local head is on a remote ref.** An interactive seat adds its own conditions (`references/interactive-seat.md` §
   Closing it out).
 - **Close out a workspace only when every condition holds, each re-checked right before acting,** because closing out
   deletes the folder, at once or later by the host:

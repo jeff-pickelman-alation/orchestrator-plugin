@@ -1753,3 +1753,32 @@ class BackupDirFdTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoBackupApplyTests(unittest.TestCase):
+    """`apply_edit(backup=False)` makes no copy, and a write that fails its re-read is restored from `old`."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = os.path.realpath(tmp.name)
+        self.target = os.path.join(self.dir, "s.json")
+        with open(self.target, "w") as fh:
+            fh.write('{"a": 1}\n')
+
+    def test_a_failing_verify_leaves_the_old_bytes_and_no_copy_or_temp_file(self):
+        sm = orchlib.settingsmerge
+
+        def verify(text):
+            raise ValueError("re-read differs")
+        with self.assertRaises(sm.WriteFailed):
+            sm.apply_edit(self.target, '{"a": 1}\n', '{"a": 3}\n', verify, managed=set(), backup=False)
+        with open(self.target) as fh:
+            self.assertEqual(fh.read(), '{"a": 1}\n')
+        self.assertEqual(os.listdir(self.dir), ["s.json"])
+
+    def test_a_good_write_makes_no_copy(self):
+        sm = orchlib.settingsmerge
+        self.assertIsNone(sm.apply_edit(self.target, '{"a": 1}\n', '{"a": 3}\n', sm.verify_json('{"a": 3}\n'),
+                                        managed=set(), backup=False))
+        self.assertEqual(os.listdir(self.dir), ["s.json"])

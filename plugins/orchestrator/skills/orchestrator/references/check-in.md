@@ -32,7 +32,7 @@ A seat row: `<name> activity=<..> proc=<..> session=<..> report=<age> running=<.
   two differ or one could not be read (`unknown`: no record near the transcript's end, no address, or no state file for
   the session the address names). Not printed for a seat whose session ended or was not found.
 - `partner=waiting <age>`: the seat waits on your partner in its own pane (a form, a prose question it marked, or a
-  brainstorm seat's finished turn), shown only then. A text field, not a flag: it never reprints a quiet row. The
+  interactive seat's finished turn), shown only then. A text field, not a flag: it never reprints a quiet row. The
   check-in also clears the entry of a seat whose session ended or whose process is gone (not on the states of a data
   dir taken as given), and drops one whose `from`
   has no live seat row.
@@ -68,11 +68,11 @@ What to do on each flag:
   terminal should follow; anything else, treat as `proc=gone`.
 - **`failed`:** the last turn stopped on an error (for example a usage limit). Read why before calling it a seam.
 - **`idle-no-report`:** a turn ended with no inbox item from the seat since the turn began, a one-line "hold" answer
-  included. It stays in `still` until a report arrives. Ask the seat for the report. A seat whose name carries
-  `brainstorm` (else `orch-roster show`: `role=brainstorm`): `idle-no-report` is expected while its brainstorm is open
+  included. It stays in `still` until a report arrives. Ask the seat for the report. A seat whose roster row
+  says `role=interactive` (or `role=brainstorm`, an older row; `orch-roster show`; the name alone is a hint, not the test): `idle-no-report` is expected while its stretch is open
   and re-flags after every prompt of your partner's, and `quiet` on an open turn is your partner reading. Read its
-  screen if anything; never send it a message. A brainstorm seat that is gone or has waited a day with no report is
-  caught by the quiet-seat fallback (`references/brainstorm-seat.md` § While it is live).
+  screen if anything; never send it a message. An interactive seat that is gone or has waited a day with no report is
+  caught by the quiet-seat fallback (`references/interactive-seat.md` § While it is live).
 - **`long-tool`, `long-detached`:** a tool call or a detached process outlived `--long-minutes` (default 60).
 - **`local-detached`:** the seat's worktree is on a detached HEAD.
 - **PR rows:** `trigger`, `bang` and `pr-fail` mean the PR watch saw something to act on; `ready-unwatched` means a

@@ -4,7 +4,7 @@ it started still running? `agent_tty` finds the tty of the one Claude session in
 
 The terminal listing has no pid, and macOS shows no environment for a platform binary (`/bin/zsh`, `/bin/sh`), so the
 shell is found by host facts, never by `$SUPERSET_TERMINAL_ID`: the pool is every process that leads its own session
-(`s` in `stat`) on a real tty and started within the create gap of the terminal's `createdAt`, machine-wide, before any
+(`s` in `stat`) on a real tty and started within the create gap of the stamp the caller passes, machine-wide, before any
 cwd or name filter. Exactly one may be in it, and that one must run a shell whose cwd is inside the workspace's
 worktree. A second pool member (the seat's shell still up, another create in the same seconds) refuses rather than
 guesses.
@@ -14,6 +14,11 @@ locale `lstart` is read in), then for the one candidate its cwd (`/proc/<pid>/cw
 holders of its tty device (one `lsof -t`). A probe that fails, a `ps` that lacks the caller's own pid or leaves a row
 unparsed, a cwd or a holder list that cannot be read: each is a refusal reason, never a healthy default. A copy across
 plugins of the core's `procs.py` probe pattern, which a preset may not import.
+
+The archive passes the WORKSPACE's `createdAt`, the re-seat the terminal's own. The host moves a terminal's: one that
+restarted stamps a terminal again, its shell still running, at the first read, attach or tab that touches it. It also
+starts another shell under the same id when it lost the first (docs/platform-notes.md § Close guard facts). So once the
+stamp moved, the start alone does not prove the shell is the terminal's, and `daemon_reason` asks for more.
 """
 import calendar
 import os
@@ -22,6 +27,8 @@ import time
 
 PS_COLUMNS = "pid=,ppid=,pgid=,tpgid=,stat=,tty=,time=,lstart=,comm="
 PS_CMD = ["env", "LC_ALL=C", "TZ=UTC", "ps", "-A", "-o", PS_COLUMNS]
+ARGS_CMD = ["env", "LC_ALL=C", "ps", "-A", "-ww", "-o", "pid=,args="]  # -ww: a long path must not cut the script name off
+DAEMON = re.compile(r"(?:^|[\s/])pty-daemon\.js(?:\s|$)")  # `comm` shows only the app's own binary
 AGENT = "claude"
 SHELLS = ("zsh", "bash", "sh", "fish")
 NO_TTY = ("", "?", "??", "-")
@@ -106,10 +113,11 @@ class Sample(object):
     own pid was among them (a `ps` blind to other processes would show an empty pool); `cwd`/`holders`: the one
     candidate's cwd and the pids holding its tty device, None when unread or when there was not exactly one; `at`: the
     monotonic time the `ps` ran, so the judge can check two samples' spacing; `skip_agents`: the pool rule the candidate
-    was chosen by, kept here so the judge applies the same one."""
+    was chosen by, kept here so the judge applies the same one; `daemons`: the pids of the pty daemons (`daemon_pids`),
+    None when not asked for or not readable."""
 
     def __init__(self, error=None, procs=(), unparsed=0, own_seen=False, cwd=None, holders=None, at=None,
-                 skip_agents=False):
+                 skip_agents=False, daemons=None):
         self.at = at
         self.skip_agents = skip_agents
         self.error = error
@@ -118,11 +126,30 @@ class Sample(object):
         self.own_seen = own_seen
         self.cwd = cwd
         self.holders = holders
+        self.daemons = daemons
 
 
-def idle_reason(sample, created_ms, gap_ms, worktree):
+def daemon_reason(sample, shell):
+    """None when `shell` is a child of the one pty daemon on the machine, else why it is not proven to be the shell of the
+    terminal it was matched to. A daemon's records hold one live session per id, so an old idle shell beside a newer one
+    under its id has another daemon still holding its pty: two daemons, or a parent that is not the one found. That is not
+    quite so of its processes: a session it closes frees the id while the old shell is still being ended (about 6 s at
+    most). Harmless here, since only an idle shell can be the match, and an idle shell ends as soon as its pty closes.
+    A daemon under another script name is not counted."""
+    if sample.daemons is None:
+        return "the pty daemons could not be read, so the shell %d is not proven to be this terminal's" % shell.pid
+    if len(sample.daemons) != 1:
+        return "%d pty daemons run (%s), not one, so the shell %d is not proven to be this terminal's" % (
+            len(sample.daemons), ", ".join(str(p) for p in sample.daemons) or "none", shell.pid)
+    if shell.ppid != sample.daemons[0]:
+        return ("the parent of the shell %d is process %d, not the pty daemon %d (an app update can hand its terminals to a "
+                "new daemon), so it is not proven to be this terminal's" % (shell.pid, shell.ppid, sample.daemons[0]))
+    return None
+
+
+def idle_reason(sample, created_ms, gap_ms, worktree, anchor="the terminal"):
     """(the shell's Proc, None) when `sample` shows exactly one idle shell for a terminal created at `created_ms` in
-    `worktree`, else (None, why not)."""
+    `worktree`, else (None, why not). `anchor` names what `created_ms` is the stamp of."""
     if sample is None:
         return None, "the process table was not read"
     if sample.error:
@@ -133,8 +160,8 @@ def idle_reason(sample, created_ms, gap_ms, worktree):
         return None, "%d row%s of the process table did not parse" % (sample.unparsed, "" if sample.unparsed == 1 else "s")
     found = pool(sample.procs, created_ms, gap_ms, sample.skip_agents)
     if len(found) != 1:
-        return None, ("%d session-leading processes on a tty started within %d s of the terminal (%s): exactly one, "
-                      "its shell, may be" % (len(found), gap_ms // 1000,
+        return None, ("%d session-leading processes on a tty started within %d s of %s (%s): exactly one, "
+                      "its shell, may be" % (len(found), gap_ms // 1000, anchor,
                                              ", ".join("%d %s" % (p.pid, p.comm) for p in found) or "none"))
     shell = found[0]
     if sample.cwd is None:
@@ -219,9 +246,25 @@ def read_table(call, cmd):
     return procs, bad, None, at
 
 
-def take(call, created_ms, gap_ms, own_pid=None, proc_dir="/proc", skip_agents=False):
-    """One Sample: the `ps` run, and for exactly one pool member its cwd and its tty's holders. `call(cmd)` runs a
-    command and returns a CompletedProcess; `proc_dir` is where Linux keeps `/proc`; `skip_agents` as in `pool`."""
+def daemon_pids(call, own_pid, procs):
+    """The sorted pids of every process whose arguments name the host's pty daemon script, or None when that table cannot be
+    read whole (a failure, a row that does not parse, or the caller's own process missing). Only a process `procs` shows
+    as a shell or Claude is left out, since a command or a prompt in its arguments can name the script: a match too many
+    refuses, but a daemon missed could be the one that holds a newer shell."""
+    proc = call(ARGS_CMD)
+    if proc.returncode != 0:
+        return None
+    rows = [re.match(r"\s*(\d+)\s(.*)$", line) for line in (proc.stdout or "").splitlines() if line.strip()]
+    if None in rows or str(own_pid) not in [row.group(1) for row in rows]:
+        return None
+    mention = set(p.pid for p in procs if is_shell(p.comm) or is_agent(p.comm))
+    return sorted(set(int(row.group(1)) for row in rows if DAEMON.search(row.group(2))) - mention)
+
+
+def take(call, created_ms, gap_ms, own_pid=None, proc_dir="/proc", skip_agents=False, daemons=False):
+    """One Sample: the `ps` run, and for exactly one pool member its cwd and its tty's holders, with `daemons` the pty
+    daemons too. `call(cmd)` runs a command and returns a CompletedProcess; `proc_dir` is where Linux keeps `/proc`;
+    `skip_agents` as in `pool`."""
     own_pid = os.getpid() if own_pid is None else own_pid
     procs, bad, error, at = read_table(call, PS_CMD)
     if error:
@@ -232,6 +275,8 @@ def take(call, created_ms, gap_ms, own_pid=None, proc_dir="/proc", skip_agents=F
     if len(found) == 1:
         sample.cwd = _cwds_of(call, [found[0].pid], proc_dir).get(found[0].pid)
         sample.holders = _holders_of(call, found[0].tty)
+        if daemons:
+            sample.daemons = daemon_pids(call, own_pid, procs)
     return sample
 
 

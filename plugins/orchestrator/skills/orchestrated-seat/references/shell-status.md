@@ -1,7 +1,7 @@
-# Exit statuses above 128, and pkill -f
+# Exit statuses above 128, and pkill
 
 The shell detail behind one `orchestrated-seat` § Evidence rules bullet; reached from there for an exit status above
-128, or before `pkill -f`.
+128, or before a pkill.
 
 ## Exit statuses above 128
 
@@ -11,7 +11,8 @@ killed a run of your own, its 143 is your kill: report it as that, not as a fail
 
 ## Before pkill -f
 
-A `pkill -f` whose pattern also matches your own shell's command line kills that shell on Linux, while macOS's `pkill`
-skips its caller's ancestors, so a pattern that is safe on macOS can end your own shell on Linux. Match on something
-only the target carries, and read the lane's probe afterwards. A command line other sessions share (a unit suite's)
-carries nothing unique: stop only a process you started, by its pid or task id.
+In an orchestrator or seat session the plugin's kill guard refuses a plain `pkill` or `killall`, whatever the pattern:
+stop a process you started by the pid you recorded when you started it (`$!`, or a pid file), and a background task by its
+task id. A broad kill is the human's, typed with `!`. The reason it is broad: a `pkill -f` pattern that also matches your
+own shell's command line kills that shell on Linux, while macOS's `pkill` skips its caller's ancestors, and a command line
+other sessions share (a unit suite's) carries nothing unique, so a pattern can end other sessions' runs.

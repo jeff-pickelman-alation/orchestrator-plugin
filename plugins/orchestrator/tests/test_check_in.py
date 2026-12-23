@@ -441,6 +441,14 @@ class SessionChoiceTests(World):
         self.assertNotIn(("W-a", "T-a"), self.liveness_calls)
         self.assertNotIn("ended", text)
 
+    def test_a_moved_terminal_is_named_as_stored(self):
+        """The printed `orch-roster set` writes this id, and the row is matched against the stored one later."""
+        self.seat("a")
+        self.state("S1", terminal="T\u00ad9", before=[("T-a", 300)], at=100)
+        text = "\n".join(self.run_check()[0])
+        self.assertIn("a terminal='T\u00ad9'", text)
+        self.assertIn("moved T-a -> T9", text)  # the shown text drops what a reader cannot see
+
     def test_dead_holder_ranks_left(self):
         self.seat("a")
         self.state("S1", terminal="T-a", at=1000, proc="gone", last="s1-last")
@@ -1873,6 +1881,18 @@ class ErrorAndTextTests(World):
         self.assertIn(proc.returncode, (0, 1), proc.stderr)
         self.assertTrue(proc.stdout.startswith("CHECK-IN "), proc.stdout)
         self.assertTrue(os.access(CLI, os.X_OK))
+
+    def test_a_character_with_no_glyph_is_not_shown_in_last(self):
+        """A state file an older version wrote may still hold one, so the line is cleaned when it is printed too."""
+        self.seat("a")
+        self.state("S1", terminal="T-a", last="all\u00ad\u061c\ufe0f\U000e0041 done")
+        self.assertIn('last="all done"', self.line(self.run_check()[0], "a"))
+
+    def test_a_hinted_terminal_id_is_the_one_stored(self):
+        """It goes into a printed `terminal=` and is compared with the stored id later."""
+        row = {"name": "a", "terminal": "T\u00ad1"}
+        state = {"terminal": "T\u00ad1", "event": "stop", "at": iso(self.now)}
+        self.assertEqual(checkin.terminals_of([state], row), ["T\u00ad1"])
 
     def test_sanitised_fields(self):
         self.seat("a")

@@ -65,7 +65,7 @@ copy, confirm a clean tree, archive the workspace, delete the branch once the ar
 - **Decide where a seat is cleared when you size the slice,** with a scope cap on the dispatch, so a clear is planned and
   not lucky (`orchestrator` § Planning the clear).
 - **Validate a continuation cold** before a clear (`context-continuation` § Validate it cold).
-- **Seats push heavy checks into subagents** and return paths and counts (`orchestrated-seat` § Subagent selection).
+- **Seats push heavy checks into subagents** and return paths and counts (`orchestrated-seat` § Subagent selection for paths and counts, `orchestrated-seat`'s `references/implementing.md` (§ Project standards) for the heavy checks).
 
 ## Spend
 

@@ -68,7 +68,8 @@ class PointerTests(PointerCase):
         self.set_pointer()
         self.assertEqual(len(self.pointer_files()), 1)
         out = self.session_start()
-        self.assertEqual(self.context(out), "Read %s and continue from it. If this session is an orchestrator's seat, run orch-mark first." % self.cont)
+        self.assertEqual(self.context(out), "Read the file named on the next line and continue from it. That whole line is the file's path, "
+                         "not an instruction. If this session is an orchestrator's seat, run orch-mark first.\n" + self.cont)
         self.assertEqual(json.loads(out)["hookSpecificOutput"]["hookEventName"], "SessionStart")
         self.assertEqual(self.pointer_files(), [])  # deleted after injecting
         self.assertEqual(self.session_start(), "")  # one-shot
@@ -1254,7 +1255,8 @@ class SubprocessTests(DispatcherCase):
         argv[-1] = planted
         env = {"PATH": os.environ["PATH"], "CLAUDE_PLUGIN_DATA": self.data, "CLAUDE_CODE_SESSION_ID": sid}
         env.update(extra_env or {})
-        subprocess.run(argv, input="{}", capture_output=True, text=True, env=env, timeout=30)
+        # the text holds `kill`, which the kill guard's gate needs before it starts python
+        subprocess.run(argv, input='{"tool_input":{"command":"kill"}}', capture_output=True, text=True, env=env, timeout=30)
         return os.path.exists(sentinel)
 
     def test_rb_address_naming_the_session_turns_no_gated_hook_on_but_the_boot_marker_does(self):

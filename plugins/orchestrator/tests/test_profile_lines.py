@@ -296,7 +296,7 @@ class PolicyTests(unittest.TestCase):
         section = text.split("### 4. The policy questions", 1)[1].split("\n### ", 1)[0]
         keys = set(re.findall(r"^\| `([a-z-]+)` \|", section, re.M))
         self.assertEqual(keys, set(pl.POLICY_KEYS))
-        self.assertEqual(len(keys), 11)
+        self.assertEqual(len(keys), 12)
         self.assertEqual(pl.PERSONAL_ONLY_KEYS, pl.POLICY_KEYS - {"attribution"})
 
     def test_effort_tiers_is_a_personal_only_policy_key_after_model_tiers(self):
@@ -306,6 +306,21 @@ class PolicyTests(unittest.TestCase):
     def test_cache_ttl_is_a_personal_only_policy_key_after_billing(self):
         self.assertIn("cache-ttl", pl.PERSONAL_ONLY_KEYS)
         self.assertEqual(pl.POLICY_KEY_ORDER.index("cache-ttl"), pl.POLICY_KEY_ORDER.index("billing") + 1)
+
+    def test_seat_mcp_off_is_a_personal_only_policy_key_right_after_cache_ttl(self):
+        self.assertIn("seat-mcp-off", pl.PERSONAL_ONLY_KEYS)
+        self.assertEqual(pl.POLICY_KEY_ORDER.index("seat-mcp-off"), pl.POLICY_KEY_ORDER.index("cache-ttl") + 1)
+
+    def test_policy_choice_is_the_one_home_of_which_line_wins(self):
+        policy, personal = "- seat-mcp-off: a, b\n- ask-mode: auto\n", "- seat-mcp-off: c\n- ask-mode: form\n- billing: x\n"
+        got = pl.policy_choice(policy, personal)
+        self.assertEqual(got["seat-mcp-off"], ("policy, personal override", "c"))
+        self.assertEqual(got["ask-mode"], ("policy", "auto"))  # the footer reads the policy alone
+        self.assertEqual(got["billing"], ("personal", "x"))
+        self.assertEqual(pl.policy_choice(policy, None)["seat-mcp-off"], ("policy", "a, b"))
+        self.assertEqual(pl.policy_choice(None, None), {})
+        view, _ = pl.effective(None, policy, personal)
+        self.assertIn("policy seat-mcp-off (policy, personal override): c", view)
 
     def test_ask_mode_is_a_personal_only_policy_key(self):
         self.assertIn("ask-mode", pl.POLICY_KEYS)

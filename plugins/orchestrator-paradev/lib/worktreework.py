@@ -36,8 +36,8 @@ the `.git` folder is inside it, the host makes one commit with an empty tree on 
 project reasoning above does not hold there: a commit on a branch, a stash, a tag, another worktree's branch and index,
 all live in the folder's own `.git` and go with the folder. Nothing in a session folder is kept by a reviewed tree
 either, so a file a `.gitignore` inside it ignores counts as work too, and so does one the folder's own `info/exclude`
-hides, since that file is inside the folder as well; only the file `orch-cache-ttl` writes and excludes there is left
-out (`CACHE_TTL_FILE`). What stays unread there: commits reachable only
+hides, since that file is inside the folder as well; only the file `orch-cache-ttl` and `orch-seat-mcp` write and exclude there is
+left out (`CACHE_TTL_FILE`). What stays unread there: commits reachable only
 from a reflog (an amend or a reset leaves one; reading it would refuse after every amend) and a commit message (an
 amended empty first commit with another message reads as the host's).
 """
@@ -51,9 +51,10 @@ import paradevws
 STATUS = ("--no-optional-locks", "-c", "core.untrackedCache=false", "status", "--porcelain", "--ignore-submodules=none")
 PER_WORKTREE_REFS = ("refs/worktree/*", "refs/bisect/*", "refs/rewritten/*")
 FLAGS = ("--no-skip-worktree", "--no-assume-unchanged")  # one call each: update-index applies only one mark per call
-# The settings file `orch-cache-ttl apply` writes into a seat's folder and adds to its `info/exclude`. The core plugin
-# names it too (`settingsmerge.LOCAL_SETTINGS_REL`); a preset cannot import the core. Its reset runs after the archive
-# (`references/archive.md`), so counting it as work would refuse every archive of a seat that took the 1h TTL.
+# The settings file `orch-cache-ttl apply` and `orch-seat-mcp set` write into a seat's folder and add to its
+# `info/exclude`. The core plugin names it too (`settingsmerge.LOCAL_SETTINGS_REL`); a preset cannot import the core.
+# Their resets run after the archive (`references/archive.md`), so counting it as work would refuse every archive of a
+# seat that took the 1h TTL or had a server switched off.
 CACHE_TTL_FILE = ".claude/settings.local.json"
 
 
