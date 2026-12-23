@@ -211,6 +211,26 @@ class Receive(Cache):
         self.assertIn("a peer's finding: claim it", out)
         self.assertNotIn("is installed, this session runs", out)
 
+    def reconcile_hint(self, script, *args):
+        """Write a notice, boot the receiver (epoch n), claim it, boot again (epoch n+1): it lists as `reconcile`."""
+        self.notify("soon")
+        first = self.boot()
+        token = first.stdout.splitlines()[0].split(": ")[1]
+        claimed = self.bin("1.0.0", "orch-inbox", "claim", self.item(self.recv), "--dir", self.recv, "--token", token)
+        self.assertEqual(claimed.returncode, 0, claimed.stderr)
+        self.boot()
+        proc = self.bin("1.0.0", script, *args)
+        self.assertIn("reconcile ", proc.stdout, proc.stdout)
+        return proc.stdout
+
+    def test_boot_says_an_earlier_holder_claimed_a_reconcile_notice(self):
+        out = self.reconcile_hint("orch-boot", "--dir", self.recv, "--name", "a-orch", "--live-seats", "0")
+        self.assertIn("an earlier holder claimed this", out)
+
+    def test_list_says_an_earlier_holder_claimed_a_reconcile_notice(self):
+        out = self.reconcile_hint("orch-inbox", "list", "--dir", self.recv)
+        self.assertIn("an earlier holder claimed this", out)
+
     def test_a_malformed_notice_gets_the_generic_hint(self):
         self.notify("soon")
         path = self.item(self.recv)
@@ -246,6 +266,23 @@ class Units(Cache):
             self.assertIsNone(updatenote.parse(self.note(**bad)), bad)
         self.assertIsNone(updatenote.parse(os.path.join(self.tmp, "missing.md")))
 
+    def test_a_long_non_ascii_body_does_not_hide_the_notice(self):  # a multi-byte character straddles the read limit
+        path = self.note()
+        with open(path, "ab") as fh:
+            fh.write(b"x" * (updatenote.READ_BYTES - os.path.getsize(path) - 1) + "\u20ac".encode("utf-8") * 50)
+        self.assertGreater(os.path.getsize(path), updatenote.READ_BYTES)
+        self.assertEqual(updatenote.parse(path)["version"], "1.1.0")
+
+    def test_an_older_note_than_the_running_version_is_not_asked_to_check_the_config_dir(self):
+        path = self.note(Version="1.1.0")
+        root = self.cached("1.2.0")
+        self.install("1.2.0")
+        hint = updatenote.hint(path, root, self.env)
+        self.assertIn("is older: nothing to do", hint)
+        self.assertNotIn("claude plugin list", hint)
+        newer = updatenote.hint(self.note(Version="1.3.0"), root, self.env)  # the control: a newer note keeps the caveat
+        self.assertIn("claude plugin list", newer)
+
     def test_the_sender_name_prints_only_as_a_plain_seat_name(self):  # planted: a name with a space in it
         good = self.note()
         root = self.cached("1.0.0")
@@ -261,9 +298,9 @@ class Units(Cache):
         path = self.note()
         root = self.cached("1.0.0")
         self.install("1.1.0")
-        self.assertIn("then claim this", updatenote.hint(path, root, self.env))
+        self.assertIn("then claims this", updatenote.hint(path, root, self.env))
         again = updatenote.hint(path, root, self.env, reconcile=True)
-        self.assertNotIn("then claim this", again)
+        self.assertNotIn("then claims this", again)
         self.assertIn("an earlier holder claimed this", again)
 
     def test_hint_never_raises_and_is_none_without_a_readable_own_version(self):

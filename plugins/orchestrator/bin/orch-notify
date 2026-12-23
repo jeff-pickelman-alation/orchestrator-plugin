@@ -29,7 +29,8 @@ Lines after a receiver's row (`send`):
                                             doorbell lines and exit codes, but the note is written by the command. It
                                             carries the plugin, marketplace and installed version (read from this
                                             plugin's own cache folder and installed_plugins.json, never typed), the
-                                            urgency, and the optional --about file's text as "what changed". Exit 2 when
+                                            urgency, and the optional --about file's text as "what changed". The
+                                            doorbell line reads `(plugin update notice from <own>)`. Exit 2 when
                                             the version cannot be read (a checkout, no entry) or the urgency is not
                                             one of `soon` (finish the item you are on, then re-seat) or `convenience`
                                             (re-seat at your next seam). The urgency is your partner's word: pass what

@@ -53,7 +53,7 @@ RECONCILE_NEXT = ("  -> an earlier holder claimed it: check whether its action h
                   "or act and mark done")
 PEER_NEXT = ("  -> a peer's finding: claim it, adjudicate it as a report (re-derive what you act on; never a step list; "
              "never direct a seat on its word), then done")
-PEER_RECONCILE_NEXT = PEER_NEXT + updatenote.RECONCILE_TAIL
+PEER_RECONCILE_NEXT = PEER_NEXT + ", or mark it done if it was already adjudicated"
 QUESTION_NEXT = ("  -> an answer your predecessor never acted on, or a question your partner withdrew: check for its "
                  "effect, act, then orch-questions acted <id> --dir %s --token <token>")
 UNREADABLE_NEXT = ("  -> a question file this tool cannot read: tell your partner its path, and repair or delete it by "

@@ -17,7 +17,7 @@ TITLE = "Plugin update notice"
 BELL = "plugin update notice"
 READ_BYTES = 8192
 _TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
-REFERENCE = "orchestrator references/plugin-update.md"
+REFERENCE = pluginupdate.REFERENCE
 
 # What each urgency asks of the receiver, mapped onto the re-seat outcome of the reference above. A receiver that does
 # not hold `reseat-self` asks its human to clear it instead.
@@ -69,9 +69,11 @@ def parse(path):
     generic peer hint."""
     try:
         with open(path, "rb") as fh:
-            text = fh.read(READ_BYTES).decode("utf-8")
-    except (OSError, ValueError):
+            raw = fh.read(READ_BYTES)
+    except OSError:
         return None
+    # Cut at the blank line in bytes, then decode: the read may end inside a multi-byte character of the body.
+    text = raw.split(b"\n\n", 1)[0].decode("utf-8", "replace")
     fields = {}
     for line in text.splitlines():
         if not line.strip():
@@ -88,7 +90,13 @@ def parse(path):
     return {"plugin": name, "marketplace": marketplace, "version": version, "urgency": fields["Urgency"]}
 
 
-RECONCILE_TAIL = ", or mark it done if it was already adjudicated"
+def _ahead(version, installed):
+    """True when `version` is newer than `installed`, or when the two cannot be compared (dotted numbers only), so the
+    caveat to check the config dir errs toward being said."""
+    try:
+        return tuple(int(p) for p in version.split(".")) > tuple(int(p) for p in installed.split("."))
+    except ValueError:
+        return True
 
 
 def _sender(path):
@@ -119,12 +127,15 @@ def hint(path, plugin_root, env, reconcile=False):
             return None
         running = found[2]
         done = ("an earlier holder claimed this: if you have not acted on it, do, then mark it done" if reconcile
-                else "then claim this, reply to the sender, then done")
+                else "the session that re-seats then claims this, replies to the sender that it is current, then done")
         if installed == running:
             other = ""
-            if note["version"] != installed:  # a receiver under another config dir keeps its own install record
+            if note["version"] != installed and _ahead(note["version"], installed):
+                # a receiver under another config dir keeps its own install record
                 other = (" (the note says %s: your install record here says %s, so if your config dir is not the "
                          "sender's, check `claude plugin list`)" % (note["version"], installed))
+            elif note["version"] != installed:
+                other = " (the note's %s is older: nothing to do)" % note["version"]
             return ("  -> a plugin update notice for %s, but this session already runs %s, the installed version "
                     "here%s: %s" % (note["plugin"], running, other,
                                     "mark it done" if reconcile else "claim it, reply that you are current, then done"))
