@@ -72,6 +72,10 @@ A seat whose roster row has `cache-ttl=`: write down the row's `worktree=` now, 
 `orchestrator` § A seat's prompt-cache TTL, Resetting, keyed on the `worktree:` line it prints: `gone` is the case
 where the close-out deletes the folder, `kept` the case where the folder stays.
 
+A seat whose roster row has `mcp-off=`: after the archive, and whether the folder stayed or went, run `orch-seat-mcp
+clear --dir <records> --seat <name>` before `orch-roster retire`, which refuses a row that still records it
+(`orchestrator`'s `references/seat-mcp.md` § Close-out).
+
 Then `orch-close --dir <records> --token <yours> --archive <workspace id>`, as a background task when the worktree
 holds large dependency trees: an older CLI's archive deletes the folder, and a large delete blocks your session for its
 whole run. It judges the workspace first (the effort's tag, a roster row, a closed address or a probe's launch rows (§ A probe
@@ -105,7 +109,7 @@ no PR, and its folder is a repository of its own whose `.git` goes with the fold
   **the folder's repository holds nothing beyond the host's empty first commit:** no other commit on any branch, tag,
   stash or detached HEAD, no files in that one commit, no other worktree of it, no path a `.gitignore` inside the
   folder ignores (no reviewed tree keeps such a file), and no file the folder's own `.git/info/exclude` hides (that
-  file is inside the folder too), except the settings file `orch-cache-ttl` writes and excludes there. `orch-close --archive` reads all of it, for the workspaces
+  file is inside the folder too), except the settings file `orch-cache-ttl` and `orch-seat-mcp` write and exclude there. `orch-close --archive` reads all of it, for the workspaces
   `superset workspaces list` shows as `type: session` or with a null `projectId`, under `--own` too, and refuses
   the archive while any of it holds, naming what; a `--dry-run` shows the verdict. It also refuses when another
   listed workspace names the same folder. A file an exclude rule outside the folder (`core.excludesFile`) hides is

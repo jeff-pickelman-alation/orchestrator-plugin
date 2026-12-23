@@ -93,7 +93,7 @@ anything the hand-tuned version did.
 | Workspace adapter | Seat lifecycle commands. Plain worktrees + `/clear` in the core; Superset/Paradev in a preset | Core and preset plugin |
 | Presets | Tool-specific, repo-independent material (Nx lane, Paradev adapter, superpowers skill map) | Add-on plugins in the same marketplace |
 | Repo profile (`orchestrator-profile` skill) | Role-to-skill map (review, PR, address-reviews, verify, create-library, debug), the readiness bar (which bots, thread rule), review channel, plan contracts, shared-resource rules **as scripts**, PR title and tracker rules | Each repo's `.claude/skills/`, committed |
-| Personal policy | Merge authority, standing authorisations, model tiers, effort tiers, billing type and who chooses a seat's cache TTL, co-author lines (thresholds are `userConfig`) | `~/.claude/`, written by setup |
+| Personal policy | Merge authority, standing authorisations, model tiers, effort tiers, billing type, who chooses a seat's cache TTL and which MCP servers a seat starts without, co-author lines (thresholds are `userConfig`) | `~/.claude/`, written by setup |
 | Per-repo personal file | One person's overrides for one repo: defaults they change, per-repo personal keys, local skill paths. Precedence: shared profile, then personal policy, then this file, the last one winning; a personal line never overrides a shared `Rule` | `$CLAUDE_CONFIG_DIR/orchestrator-profiles/<host>/<owner>/<repo>.md`, written by setup |
 
 **Placement rule:** a sentence true in any repo goes in the core. One that names a tool, bot, channel or skill goes in

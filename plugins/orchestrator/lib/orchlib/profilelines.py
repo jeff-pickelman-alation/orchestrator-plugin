@@ -20,7 +20,7 @@ from . import config
 HEADINGS = ("Role map", "Readiness bar", "Review channel", "Plan contracts", "Shared-resource lanes",
             "PR and tracker rules", "Required MCP servers")
 POLICY_KEY_ORDER = ("merge", "reseat-roster", "reseat-self", "standing-authorisations", "records-root", "ask-mode",
-                    "model-tiers", "effort-tiers", "billing", "cache-ttl", "attribution")
+                    "model-tiers", "effort-tiers", "billing", "cache-ttl", "seat-mcp-off", "attribution")
 POLICY_KEYS = frozenset(POLICY_KEY_ORDER)
 PERSONAL_ONLY_KEYS = POLICY_KEYS - {"attribution"}
 # Policy keys the footer and `orch-questions` read from the global policy only, so a personal-file line for one is
@@ -336,6 +336,36 @@ def _policy_values(text):
     return config.policy_values(text, POLICY_KEYS)
 
 
+def _personal_keys(sections):
+    """{key: text} of the personal file's lines before its first heading (the policy keys it may set)."""
+    out = {}
+    for section in sections:
+        if section.name is None:
+            for it in section.items:
+                out[it.key] = it.text
+    return out
+
+
+def policy_choice(policy, personal):
+    """{key: (source, value)} for the policy keys that have a value, in `POLICY_KEY_ORDER`: the one home of which
+    line wins. The global policy sets a key; a per-repo personal line overrides it, except for the keys the footer and
+    `orch-questions` read from the policy alone (`FOOTER_ONLY`), where the personal line is never applied."""
+    values = _policy_values(policy)
+    personal_keys = _personal_keys(parse(personal, personal=True, strict=False).sections) if personal else {}
+    out = {}
+    for key in POLICY_KEY_ORDER:
+        if key in FOOTER_ONLY and key in personal_keys:
+            if key in values:
+                out[key] = ("policy", values[key])
+        elif key in personal_keys and key in values:
+            out[key] = ("policy, personal override", personal_keys[key])
+        elif key in personal_keys:
+            out[key] = ("personal", personal_keys[key])
+        elif key in values:
+            out[key] = ("policy", values[key])
+    return out
+
+
 def effective(shared, policy, personal):
     """(view lines, warnings) for the shared profile with the global policy and the per-repo personal file applied.
     Precedence: shared, then policy, then the personal file; the last wins, except that a personal line never overrides
@@ -389,27 +419,15 @@ def effective(shared, policy, personal):
                 view.append("%s / %s (default, personal override): %s" % (h, key, applied[(h, key)]))
             else:
                 view.append("%s / %s (%s): %s" % (h, key, it.kind.lower(), it.text))
-    policy_values = _policy_values(policy)
-    personal_keys = {}
-    for section in personal_sections:
-        if section.name is None:
-            for it in section.items:
-                personal_keys[it.key] = it.text
+    personal_keys = _personal_keys(personal_sections)
+    choice = policy_choice(policy, personal)
     for key in POLICY_KEY_ORDER:
         if key == "attribution" and shared_attribution is not None:
             if key in personal_keys:
                 warnings.append("warning: ignored personal attribution: the shared profile has a rule for it")
             continue
-        if key in FOOTER_ONLY and key in personal_keys:
-            # The footer and `orch-questions` ignore the personal line (warned below): show what they use.
-            if key in policy_values:
-                view.append("policy %s (policy): %s" % (key, policy_values[key]))
-        elif key in personal_keys and key in policy_values:
-            view.append("policy %s (policy, personal override): %s" % (key, personal_keys[key]))
-        elif key in personal_keys:
-            view.append("policy %s (personal): %s" % (key, personal_keys[key]))
-        elif key in policy_values:
-            view.append("policy %s (policy): %s" % (key, policy_values[key]))
+        if key in choice:
+            view.append("policy %s (%s): %s" % ((key,) + choice[key]))
     for key, how in FOOTER_READ_KEYS:
         if key in personal_keys:
             warnings.append("warning: ignored personal %s: the footer and orch-questions read the global policy "

@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""orch-seat-mcp set|clear|show|on <server>|question <server> --dir <records> --seat <name> [--path <worktree>]
+                 [--approved <question id>] [--gone]
+
+Start a seat without the heavy MCP servers the `seat-mcp-off` policy line lists, and turn one on for one seat. The line
+is `- seat-mcp-off: playwright, railway-mcp-server (ask first)`: comma-separated server names, each optionally followed
+by `(ask first)`; `none` or an empty value turns the feature off. With no line nothing here changes anything.
+
+  set       before the seat's session starts: write each listed server as a `deniedMcpServers` entry in the seat
+            worktree's `.claude/settings.local.json` and record the names on the seat's roster row (`mcp-off=`). Entries
+            the file already holds are kept; a name it already denies is the person's and is not recorded. Run it again
+            to repair, or after the line changed. A server the seat turned on stays on.
+  on        take one server off the list: it starts in the running session within seconds. An ask-first server needs
+            `--approved <id>` of the owner's recorded yes (a question from `question`, answered `Allow for this seat`,
+            asked after this row's first `set`). A yes covers one server in one seat.
+  show      per listed server, from the file: off, off (ask first) or on.
+  clear     remove the entries `set` wrote and empty `mcp-off=` and `mcp-on=` on the row. Run it before
+            `orch-roster retire`, which refuses a row that still records `mcp-off=`. `--gone` says the folder is
+            really gone (for a row with no `worktree=`).
+  question  print the question to ask the owner for an ask-first server, as JSON; use it only as
+            `orch-seat-mcp question <server> ... | orch-questions add --file - ...`.
+
+`ask first` is a rule for the orchestrator and the seat, not a lock: a seat runs as the same user and can edit its own
+settings file or run the server's own command. It never leaves the seat's own folder: a folder that is not the named
+seat's linked worktree (or a session workspace its row names) is refused.
+
+Exit 0 done, 1 a file or repository refused or a write failed, 2 usage or a bad policy line, 3 no such seat or no
+valid yes.
+"""
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+
+from orchlib import address, cachettl, cliargs, roster, seatmcp, settingsmerge
+
+
+def build_parser():
+    ap = cliargs.Parser(prog="orch-seat-mcp", allow_abbrev=False)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("set", "clear", "show", "on", "question"):
+        p = sub.add_parser(name, allow_abbrev=False)
+        if name in ("on", "question"):
+            p.add_argument("server")
+        p.add_argument("--dir", required=True)
+        p.add_argument("--seat", required=True)
+        p.add_argument("--path")
+        if name == "on":
+            p.add_argument("--approved")
+        if name == "clear":
+            p.add_argument("--gone", action="store_true")
+    return ap
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    try:
+        records = cliargs.records_dir(args.dir)
+        env = os.environ
+        if args.cmd == "set":
+            lines = seatmcp.set_off(env, records, args.seat, args.path)
+        elif args.cmd == "show":
+            lines = seatmcp.show(env, records, args.seat, args.path)
+        elif args.cmd == "clear":
+            lines = seatmcp.clear(env, records, args.seat, args.path, args.gone)
+        elif args.cmd == "on":
+            lines = seatmcp.turn_on(env, records, args.seat, args.server, args.approved, args.path)
+        else:
+            lines = [json.dumps(seatmcp.question_for(args.seat, args.server), indent=2)]
+        for line in lines:
+            print(line)
+        return 0
+    except address.BadInput as exc:
+        print("orch-seat-mcp: %s" % exc, file=sys.stderr)
+        return 2
+    except seatmcp.NoYes as exc:
+        print("orch-seat-mcp: %s; ask-first is a rule, not a lock: run `orch-seat-mcp question %s --dir <records> "
+              "--seat %s | orch-questions add --file - ...` and pass the answered id" % (
+                  exc, getattr(args, "server", "<server>"), args.seat), file=sys.stderr)
+        return 3
+    except cachettl.Partial as exc:
+        for line in exc.lines:
+            print(line)
+        print("orch-seat-mcp: %s" % exc, file=sys.stderr)
+        return 1
+    except roster.EditRefused as exc:
+        print("orch-seat-mcp: refused: %s" % exc, file=sys.stderr)
+        return 3
+    except (settingsmerge.Refused, settingsmerge.WriteFailed, settingsmerge.Changed, roster.RosterError, OSError) as exc:
+        print("orch-seat-mcp: %s" % exc, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

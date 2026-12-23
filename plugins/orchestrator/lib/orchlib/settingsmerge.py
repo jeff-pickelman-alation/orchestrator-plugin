@@ -668,7 +668,7 @@ def _drop_backup(backup, backup_dir, backup_root):
         os.close(fd)
 
 
-def apply_edit(path, old, new, verify, *, managed, backup_dir=None, backup_root=None, expect_real=None):
+def apply_edit(path, old, new, verify, *, managed, backup_dir=None, backup_root=None, expect_real=None, backup=True):
     """Write `new` to `path` (backing up `old` first). Returns the backup path or None. Raises WriteFailed, or Managed
     before creating anything when `path` is one of the `managed` settings files under any spelling. With `expect_real`
     (the resolved path the caller checked), a `path` that now resolves anywhere else raises Changed before anything is
@@ -681,7 +681,11 @@ def apply_edit(path, old, new, verify, *, managed, backup_dir=None, backup_root=
 
     With `backup_dir` the backup sits there, possibly on another filesystem than the target, where `os.replace` of the
     backup raises EXDEV, so a failed apply restores from `old` through a temp file beside the target (`_restore_beside`),
-    replaced over it atomically."""
+    replaced over it atomically.
+
+    With `backup=False` no copy is made (a file that can hold a token gets none for a change the caller records itself),
+    and a write that fails its re-read is restored from `old` through a temp file beside the target, whatever
+    `backup_dir` is."""
     if old == new:
         return None
     owner = managed_alias(path, managed)
@@ -691,14 +695,14 @@ def apply_edit(path, old, new, verify, *, managed, backup_dir=None, backup_root=
     if expect_real is not None and path != expect_real:
         raise Changed("the settings file now resolves to %s, not the %s that was checked; nothing was written, run "
                       "plan again" % (path, expect_real))
-    backup = None
+    made = None
     replaced = False
     directory = os.path.dirname(path) or "."
     orig_mode = os.stat(path).st_mode & 0o7777 if os.path.exists(path) else None
     try:
         os.makedirs(directory, exist_ok=True)
-        if old is not None:
-            backup = _write_backup(path, old, backup_dir, backup_root)
+        if old is not None and backup:
+            made = _write_backup(path, old, backup_dir, backup_root)
         fd, tmp = tempfile.mkstemp(prefix=".orch-merge-", dir=directory)
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
@@ -716,8 +720,8 @@ def apply_edit(path, old, new, verify, *, managed, backup_dir=None, backup_root=
         verify(read_text(path))
     except Exception as exc:
         if not replaced:
-            if backup:
-                _drop_backup(backup, backup_dir, backup_root)  # nothing was written, so the backup records nothing
+            if made:
+                _drop_backup(made, backup_dir, backup_root)  # nothing was written, so the backup records nothing
         elif old is None:
             if os.path.exists(path):
                 os.unlink(path)  # nothing existed before, so nothing unverified may stay
@@ -728,17 +732,18 @@ def apply_edit(path, old, new, verify, *, managed, backup_dir=None, backup_root=
                 current = None  # unreadable or not UTF-8 is not `old` (never None here): restore, don't escape
             # with `backup_dir` the restore is from `old`, never the backup, so one removed meanwhile (a reset, or
             # `forget`, beside this apply) cannot leave the unverified file in place
-            if current != old and (backup_dir or (backup and os.path.exists(backup))):
-                if backup_dir:
+            beside = backup_dir or not backup
+            if current != old and (beside or (made and os.path.exists(made))):
+                if beside:
                     _restore_beside(path, old, orig_mode)
                 else:
-                    os.replace(backup, path)
+                    os.replace(made, path)
                 if orig_mode is not None:
                     os.chmod(path, orig_mode)  # the backup is owner-only; the restored file gets its own mode back
-            elif backup and current == old:
-                _drop_backup(backup, backup_dir, backup_root)
+            elif made and current == old:
+                _drop_backup(made, backup_dir, backup_root)
         raise WriteFailed("%s: %s" % (path, exc))
-    return backup
+    return made
 
 
 def verify_json(expected_new):
@@ -837,6 +842,46 @@ def plan_cache_ttl(folder, main, sub, idle_off=False, prior=None, idle_written=F
     return [(path, old, render(new, old))]
 
 
+DENIED_KEY = "deniedMcpServers"
+
+
+def denied_names(data, path):
+    """The server names a settings object's `deniedMcpServers` denies by name (an entry `{"serverName": name}`). A key
+    that is not a list is `Refused`: nothing is guessed about a shape this module did not write."""
+    entries = data.get(DENIED_KEY, [])
+    if not isinstance(entries, list):
+        raise Refused("%s: %s is not a list; not touching it" % (path, DENIED_KEY))
+    return [e["serverName"] for e in entries if isinstance(e, dict) and isinstance(e.get("serverName"), str)]
+
+
+def plan_denied_servers(folder, add, remove):
+    """[(path, old, new)] for `orch-seat-mcp`: the folder's `.claude/settings.local.json` with `{"serverName": name}`
+    entries added for the names in `add` (one already denied by name is not added twice) and those for the names in
+    `remove` taken out, every other key and every other entry kept in place and in order. A list this empties drops the
+    key. A `deniedMcpServers` that is not a list is `Refused`. old == new when nothing changes, and a missing file is
+    not created to remove something."""
+    path = os.path.join(folder, LOCAL_SETTINGS_REL)
+    old = read_text(path)
+    data = parse_settings(path, old)
+    present = denied_names(data, path)
+    entries = list(data.get(DENIED_KEY, []))
+    kept = [e for e in entries if not (isinstance(e, dict) and e.get("serverName") in remove)]
+    for name in add:
+        if name not in present:
+            kept.append({"serverName": name})
+    if kept == entries:
+        return [(path, old, old)]
+    new = {}
+    for key, value in data.items():
+        if key != DENIED_KEY:
+            new[key] = value
+        elif kept:
+            new[key] = kept
+    if kept and DENIED_KEY not in data:
+        new[DENIED_KEY] = kept
+    return [(path, old, render(new, old))]
+
+
 def plan_local_settings_ignore(folder):
     """What it takes for git to ignore `<folder>/.claude/settings.local.json`, so writing it leaves `git status
     --porcelain` empty: None when nothing is needed (not a git work tree, or an ignore rule already covers the file),
@@ -871,6 +916,33 @@ def plan_local_settings_ignore(folder):
     # the glob characters of a git pattern are escaped, so a folder named `pkg[1]` is not read as a character class
     line = "/" + re.sub(r"([\\\[\]*?])", r"\\\1", os.path.relpath(target, top).replace(os.sep, "/"))
     return exclude, line
+
+
+def local_settings_target(folder):
+    """(target, expect_real): `<folder>/.claude/settings.local.json` and the real path it must resolve to. `Refused` when
+    the file resolves anywhere else (a link out of the folder), so nothing is written through it."""
+    target = os.path.join(folder, LOCAL_SETTINGS_REL)
+    expect_real = os.path.join(os.path.realpath(folder), LOCAL_SETTINGS_REL)
+    if os.path.realpath(target) != expect_real:
+        raise Refused("%s resolves to %s, outside this folder's own %s; nothing was changed" % (
+            target, os.path.realpath(target), LOCAL_SETTINGS_REL))
+    return target, expect_real
+
+
+def plan_exclude_line(folder):
+    """(exclude file, line, text before) the caller must add so git ignores the folder's settings file, or None when git
+    already does. Everything known to fail is refused here, before any write: a tracked or un-ignored file, an exclude
+    file that cannot be written, a line already there that git still does not honour."""
+    planned = plan_local_settings_ignore(folder)
+    if planned is None:
+        return None
+    exclude, line = planned
+    check_exclude_writable(exclude)
+    before = read_text(exclude)
+    if line in (before or "").splitlines():
+        raise Refused("%s already holds %s and git still does not ignore %s; nothing was changed" % (
+            exclude, line, LOCAL_SETTINGS_REL))
+    return exclude, line, before
 
 
 def check_exclude_writable(exclude):

@@ -72,6 +72,10 @@ unmentioned standards get skipped. The default reading list also includes `CONTR
   this session and again after a compaction, Read first:** `references/implementing.md` (§ Project standards): reuse
   and extraction, the local review and how you rule on its findings, commit and PR text, the branch check before a
   push, which practices to run, and pushing heavy checks into subagents.
+- **When the policy has a `seat-mcp-off` line and you need an MCP server that is not in your tool list,** Read the
+  `orchestrator` skill's `references/seat-mcp.md` (§ The seat, when it needs a server) before you run anything: a
+  plain server you turn on yourself with `orch-seat-mcp on` and say so in the report; an ask-first one you report to your
+  orchestrator, which asks the owner.
 
 ## A reference that cannot be read
 

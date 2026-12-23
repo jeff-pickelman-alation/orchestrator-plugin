@@ -958,6 +958,26 @@ Recipe for the reactive row: a throwaway plugin registering only the `PreCompact
 the Reads above, under `claude -p ... --model claude-haiku-4-5 --settings '{"autoCompactEnabled":true}'
 --output-format stream-json --verbose --debug-file <file>`, counting `compact_boundary` in the output.
 
+## Heavy MCP servers off in a seat (probed on Claude Code 2.1.355, 2026-12-22)
+
+What `orch-seat-mcp` rests on. Probed in interactive sessions on a pty with an isolated config dir; the stand-in
+servers were small local ones, one declared in a repo's `.mcp.json` and one as a project entry in the config.
+
+- **`deniedMcpServers` by name in the worktree's `.claude/settings.local.json` keeps a server from starting** (both
+  kinds: a `.mcp.json` server and a project entry). Entries of the form `{"serverName": name}`. In a worktree's local
+  file, `disabledMcpjsonServers` and `disabledMcpServers` did not stop the server (it connected), so they are not what
+  this uses.
+- **Taken off the list in a running idle session, a denied server starts within 9 s** (both kinds), with no restart.
+  Claude Code re-reads the settings file before a turn.
+- **A model can take a server off the list and call its tool in the same turn**: its tools were found and the call
+  succeeded 48 s into the turn (haiku, `.mcp.json` server).
+- **The docs disagree about the file.** The settings reference names managed, user and `--settings` as the places for
+  this key; the MCP page says any settings file. The local file worked on this version; if a later version ignores it,
+  seats start every server, as without the line. `orch-seat-mcp show` reads the file, not the session, so it cannot see
+  that: a seat that finds a listed server's tools present has been given it by the version.
+- **Not probed:** a connector or plugin server's name (the line accepts any name; setup says so), and a server
+  switched off for the project in `/mcp`, which cannot be turned on from the file.
+
 ## Status line (probed)
 
 Probed in the isolated config, Claude Code 2.1.330 (macOS), with a status-line script that logged its own environment

@@ -326,7 +326,8 @@ them either stalls work or hands back what is yours.
   loads the file into the session), or you find the file by listing names and ask for nothing
   (`orchestrated-seat` § Project standards).
 - **Give the options real trade-offs, including cost; put a recommendation first and label it** (an interactive seat's
-  confirmation recommends nothing: `references/interactive-seat.md` § Adjudicating a decisions file). Options without
+  confirmation recommends nothing: `references/interactive-seat.md` § Adjudicating a decisions file; nor does a seat's
+  MCP-server question, `references/seat-mcp.md`). Options without
   costs make your partner re-derive them.
 - **Batch non-blocking decisions.** One form with several choices is one interruption; five forms is five.
 - **Never use the form to ask whether to proceed, whether the plan is good, or for anything already yours:** it
@@ -446,7 +447,8 @@ moment it starts. It contains:
    seat must wait for CI on GitHub, name `orch-pr-watch <N> --head <sha> --repo <owner>/<repo> --watch --until green
    --max-minutes <n>`: the plain `--watch` never ends on green.
 6. **The seat model**, its effort when the policy has an `effort-tiers` line, its prompt-cache TTL, and the models
-   for its subagents (§ The seat's model, § A seat's prompt-cache TTL), and **where the slice ends**. A stop
+   for its subagents (§ The seat's model, § A seat's prompt-cache TTL), **which MCP servers it needs** when the
+   policy has a `seat-mcp-off` line (`references/seat-mcp.md`), and **where the slice ends**. A stop
    clause triggered by a severity ("a finding rated High") counts a finding the seat declines or re-rates too
    (the seat's rule is `orchestrated-seat` § Escalate): a clause that means only a finding still standing after the
    seat's own ruling says so, since the seat's adjudication is otherwise its own (`orchestrated-seat`'s

@@ -50,6 +50,7 @@ SUBCOMMAND_ROWS = {
     "orch-questions": (["mode"],),
     "orch-resume-pointer": (["set"],),
     "orch-roster": (["me"], ["pr"]),
+    "orch-seat-mcp": (["set"], ["on"], ["clear"], ["show"], ["question"]),
 }
 # The bins whose `--...` options take `paradev_cliargs.nonneg_float`, with those options.
 SECONDS_FLAGS = {

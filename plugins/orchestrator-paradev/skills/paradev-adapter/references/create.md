@@ -128,6 +128,15 @@ partner is asked first. The launcher has no TTL option, so how the seat is creat
   without a yes. A workspace this create made (`alreadyExists: false`) holds no session; leave it for the close-out
   archive and name it to your partner.
 
+**Heavy MCP servers.** When your partner's policy has a `seat-mcp-off` line (the core's `orchestrator` skill,
+`references/seat-mcp.md`), the create is the two-call path above whatever the TTL is, with one more step: at item 4, run
+`orch-seat-mcp set --dir <records> --seat <name> --path <new worktree>` BEFORE the TTL plan (the plan then finds the
+settings file already ignored), then `orch-seat-mcp on <server> --dir <records> --seat <name> --path <new worktree>` for
+each plain server the dispatch names, and ask for each ask-first one as that reference says; item 5's launch follows. A
+refused `set` does not stop the launch: the seat starts every server, as without the line, and your partner is told. A
+stop with no seat runs `orch-seat-mcp clear --dir <records> --seat <name> --path <new worktree>` before the row's
+`orch-roster retire`, which refuses while `mcp-off=` is set. A re-seat in the same worktree needs nothing.
+
 The setting outlasts the seat: the core section says how and when to reset it, and `archive.md` what to run before an
 archive.
 
@@ -191,7 +200,7 @@ with the folder, so a seat in one writes everything it keeps to the records or e
 **Not skipped: the cache TTL.** A session seat takes the 1h TTL like any other. Its create is already two calls, so
 under `decide` the apply goes between item 5 and item 6 (`--dir <records> --seat <name>` with no `--path`: the row
 already names the folder), and under `ask` after item 6 leaves its session standing (the project path's "after step
-5"). `orch-cache-ttl apply` writes its settings file into the session folder and its exclude line into the folder's own
+5"). With a `seat-mcp-off` line, `orch-seat-mcp set --dir <records> --seat <name>` (no `--path`: the row names the folder) goes between items 5 and 6, before that apply, and a stop with no seat runs `clear` before `retire`. `orch-cache-ttl apply` writes its settings file into the session folder and its exclude line into the folder's own
 `.git/info/exclude`; the archive leaves that one file out of what it counts as work (`references/archive.md` § A
 session workspace), and the reset follows the archive as for any seat.
 
