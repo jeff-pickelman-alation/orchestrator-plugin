@@ -13,7 +13,7 @@ yourself.
   so do not wait for it. The line is advisory: act on it at the next boundary, not mid-stretch.
 - **A peer's plugin-update notice maps onto the same outcomes.** `orch-notify update` (the orchestrator that
   installed the update runs it after re-seating onto it, as a session on the previous version has no such command;
-  `--urgency` is what your partner asked for) writes a peer item that `orch-boot` and
+  `--urgency` is `soon` only when your partner asked for it, else the default `convenience`) writes a peer item that `orch-boot` and
   `orch-inbox list` answer with a `->` hint, re-derived from your own install record. `soon` means finish the item you
   are on, then re-seat yourself (with `reseat-self`) or ask your partner to clear you; `convenience` means re-seat at
   your next seam or boundary. The hint says "already runs" when you are current: claim, reply, done. It changes only

@@ -13,6 +13,7 @@ from orchlib import address, inbox, pluginupdate
 
 KIND = "plugin-update"
 URGENCIES = ("soon", "convenience")
+DEFAULT_URGENCY = "convenience"  # a plain "please update" carries no urgency, and the gentler one is the safe guess
 TITLE = "Plugin update notice"
 BELL = "plugin update notice"
 READ_BYTES = 8192
@@ -54,8 +55,8 @@ def header_lines(plugin, marketplace, version, urgency):
 def body(plugin, version, urgency, about_text):
     """The human-readable part: who asked, what to do, and the optional what-changed text."""
     lines = ["Plugin %s %s is installed on this machine (read by the sender's command)." % (plugin, version),
-             "Urgency %s: the sender's human asked for it, and the sender relays that. Your own installed version is "
-             "re-read by your commands: act on what they say." % urgency,
+             "Urgency %s, as the sender set it (`convenience` when its human named none). Your own installed version "
+             "is re-read by your commands: act on what they say." % urgency,
              "Read %s for the outcome per seat." % REFERENCE, ""]
     if about_text:
         lines += ["What changed:", ""]
@@ -113,7 +114,7 @@ def hint(path, plugin_root, env, reconcile=False):
     session's own plugin version cannot be read (the generic peer hint then applies). `reconcile` is an item an earlier
     holder claimed and never marked done. It never raises.
 
-    Any session can write a peer item, so the urgency is the sender's claim that the human asked for it: the line says
+    Any session can write a peer item, so the urgency is the sender's own setting (the human's instruction relayed, or the default): the line says
     so, and it only schedules the re-seat that the receiver's own install record already says is due."""
     try:
         note = parse(path)
@@ -142,8 +143,8 @@ def hint(path, plugin_root, env, reconcile=False):
         differs = ""
         if note["version"] != installed:
             differs = (" (the note says %s; your own read says %s: trust yours)" % (note["version"], installed))
-        return ("  -> plugin %s %s is installed, this session runs %s%s; urgency %s (the sender says your partner "
-                "asked for it; relayed by %s): %s; %s (%s)"
+        return ("  -> plugin %s %s is installed, this session runs %s%s; urgency %s (set by the sender, who may be "
+                "relaying your partner; relayed by %s): %s; %s (%s)"
                 % (note["plugin"], installed, running, differs, note["urgency"], _sender(path),
                    ASK[note["urgency"]], done, REFERENCE))
     except Exception:  # advisory: a failed hint is the generic peer line, never a failed boot or list

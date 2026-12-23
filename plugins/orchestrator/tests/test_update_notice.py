@@ -46,7 +46,9 @@ class Cache(NotifyCase):
                               capture_output=True, text=True, env=self.env, timeout=60)
 
     def update(self, *extra, version="1.1.0", about=True, urgency="soon", dir=None, token=TOKEN):
-        args = ["update", "--dir", dir or self.own, "--token", token, "--urgency", urgency, "--root", self.root]
+        args = ["update", "--dir", dir or self.own, "--token", token, "--root", self.root]
+        if urgency:
+            args += ["--urgency", urgency]
         if about:
             args += ["--about", self.about]
         return self.bin(version, "orch-notify", *(args + list(extra)))
@@ -76,6 +78,13 @@ class Update(Cache):
         self.assertIn("What changed:\n\nThe shared tool needs a restart.\n", text)
         self.assertIn('SendMessage to "a-orch [ref-a]": "%s (plugin update notice from own)"' % path,
                       proc.stdout.splitlines())
+
+    def test_no_urgency_defaults_to_convenience(self):
+        proc = self.update("--to", "a", urgency=None)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        head = self.read(self.item(self.a)).split("\n\n")[0].splitlines()
+        self.assertIn("Urgency: convenience", head)
+        self.assertEqual(updatenote.DEFAULT_URGENCY, "convenience")
 
     def test_no_about_file_writes_a_note_without_a_what_changed_section(self):
         proc = self.update("--to", "a", about=False)

@@ -49,7 +49,7 @@ line to send; the script cannot send, so the orchestrator sends each line. Apart
 folder is that item, and the only message is the doorbell line, sent to the other effort's orchestrator, never to its
 seats (`orchestrator` § Seat ownership; `orch-notify` usage). `--all` goes to every effort that is not closed, other than your own, and skips a folder with no address. Efforts
 outside the records root are not reached; a closed effort is skipped. To tell the others that a plugin update is
-installed, `orch-notify update --urgency soon|convenience` takes the same targets and writes the note itself. Exit 1 means some receiver was skipped, not that
+installed, `orch-notify update [--urgency soon|convenience]` (default `convenience`) takes the same targets and writes the note itself. Exit 1 means some receiver was skipped, not that
 the command failed, so never chain it with `&&`.
 
 **Pick the target.** **[plugin]** When you do not know which effort a finding concerns, `orch-notify match --words

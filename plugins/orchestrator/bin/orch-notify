@@ -23,7 +23,7 @@ Lines after a receiver's row (`send`):
                          data dir's session-state files (--data-dir, which must be a directory, else $CLAUDE_PLUGIN_DATA, else
                          the installed plugin's); best effort: no `check:` line is no proof the name is live. Neither
                          line changes the exit code
-  update --dir <own records> --token <t> --urgency soon|convenience [--about <file>] (--to <domain>... | --all)
+  update --dir <own records> --token <t> [--urgency soon|convenience] [--about <file>] (--to <domain>... | --all)
          [--root <dir>] [--data-dir <dir>]
                                             `send` for a plugin-update notice: the same receivers, delivery, rows,
                                             doorbell lines and exit codes, but the note is written by the command. It
@@ -33,8 +33,8 @@ Lines after a receiver's row (`send`):
                                             doorbell line reads `(plugin update notice from <own>)`. Exit 2 when
                                             the version cannot be read (a checkout, no entry) or the urgency is not
                                             one of `soon` (finish the item you are on, then re-seat) or `convenience`
-                                            (re-seat at your next seam). The urgency is your partner's word: pass what
-                                            they asked for, never a value you chose. The item is a peer item
+                                            (re-seat at your next seam). --urgency defaults to `convenience`: pass `soon`
+                                            only when your partner asked for it. The item is a peer item
                                             (`peer-<own domain>`); a receiver's `orch-boot` and `orch-inbox list` print
                                             a hint that re-derives the version from its own install record
   match --dir <own records> --words <text> [--root <dir>]
@@ -89,7 +89,7 @@ def parser():
     p = sub.add_parser("update")
     p.add_argument("--dir", required=True)
     p.add_argument("--token", required=True)
-    p.add_argument("--urgency", required=True, choices=updatenote.URGENCIES)
+    p.add_argument("--urgency", default=updatenote.DEFAULT_URGENCY, choices=updatenote.URGENCIES)
     p.add_argument("--about")
     p.add_argument("--to", nargs="+")
     p.add_argument("--all", action="store_true")

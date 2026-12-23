@@ -229,8 +229,8 @@ doesn't prompt. The authority for all of this is the Claude Code docs (Plugins: 
 marketplace), not this README's own probing.
 
 With several orchestrators on one machine, the one that installed the update (and has re-seated onto it, since a
-session still on the previous version has no `update` subcommand) runs `orch-notify update --urgency
-soon|convenience --all` to tell the others. The notice is a peer item: each receiver's `orch-boot` and `orch-inbox list`
+session still on the previous version has no `update` subcommand) runs `orch-notify update [--urgency
+soon|convenience] --all` (default `convenience`) to tell the others. The notice is a peer item: each receiver's `orch-boot` and `orch-inbox list`
 print a hint that re-derives the version from the receiver's own install record and maps `soon` (finish the item you are
 on, then re-seat) or `convenience` (re-seat at your next seam) onto its re-seat decision.
 
