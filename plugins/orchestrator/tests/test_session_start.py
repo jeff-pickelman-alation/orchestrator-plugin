@@ -1253,7 +1253,8 @@ class SubprocessTests(DispatcherCase):
         argv[-1] = planted
         env = {"PATH": os.environ["PATH"], "CLAUDE_PLUGIN_DATA": self.data, "CLAUDE_CODE_SESSION_ID": sid}
         env.update(extra_env or {})
-        subprocess.run(argv, input="{}", capture_output=True, text=True, env=env, timeout=30)
+        # the text holds `kill`, which the kill guard's gate needs before it starts python
+        subprocess.run(argv, input='{"tool_input":{"command":"kill"}}', capture_output=True, text=True, env=env, timeout=30)
         return os.path.exists(sentinel)
 
     def test_rb_address_naming_the_session_turns_no_gated_hook_on_but_the_boot_marker_does(self):

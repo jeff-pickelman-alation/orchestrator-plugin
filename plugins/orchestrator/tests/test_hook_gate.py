@@ -496,6 +496,143 @@ class HandOverHoldTests(GateCase):
         self.each(go)
 
 
+class KillModeTests(GateCase):
+    """`gate.sh kill`: the kill guard's gate. It starts python only in a marked session, and only for a call whose text holds
+    `kill` or `pgrep`; it never runs on a guess, and the script's exit status is its own."""
+    HIT = '{"tool_input":{"command":"pkill -f x"}}'
+    MISS = '{"tool_input":{"command":"ls -la"}}'
+
+    def test_marked_with_the_word_runs_script_and_gets_stdin(self):
+        self.mark()
+
+        def go(shell):
+            proc = self.run_gate(shell, CORE_GATE, "kill", self.script, env=self.env(), stdin=self.HIT)
+            self.assertEqual((proc.returncode, proc.stdout.strip()), (0, "ran"))
+            with open(self.sentinel) as fh:
+                self.assertEqual(fh.read(), self.HIT)
+        self.each(go)
+
+    def test_a_call_without_the_words_starts_no_python(self):
+        self.mark()
+
+        def go(shell):
+            proc = self.run_gate(shell, CORE_GATE, "kill", self.script, env=self.env(), stdin=self.MISS)
+            self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+            self.assertFalse(self.ran())
+        self.each(go)
+
+    def test_pgrep_alone_runs_script(self):
+        self.mark()
+
+        def go(shell):
+            self.run_gate(shell, CORE_GATE, "kill", self.script, env=self.env(), stdin='{"c":"kill $(pgrep x)"}')
+            self.assertTrue(self.ran())
+        self.each(go)
+
+    def test_unmarked_session_is_untouched(self):
+        def go(shell):
+            proc = self.run_gate(shell, CORE_GATE, "kill", self.script, env=self.env(), stdin=self.HIT)
+            self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+            self.assertFalse(self.ran())
+        self.each(go)
+
+    def test_another_sessions_marker_does_not_run(self):
+        self.mark("99999999-2222-3333-4444-555555555555")
+
+        def go(shell):
+            self.run_gate(shell, CORE_GATE, "kill", self.script, env=self.env(), stdin=self.HIT)
+            self.assertFalse(self.ran())
+        self.each(go)
+
+    def test_no_guess_without_ids(self):
+        # Unlike `marked`, a session the gate cannot name is not guarded: a plain session must stay untouched.
+        self.mark()
+        for env in ({}, {"CLAUDE_PLUGIN_DATA": self.data}, {"CLAUDE_CODE_SESSION_ID": SID},
+                    self.env(CLAUDE_CODE_SESSION_ID="bad/id"), self.env(CLAUDE_CODE_SESSION_ID="a" * 65)):
+            def go(shell, env=env):
+                proc = self.run_gate(shell, CORE_GATE, "kill", self.script, env=env, stdin=self.HIT)
+                self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+                self.assertFalse(self.ran())
+            self.each(go)
+
+    def test_the_scripts_refusal_status_passes_through(self):
+        self.mark()
+        refuse = os.path.join(self.tmp, "refuse.py")
+        with open(refuse, "w") as fh:
+            fh.write("import sys\nsys.stderr.write('no\\n')\nsys.exit(2)\n")
+
+        def go(shell):
+            proc = self.run_gate(shell, CORE_GATE, "kill", refuse, env=self.env(), stdin=self.HIT)
+            self.assertEqual((proc.returncode, proc.stderr), (2, "no\n"))
+        self.each(go)
+
+    def test_the_text_reaches_the_script_byte_for_byte(self):
+        # a backslash escape, a printf conversion and a trailing blank survive: `echo` would turn `\\n` into a newline under dash
+        self.mark()
+        text = '{"tool_input":{"command":"cd /x\\npkill %s \\\\ \\t -f x "}}'
+
+        def go(shell):
+            self.run_gate(shell, CORE_GATE, "kill", self.script, env=self.env(), stdin=text)
+            with open(self.sentinel) as fh:
+                self.assertEqual(fh.read(), text)
+        self.each(go)
+
+    def test_a_large_payload_reaches_the_script(self):
+        self.mark()
+        text = '{"tool_input":{"command":"pkill x"},"pad":"' + "a" * (200 * 1024) + '"}'
+
+        def go(shell):
+            self.run_gate(shell, CORE_GATE, "kill", self.script, env=self.env(), stdin=text)
+            with open(self.sentinel) as fh:
+                self.assertEqual(len(fh.read()), len(text))
+        self.each(go)
+
+    def test_a_missing_script_never_blocks(self):
+        # python's own status for a script it cannot open is 2, the refusal's
+        self.mark()
+
+        def go(shell):
+            proc = self.run_gate(shell, CORE_GATE, "kill", os.path.join(self.tmp, "gone.py"), env=self.env(), stdin=self.HIT)
+            self.assertEqual(proc.returncode, 0)
+        self.each(go)
+
+    def test_an_unreadable_script_never_blocks(self):
+        # python's status for a script it cannot read is 2 too
+        self.mark()
+        locked = os.path.join(self.tmp, "locked.py")
+        with open(locked, "w") as fh:
+            fh.write(PLANTED)
+        os.chmod(locked, 0)
+        if os.access(locked, os.R_OK):
+            return  # root reads a mode 0 file: nothing to test here (a skip would move CI's expected skip count)
+
+        def go(shell):
+            proc = self.run_gate(shell, CORE_GATE, "kill", locked, env=self.env(), stdin=self.HIT)
+            self.assertEqual(proc.returncode, 0)
+        self.each(go)
+
+    def test_a_script_that_fails_with_another_status_never_blocks(self):
+        self.mark()
+        for code in (1, 3, 126):
+            crash = os.path.join(self.tmp, "crash%d.py" % code)
+            with open(crash, "w") as fh:
+                fh.write("import sys\nsys.exit(%d)\n" % code)
+
+            def go(shell, crash=crash):
+                proc = self.run_gate(shell, CORE_GATE, "kill", crash, env=self.env(), stdin=self.HIT)
+                self.assertEqual(proc.returncode, 0)
+            self.each(go)
+
+    def test_empty_stdin_starts_no_python(self):
+        self.mark()
+
+        def go(shell):
+            proc = self.run_gate(shell, CORE_GATE, "kill", self.script, env=self.env(), stdin="")
+            self.assertEqual(proc.returncode, 0)
+            self.assertFalse(self.ran())
+        self.each(go)
+
+
 class ParadevGateTests(GateCase):
     def layout(self, core_name, paradev_name, mark=True, core_exists=True):
         base = os.path.join(self.tmp, "plugins", "data")

@@ -44,6 +44,7 @@ EXPECTED_ENTRIES = {
     ("orchestrator", "PostToolUse", "Bash"): [_gated("banner", "banner.py", 5)],
     ("orchestrator", "PostToolUseFailure", "Bash"): [_gated("banner", "banner.py", 5)],
     ("orchestrator", "PreToolUse", "AskUserQuestion"): [_gated("marked", "question_form.py", 15)],
+    ("orchestrator", "PreToolUse", "Bash"): [_gated("kill", "kill_guard.py", 10)],
     ("orchestrator", "PreCompact", "auto"): [{"type": "command", "command": "sh", "args": [GATE, "block"],
                                               "timeout": 5}],
     ("orchestrator", "SessionStart", None): [{"type": "command", "command": "python3",

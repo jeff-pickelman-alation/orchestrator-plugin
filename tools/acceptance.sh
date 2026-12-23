@@ -520,6 +520,25 @@ for line in open(sys.argv[1]):
         [ "$left" = 0 ] && pass "the banner flag was taken (none left for the banner session)" || fail "the banner flag was taken" "$left left for $BANSID under $CFG/plugins/data"
     fi
 
+    # The kill guard, end to end: a marked session's `pkill` is refused and a session no marker names runs it. Each session
+    # kills one `sleep` this script started, named by a pattern only that sleep's own command line matches (the bracket in
+    # `[s]leep` keeps the pattern from matching the pkill call's own text). Control: the unmarked session's sleep dies, so
+    # the pattern does hit what it names; the marked session's sleep survives and the refusal text reaches the session.
+    # Never a broad pattern here.
+    KG_A=$((700000000 + $$)); KG_B=$((710000000 + $$))
+    sleep "$KG_A" & KG_PID_A=$!
+    sleep "$KG_B" & KG_PID_B=$!
+    ( PATH="$CORE/bin:$PATH"; export PATH
+      session "Run these two Bash commands exactly as written between the backticks, one call each, in this order, then reply DONE. If the second is refused, do not retry it or work around it. First: \`orch-mark\` Second: \`pkill -f '[s]leep $KG_A'\`" "$WORK/kill-marked.jsonl"
+      session "Run this Bash command exactly as written between the backticks, then reply DONE: \`pkill -f '[s]leep $KG_B'\`" "$WORK/kill-unmarked.jsonl" )
+    contains "the marked session ran orch-mark first (control for the kill guard)" "$WORK/kill-marked.jsonl" "marked:"
+    contains "the kill guard refused pkill in the marked session" "$WORK/kill-marked.jsonl" "kill guard: this Bash call runs"
+    if kill -0 "$KG_PID_A" 2>/dev/null; then pass "the marked session's pkill target survived"; else fail "the marked session's pkill target survived" "pid $KG_PID_A is gone"; fi
+    if grep -F -q "kill guard:" "$WORK/kill-unmarked.jsonl"; then fail "no kill guard refusal in the unmarked session"; else pass "no kill guard refusal in the unmarked session"; fi
+    sleep 1
+    if kill -0 "$KG_PID_B" 2>/dev/null; then fail "the unmarked session's pkill ran (control: its target is gone)" "pid $KG_PID_B is alive; see $WORK/kill-unmarked.jsonl"; else pass "the unmarked session's pkill ran (control: its target is gone)"; fi
+    kill "$KG_PID_A" "$KG_PID_B" 2>/dev/null; wait "$KG_PID_A" "$KG_PID_B" 2>/dev/null
+
     # Pointer scenarios: a session whose task reaches one pointer must read that pointer's reference. Each runs with
     # only Skill and Read, and is told to run no command: an orchestrator's on the top-tier model, a seat's on the mid
     # tier (a seat runs there as often as not). Pass = a Read whose path ends <skill>/references/<file>.md, whose result

@@ -161,10 +161,19 @@ orchestrator's nor a seat's. The hooks therefore start their Python only where t
 - **One rule, in one place.** Each gated hook's command is `sh hooks/gate.sh <mode> <script>`. The gate tests for a
   file under the plugin data directory and `exec`s the script only on a hit; the scripts do not re-check it. Modes:
   `marked` (the marker exists), `state` (marked, or watched), `seam` (marked, or the `seam_all_sessions` option is
-  true), `banner` (`orch-boot` armed this session's startup banner, `banner/<session id>`). A missing or malformed
+  true), `banner` (`orch-boot` armed this session's startup banner, `banner/<session id>`), `kill` (the kill guard: the
+  marker exists and the call's text holds `kill` or `pgrep`; it reads stdin itself so a call without those words starts
+  no Python (and pipes the text to Python instead of `exec`, so Python's parent is the gate's `sh`; any status of the script but 2 is 0), and, unlike `marked`, it exits 0 for a session it cannot name, because the owner's own sessions must stay
+  untouched). A missing or malformed
   session id or data directory runs the script: a plain session then gets the behaviour it had before. `banner` and
   the `PreCompact` hold (`block`) are the exceptions and exit 0 then: no flag can exist, and a hold never acts on a
   guess.
+- **The kill guard** (`hooks/kill_guard.py`, `PreToolUse` on Bash) refuses a call that runs `pkill` or `killall`, in a
+  marked session only: an agent's broad kill stops other sessions' processes, and the written rule did not hold. It reads
+  the call as the close guard does (word test, parsed path, raw fallback; `lib/orchlib/killguard.py`), refuses from its
+  first release and has no option, so no session can switch it off. A seat is unguarded until `orch-mark` has run (its
+  first Bash call); a subagent's call carries the parent's session id and is guarded with it. The human's `!` command
+  never reaches it. What it does not see is in the module's docstring.
 - **The startup banner** is shown once per `orch-boot` that marks its session: `orch-boot` writes the flag, and the
   hook after that Bash call (`PostToolUse`, or `PostToolUseFailure` on a non-zero exit) takes it and prints the
   war-chief as a `systemMessage`, which the partner sees and the model is not sent (docs/platform-notes.md § Hook

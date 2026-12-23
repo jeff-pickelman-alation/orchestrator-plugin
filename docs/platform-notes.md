@@ -461,6 +461,22 @@ What the close guard hook (`orchestrator-paradev/hooks/close_guard.py`) rests on
   - The word test sent 18.7 % of 87,424 Bash calls in one machine's transcripts (16,320) to the parser, 1,060 of them with a
     destructive pair and 62 read raw; the detector raised on none. A count only: no transcript text is kept.
 
+## Kill guard hook (read, and probed by `tools/acceptance.sh`)
+
+What the kill guard hook (`orchestrator/hooks/kill_guard.py`, started by `hooks/gate.sh kill`) rests on.
+
+- **Exit 2 on a PreToolUse Bash hook refuses the call and its stderr reaches the model**, the same fact the close guard
+  and the Nx wait hook rest on (§ Close guard hook, § Nx wait hook). A `!` command typed at the prompt never reaches
+  PreToolUse (§ Close guard hook), so it is the human's way round.
+- **A subagent's Bash call reaches PreToolUse with the parent's `session_id`** (§ Close guard hook, probed 2026-12-08 on
+  2.1.339), so the marker `active/<session id>` guards a subagent with no rule of its own.
+- **A seat is guarded from its `orch-mark`**, not from its session start: the marker is written by the seat's own first
+  `orch-mark` call (or the start-time recognition `docs/design.md` § Which sessions the hooks act in names), and the call
+  that runs `orch-mark` is itself unguarded. A call before that, and a session with no marker, runs as before.
+- **The gate's text test reads the JSON text of the payload**, which holds a command verbatim except where the harness
+  escapes a character (`\uXXXX`): a program name spelled with such an escape inside the payload is not seen (not observed;
+  the harness has no reason to write one).
+
 ## Close guard facts (probed)
 
 What the archive guard's launch route (`closeguard._archive_launched`, `CREATE_GAP_MS`) rests on. Probed on Paradev CLI

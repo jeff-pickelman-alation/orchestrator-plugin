@@ -252,8 +252,9 @@ in an editor or viewer for your partner unless they ask.
   process, not that its code failed. When you killed a run of your own, report its status as your kill, not as a
   failure. **Stop only a process you started, by its pid or task id; never `pkill -f` or `killall` on a command line
   other sessions share** (a unit suite's): it kills their runs too. If nothing in the command line is unique to your run, do not
-  `pkill -f` at all; stop a background task by its harness task id. Otherwise match on something only the target
-  carries, and read the lane's probe afterwards.
+  `pkill -f` at all; stop a background task by its harness task id. The plugin's kill guard refuses a plain `pkill` or
+  `killall` call in a marked session, so stop your own process by the pid you recorded when you started it; the rule
+  holds where the guard does not see the call.
 - **When a name doesn't resolve, report that it didn't resolve.** Don't supply a mechanism for it: an invented
   explanation gets copied into durable documents as measured fact.
 - **Before blaming a flaky test on your change, establish what else is loading the machine.** Sibling worktrees share
