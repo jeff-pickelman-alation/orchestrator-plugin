@@ -77,6 +77,9 @@ STUB = textwrap.dedent(r'''
         wid = opt("--workspace")
         print(json.dumps({"sessions": [dict(v, terminalId=k) for k, v in st["terminals"].items()
                                        if v.get("workspace", wid) == wid]}))
+        if st.get("read") and "late" in st:  # the archive's listing after its screen read is the last fact it judges
+            st.update(st.pop("late"))
+            save(st)
     elif op == "panes list":
         panes = [{"id": p["id"], "kind": p.get("kind", "terminal"), "terminalId": p.get("terminalId")} for p in st["panes"]]
         print(json.dumps({"activeTabId": None, "tabs": [{"id": "tab-1", "panes": panes}], "sidebar": {"tabs": []}}))
@@ -122,9 +125,11 @@ STUB = textwrap.dedent(r'''
             print(json.dumps([c for c in st.get("chats", []) if c.get("workspace", wid) == wid]))
     elif op == "terminals read":
         print(json.dumps({"text": st.get("screens", {}).get(opt("--terminal"), "")}))
-        if "late" in st:
-            st.update(st.pop("late"))
-            save(st)
+        stamp = st.pop("restarted", None)  # the first touch after a host restart stamps the terminal again
+        if stamp:
+            st["terminals"][opt("--terminal")]["createdAt"] = stamp
+        st["read"] = True
+        save(st)
     else:
         sys.stderr.write("stub: unexpected call %r\n" % args)
         sys.exit(99)
@@ -1067,13 +1072,19 @@ class LaunchArchiveTests(CloseCase):
 
 
 # The setup route: stubs for the process probe. `ps` prints the state's `ps` rows and a row for its caller (orch-close
-# itself, the own-pid control); `lsof` answers the cwd and tty-holder questions from the state's `lsof` map.
+# itself, the own-pid control), and for `args=` the pids of the state's `daemons` as pty daemons; `lsof` answers the cwd
+# and tty-holder questions from the state's `lsof` map.
 PS_STUB = textwrap.dedent(r"""
     #!/usr/bin/env python3
-    import json, os
+    import json, os, sys
     with open(os.path.join(os.environ["STUB_DIR"], "state.json")) as fh:
         st = json.load(fh)
     own = os.getppid()
+    if sys.argv[-1] == "pid=,args=":
+        print("%5d python3 orch-close" % own)
+        for pid in st.get("daemons", []):
+            print("%5d /App/MacOS/App /App/dist/main/pty-daemon.js --socket=/tmp/s" % pid)
+        sys.exit(0)
     print("%5d     1 %5d %5d S+   ttys001    0:00.30 Mon Dec 21 21:00:00 2026     /usr/bin/python3" % (own, own, own))
     for row in st.get("ps", []):
         print(row)
@@ -1123,6 +1134,7 @@ class SetupArchiveTests(CloseCase):
         self.state["lsof"] = {"-b -w -a -p %d -d cwd -Fn" % pid: "p%d\nfcwd\nn%s\n" % (pid, self.trees[WS_SEAT]),
                               "-w -t /dev/ttys045": "%d\n" % pid}
         self.state["screens"] = {T_SETUP: SETUP_SCREEN}
+        self.state["daemons"] = [900]
         self.save_state()
         self.core("orch-roster", "--dir", self.dir, "set", "seat-x", "setup_terminal=" + T_SETUP)
 
@@ -1175,11 +1187,52 @@ class SetupArchiveTests(CloseCase):
         self.assertIn("the setup terminal %s was not closed: " % T_SETUP, proc.stderr)
         self.assertIn(word, proc.stderr)
         self.assertIn("run orch-close --archive %s again" % WS_SEAT, proc.stderr)
+        self.assertIn("leave the roster row as it is", proc.stderr)
         self.assertEqual(self.mutating(), [])
         self.assertNoTraceback(proc)
 
     def terminals(self, **more):
         return dict(self.state["terminals"], **more)
+
+    def test_a_host_restarted_since_the_create_moves_the_stamp_and_the_archive_still_runs(self):
+        """The dry run's own screen read moves `createdAt`; the real run then reads the moved value."""
+        self.state["restarted"] = SETUP_CREATED_MS + 4429166
+        self.save_state()
+        dry = self.close("--archive", WS_SEAT, "--dry-run")
+        self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
+        self.assertEqual(self.load_state()["terminals"][T_SETUP]["createdAt"], SETUP_CREATED_MS + 4429166)
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("archived: %s" % WS_SEAT, proc.stdout.splitlines())
+
+    def test_the_real_runs_own_read_may_move_the_stamp(self):
+        self.state["restarted"] = SETUP_CREATED_MS + 4429166
+        self.save_state()
+        proc = self.close("--archive", WS_SEAT)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("closed: %s (terminal close)" % T_SETUP, proc.stdout.splitlines())
+
+    def test_a_shell_started_again_under_the_id_is_refused(self):
+        self.state["terminals"][T_SETUP]["createdAt"] = SETUP_CREATED_MS + 4429166
+        self.state["ps"] = [self.state["ps"][0].replace("20:09:26", "21:23:15")]
+        self.save_state()
+        self.assertRefused(self.close("--archive", WS_SEAT), "so its shell was started again, or the create started it")
+
+    def test_the_creates_shell_beside_a_newer_one_under_a_second_daemon_is_refused(self):
+        self.state["terminals"][T_SETUP]["createdAt"] = SETUP_CREATED_MS + 4429166
+        self.state["ps"].append("99999   901 99999 99999 Ss+  ttys046    0:00.12 Mon Dec 21 20:40:00 2026     /bin/zsh")
+        self.state["daemons"] = [900, 901]
+        self.save_state()
+        self.assertRefused(self.close("--archive", WS_SEAT), "2 pty daemons run (900, 901)")
+
+    def test_the_last_look_checks_the_daemon_once_the_stamp_moved(self):
+        self.state["terminals"][T_SETUP]["createdAt"] = SETUP_CREATED_MS + 4429166
+        self.late("2 pty daemons run (900, 901)", daemons=[900, 901])
+
+    def test_a_daemon_replaced_before_the_last_look_stops_the_close(self):
+        self.state["terminals"][T_SETUP]["createdAt"] = SETUP_CREATED_MS + 4429166
+        self.late("the pty daemon changed", daemons=[901],
+                  ps=[self.state["ps"][0].replace("   900 ", "   901 ")])
 
     def test_a_setup_terminal_someone_opened_after_the_judgement_is_not_closed(self):
         shown = dict(self.state["terminals"][T_SETUP], attached=True)

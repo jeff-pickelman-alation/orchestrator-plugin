@@ -926,6 +926,11 @@ class SetupShellTests(SeatReseatCase):
         with open(os.path.join(self.stub, "count-ps")) as fh:
             self.assertEqual(fh.read(), "2")
 
+    def test_a_stamp_the_host_moved_still_refuses(self):
+        """The seat's own terminal is live here, so the shell the create started does not prove itself the setup one's."""
+        self.world(sessions=[session(PRED), dict(session(SETUP, title="zsh"), createdAt=(BORN + 3600) * 1000)])
+        self.refused("0 session-leading processes on a tty started within 5 s of the terminal")
+
     def test_a_claude_session_in_the_setup_shell_refuses(self):
         self.ps("ps.txt", ps_row(999904, self.shell, "ttys901", "claude", stat="S+"))
         self.refused("0 session-leading processes")

@@ -519,7 +519,7 @@ throwaway project with a setup script (one that ends in 3 s, one that runs 15 mi
   by the script's output and the same prompt again.
 - **The terminal id cannot be read off the shell.** `ps -E` shows no environment for `/bin/zsh`, `/bin/sh` or
   `/bin/sleep` (macOS hides it for platform binaries), and the terminal listing has no pid, so the shell is found by
-  host facts: its start second against the terminal's `createdAt` and its working folder against the worktree. The
+  host facts: its start second against the workspace's `createdAt` and its working folder against the worktree. The
   seat's own shell starts in the same second with the same folder, so the two are told apart only once the seat's
   terminal is closed.
 - **`attached` says whether something has the terminal on screen; a pane does not.** A `terminals attach` running in
@@ -527,6 +527,36 @@ throwaway project with a setup script (one that ends in 3 s, one that runs 15 mi
   pane in the workspace. Opening the workspace in the app made a tab for each terminal, the setup terminal's included,
   and `attached` was `true` only for the terminal of the active tab. So a pane showing the setup terminal is the app's
   own doing, and `attached: false` is the sign that nobody is looking at it.
+
+### A terminal's `createdAt` moves, and its id can get another shell (CLI and app 2.0.22, macOS, 2026-12-22)
+
+Why the archive's setup route matches a setup terminal by its shell's start against the workspace's `createdAt`, and asks
+for the pty daemon as the shell's parent once the terminal's own value moved. The re-seat fence does neither: the seat's
+own terminal is live there, so a moved value refuses and `--ignore-terminal` is for after a look.
+
+- **What moves it (read in the app's host code).** The host keeps its terminals in memory; a restart of the host starts
+  that list empty, and a lost connection to the pty daemon clears it, while the daemon keeps the shells. The first
+  `terminals read`, `terminals send`, `terminals attach` or tab that touches a terminal missing from the list registers it
+  again and sets its `createdAt` to that moment, in the host's database too. Until then `terminals list` shows the old
+  value. So the screen read of an `orch-close --archive --dry-run` can itself move the value the next run reads.
+- **The same shell under a moved value is not reproduced live** (that needs the host alone to restart). One machine's host
+  log and database agree with the source: of 47 terminals the host had registered again, none was still listed within 5 s
+  of its workspace; 77 it never had were.
+- **What does not move it** while the host has the terminal in memory: 20 s of nothing, `terminals read`, `terminals
+  attach` (started and ended), `panes new-tab`. The shell's pid and start stayed the same throughout.
+- **The same id can get a new shell.** When a tab attaches to a terminal whose shell the daemon no longer has, the host
+  starts a new shell under the same id, in the worktree, and logs `respawning lost session` (51 times in the same log). Seen
+  live after a restart of the Mac: a setup terminal was listed under its old id with a new `createdAt` and a shell started
+  in that second, under a new daemon. So neither the id nor a moved `createdAt` says which shell it is.
+- **An idle shell ends with its pty:** `zsh`, `bash` and `sh` at a prompt each exited when the pty's master side closed.
+- **One daemon holds one live session per id, in its records** (read in the daemon's code). So an old idle shell beside a
+  newer one under its id needs a second daemon that still holds the old pty. It is not quite so of the processes: a close
+  frees the id at once, while the old shell is still being ended (about 6 s at most). Harmless to the guard, since only an
+  idle shell can be its match, and that one ends as its pty closes.
+- **How the daemon is found:** `ps` `comm` shows only the app's binary, so it is matched on `pty-daemon.js` in the
+  arguments. One ran on the machine, the parent of 33 of the 34 tty session leaders.
+- **An app update can hand the terminals to a new daemon** (read in the code). The shells then keep another parent than
+  the running daemon, so a moved value refuses. Inferred, not probed.
 
 ## GitHub reads (probed)
 

@@ -252,7 +252,8 @@ class SetupFacts(object):
     from the host listing; `others`: "" when the strict search found this folder and no other naming the terminal,
     else why; `first` / `second`: the two `shellprocs.Sample`s, at least `SETUP_SAMPLE_GAP` apart, and `screen`: the
     terminal's screen text read after the second, all three PENDING until the judge asks for them (they are taken
-    last, right before the close)."""
+    last, right before the close). `listing` and `attached` are read again after the screen, since that read can move the
+    terminal's `createdAt`."""
 
     def __init__(self, listing=None, attached=None, created=None, worktree=None, others=None, first=PENDING,
                  second=PENDING, screen=PENDING):
@@ -603,6 +604,7 @@ def _archive_launched(wid, entry, owned_, live):
 # command into at the create (`references/create.md` step 5 records its id). Two process samples this far apart, at
 # least: a command run between them moves the shell's CPU time or its pid.
 SETUP_SAMPLE_GAP = 1.0
+KEEP_ROW = "nothing was archived, so leave the roster row as it is"  # a retire chained after a refusal marks it archived
 
 
 def setup_terminal_of(owned_, wid, terminals):
@@ -639,6 +641,35 @@ def attached_reason(value):
     return None if value is False else "the listing shows it attached (%s): someone has it on screen" % json.dumps(value)
 
 
+def stamp_moved(facts, listed):
+    """True when the host lists the setup terminal as created (`listed`) after its workspace's create could have made it."""
+    return listed - facts.created > CREATE_GAP_MS
+
+
+def setup_shell_of(sample, facts, listed):
+    """(the idle shell the create started, None) from one sample, else (None, why not). It is matched by its own start
+    against the workspace's `createdAt`. Once the terminal's own stamp `listed` moved, the id may hold a newer shell, so
+    the match must also be the child of the one pty daemon (`shellprocs.daemon_reason`)."""
+    shell, why = shellprocs.idle_reason(sample, facts.created, CREATE_GAP_MS, facts.worktree, "its workspace's create")
+    if not stamp_moved(facts, listed):
+        return shell, why
+    if shell is not None:
+        why = shellprocs.daemon_reason(sample, shell)
+        return (None, why) if why else (shell, None)
+    if sample is not None and sample.procs and not shellprocs.pool(sample.procs, facts.created, CREATE_GAP_MS):
+        why += ("; the host lists the terminal as created %.1f s after the workspace, so its shell was started again, or the "
+                "create started it more than %d s after the workspace" % (
+                    (listed - facts.created) / 1000.0, CREATE_GAP_MS // 1000))
+    return None, why
+
+
+def same_setup_shell(first, second, facts, listed):
+    """None when two reads of `setup_shell_of` name the same idle shell, under the same daemon once the stamp moved."""
+    if stamp_moved(facts, listed) and first.ppid != second.ppid:
+        return "the pty daemon changed between the two samples (process %d then %d)" % (first.ppid, second.ppid)
+    return shellprocs.same_idle(first, second)
+
+
 def _setup_rule(tid, wid, owned_, live):
     """None when the archive of `wid` may close its setup terminal `tid`, PENDING when every fact but the samples and
     the screen allows (they are taken last, right before the close), else why not. Every fact is the host's or the
@@ -663,10 +694,12 @@ def _setup_rule(tid, wid, owned_, live):
         return "the terminal listing does not show it live"
     if facts.created is None:
         return "the createdAt of workspace %s could not be read" % wid
-    gap = entry["created"] - facts.created
-    if abs(gap) > CREATE_GAP_MS:
-        return "it was started %.1f s %s the workspace was created (bound %d s), so the create did not start it" % (
-            abs(gap) / 1000.0, "after" if gap > 0 else "before", CREATE_GAP_MS // 1000)
+    # A stamp later than the create decides nothing alone: a restarted host stamps a running terminal again
+    # (`setup_shell_of`).
+    early = facts.created - entry["created"]
+    if early > CREATE_GAP_MS:
+        return "the host lists it as created %.1f s before the workspace was created (bound %d s)" % (
+            early / 1000.0, CREATE_GAP_MS // 1000)
     why = attached_reason((facts.attached or {}).get(tid))
     if why:
         return why
@@ -680,16 +713,13 @@ def _setup_rule(tid, wid, owned_, live):
         return PENDING
     shells = []
     for name, sample in (("first", facts.first), ("second", facts.second)):
-        shell, why = shellprocs.idle_reason(sample, entry["created"], CREATE_GAP_MS, facts.worktree)
+        shell, why = setup_shell_of(sample, facts, entry["created"])
         if why:
             return "the %s process sample: %s" % (name, why)
         shells.append(shell)
     if facts.first.at is None or facts.second.at is None or facts.second.at - facts.first.at < SETUP_SAMPLE_GAP:
         return "the two process samples were not %.0f s apart" % SETUP_SAMPLE_GAP
-    why = shellprocs.same_idle(shells[0], shells[1])
-    if why:
-        return why
-    return setup_screen_reason(facts.screen)
+    return same_setup_shell(shells[0], shells[1], facts, entry["created"]) or setup_screen_reason(facts.screen)
 
 
 def _archive_setup(wid, tid, tag, owned_, live):
@@ -702,7 +732,8 @@ def _archive_setup(wid, tid, tag, owned_, live):
         return Verdict(False, "the setup terminal %s is not sampled yet" % tid, pending="setup_idle")
     if why:
         return Verdict(False, "terminal %s (%s) is live in workspace %s and is the setup terminal a create recorded, "
-                              "but the archive does not close it: %s; your partner's to close" % (tid, title, wid, why),
+                              "but the archive does not close it: %s; your partner's to close; %s"
+                       % (tid, title, wid, why, KEEP_ROW),
                        partner=[terminal_cmd(wid, tid)])
     return Verdict(True, "workspace %s carries tag %s, is on a roster row and its worktree is clean; its one live "
                          "terminal %s is the setup terminal a create recorded, idle at its prompt with nothing running: "

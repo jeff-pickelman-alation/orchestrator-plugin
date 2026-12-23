@@ -170,6 +170,25 @@ class IdleTests(unittest.TestCase):
         self.refused("not held by the shell 55090", sample(holders=set()))
 
 
+class DaemonTests(unittest.TestCase):
+    """`daemon_reason`: the shell is the child of the one pty daemon, and anything else refuses, saying what was found."""
+
+    def why(self, daemons, shell=SHELL):
+        return shellprocs.daemon_reason(shellprocs.Sample(daemons=daemons), shellprocs.parse_ps(shell)[0][0])
+
+    def test_the_child_of_the_one_daemon_passes(self):
+        self.assertIsNone(self.why([79262]))
+
+    def test_none_several_or_unread_refuse(self):
+        self.assertIn("0 pty daemons run (none)", self.why([]))
+        self.assertIn("2 pty daemons run (79262, 80000)", self.why([79262, 80000]))
+        self.assertIn("could not be read", self.why(None))
+
+    def test_another_parent_refuses(self):
+        self.assertIn("the parent of the shell 55090 is process 79262, not the pty daemon 80000", self.why([80000]))
+        self.assertIn("is process 1, not the pty daemon", self.why([80000], SHELL.replace("79262", "    1", 1)))
+
+
 class SameIdleTests(unittest.TestCase):
 
     def shell(self, row=SHELL):
@@ -219,6 +238,38 @@ class TakeTests(unittest.TestCase):
         self.assertEqual((s.cwd, s.holders, s.own_seen, s.unparsed), ("/wt/probe", {55090}, True, 0))
         self.assertIsNotNone(s.at)
         self.assertIsNone(shellprocs.idle_reason(s, CREATED, GAP, "/wt/probe")[1])
+
+    def daemons(self, *rows, code=0):
+        return self.read_daemons("\n".join(("    1 /sbin/launchd", " 4242 python3 orch-close --archive w") + rows) + "\n", code)
+
+    def read_daemons(self, table, code=0, ps=None):
+        outputs = self.outputs() if ps is None else self.outputs(ps=(0, ps))
+        outputs[tuple(shellprocs.ARGS_CMD)] = (code, table)
+        return shellprocs.take(FakeCall(outputs), CREATED, GAP, own_pid=OWN, proc_dir="/nonexistent-proc",
+                               daemons=True).daemons
+
+    def test_the_daemons_are_matched_on_the_script_in_their_arguments(self):
+        daemon = "/A B/App.app/Contents/MacOS/App /A B/App.app/app.asar/dist/main/pty-daemon.js --socket=/tmp/s"
+        self.assertEqual(self.daemons("79262 " + daemon, "80000 node x/pty-daemon.js"), [79262, 80000])
+        self.assertEqual(self.daemons("79262 node not-pty-daemon.js", "80000 vi pty-daemon.jsx", "80001 (App)"), [])
+
+    def test_a_shell_or_claude_that_only_mentions_the_script_is_no_daemon_and_anything_else_is_counted(self):
+        def row(pid, comm):
+            return SHELL.replace("55090", str(pid)).replace("ttys045", "??     ").replace("20:09:26", "12:00:00").replace(
+                "/bin/zsh", comm)
+        ps = ps_text(SHELL, row(60001, "/bin/zsh"), row(60002, "claude"), row(60003, "/usr/bin/python3"))
+        rows = ["%d x -c node pty-daemon.js" % pid for pid in (60001, 60002, 60003, 60004)]
+        table = "\n".join([" 4242 python3 orch-close --archive w"] + rows) + "\n"
+        # 60003 names it too, and 60004 is in no first table: a daemon left out could hide the one with the newer shell
+        self.assertEqual(self.read_daemons(table, ps=ps), [60003, 60004])
+
+    def test_a_daemon_table_that_failed_or_is_not_whole_is_unread(self):
+        self.assertIsNone(self.daemons(code=1))
+        self.assertIsNone(self.daemons("garbage"))
+        self.assertIsNone(self.read_daemons("    1 /sbin/launchd\n"))
+
+    def test_the_daemons_are_read_only_when_asked(self):
+        self.assertIsNone(self.take(FakeCall(self.outputs())).daemons)  # FakeCall raises on a call it does not know
 
     def test_a_failed_ps_is_an_error_sample(self):
         s = self.take(FakeCall(self.outputs(ps=(1, ""))))

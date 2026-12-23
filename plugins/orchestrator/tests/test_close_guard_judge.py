@@ -807,7 +807,7 @@ def setup_ps(*extra):
 
 
 def setup_sample(at, *extra, **over):
-    base = dict(procs=setup_ps(*extra), own_seen=True, cwd="/p/ws-seat", holders={55090}, at=at)
+    base = dict(procs=setup_ps(*extra), own_seen=True, cwd="/p/ws-seat", holders={55090}, at=at, daemons=[777])
     base.update(over)
     return shellprocs.Sample(**base)
 
@@ -896,9 +896,67 @@ class SetupArchiveTests(unittest.TestCase):
         self.refused("does not show it live", facts=self.facts(listing={T_SETUP: {"exited": True, "created": T_CREATED}}))
         self.refused("createdAt of workspace", facts=self.facts(created=None))
 
-    def test_rule_3_a_terminal_started_after_the_create_gap_refuses(self):
-        listing = {T_SETUP: {"exited": False, "created": WS_CREATED + 6000}}
-        self.refused("6.0 s after the workspace was created", facts=self.facts(listing=listing))
+    def moved(self, by=4429500, **over):
+        """The facts after the host stamped the terminal again, `by` ms after the workspace's create."""
+        return self.facts(listing={T_SETUP: {"exited": False, "created": WS_CREATED + by}}, **over)
+
+    def later(self, ms, pid=56000, tty="ttys050"):
+        return "%5d    777 %5d %5d Ss+  %s    0:00.12 %s     /bin/zsh" % (pid, pid, pid, tty, lstart(WS_CREATED + ms))
+
+    def test_rule_3_a_stamp_the_host_moved_does_not_refuse_the_creates_own_shell(self):
+        v = self.arch(facts=self.moved())
+        self.assertTrue(v.allowed, v.reason)
+        self.assertEqual((v.closes, v.route), ([T_SETUP], "setup"))
+
+    def test_rule_3_a_terminal_listed_before_its_workspace_refuses(self):
+        self.refused("6.0 s before the workspace was created", facts=self.moved(by=-6000))
+
+    def test_rule_3_a_shell_started_again_under_the_id_refuses(self):
+        for by in (6000, 4429500):
+            ps = setup_ps()[:-1] + shellprocs.parse_ps(self.later(by))[0]
+            samples = [setup_sample(at, procs=ps, holders={56000}) for at in (10.0, 11.2)]
+            v = self.refused("0 session-leading processes on a tty started within 5 s of its workspace's create",
+                             facts=self.moved(by=by, first=samples[0], second=samples[1]))
+            self.assertIn("the host lists the terminal as created %.1f s after the workspace, so its shell was started "
+                          "again, or the create started it more than 5 s after the workspace" % (by / 1000.0), v.reason)
+
+    def daemon_refused(self, text, **over):
+        self.refused(text, facts=self.moved(first=setup_sample(10.0, **over), second=setup_sample(11.2, **over)))
+
+    def test_rule_3_the_creates_shell_under_an_older_daemon_beside_a_newer_one_refuses(self):
+        # the host lost the daemon that holds the create's shell, started another shell under the id, and the person left
+        # the worktree in it: nothing about the newer shell gives it away, the second daemon does
+        self.daemon_refused("2 pty daemons run (777, 888)", daemons=[777, 888],
+                            procs=setup_ps(self.later(60000).replace("  777 ", "  888 ")))
+
+    def test_rule_3_a_shell_not_proven_the_daemons_refuses(self):
+        self.daemon_refused("0 pty daemons run", daemons=[])
+        self.daemon_refused("the pty daemons could not be read", daemons=None)
+        self.daemon_refused("the parent of the shell 55090 is process 777, not the pty daemon 888", daemons=[888])
+
+    def test_rule_3_each_sample_is_checked_for_its_daemon(self):
+        for name in ("first", "second"):
+            sample = setup_sample(10.0 if name == "first" else 11.2, daemons=[])
+            self.refused("the %s process sample: 0 pty daemons run" % name, facts=self.moved(**{name: sample}))
+
+    def test_rule_3_a_daemon_that_changed_between_the_samples_refuses(self):
+        second = setup_sample(11.2, daemons=[888])
+        second.procs[-1].ppid = 888
+        self.refused("the pty daemon changed between the two samples (process 777 then 888)",
+                     facts=self.moved(second=second))
+
+    def test_rule_3_a_stamp_of_the_create_asks_for_no_daemon(self):
+        for by in (334, 5000):
+            v = self.arch(facts=self.moved(by=by, first=setup_sample(10.0, daemons=None),
+                                           second=setup_sample(11.2, daemons=[1, 2])))
+            self.assertTrue(v.allowed, v.reason)
+
+    def test_rule_0_the_id_started_again_while_the_seats_shell_still_runs_refuses(self):
+        listing = dict(self.moved().listing, **{T_SEAT: {"exited": False, "created": WS_CREATED + 286}})
+        self.refused("other live terminals (%s)" % T_SEAT, facts=self.facts(listing=listing))
+
+    def test_a_refusal_says_nothing_was_archived_and_the_row_stays(self):
+        self.refused("nothing was archived, so leave the roster row as it is", facts=self.facts(attached={T_SETUP: True}))
 
     def test_rule_4_attached_true_refuses(self):
         self.refused("attached (true)", facts=self.facts(attached={T_SETUP: True}))
@@ -996,10 +1054,16 @@ def attached_ignored(facts):
     facts.attached = dict((t, False) for t in (facts.listing or {}))
 
 
-def gap_ignored(facts):
-    """Rule 3's create gap planted away: the workspace reads as born with the terminal."""
+def stamp_trusted(facts):
+    """Rule 3 planted away: the shell is looked for around the terminal's own stamp, which the host moves."""
     if facts.listing:
-        facts.created = min(v["created"] for v in facts.listing.values())
+        facts.created = facts.listing[T_SETUP]["created"]
+
+
+def daemon_ignored(facts):
+    """Rule 3's daemon check planted away: the stamp reads as never moved."""
+    if facts.listing:
+        facts.listing = dict((t, dict(v, created=facts.created)) for t, v in facts.listing.items())
 
 
 def others_ignored(facts):
@@ -1025,7 +1089,12 @@ class PlantedSetupViolations(unittest.TestCase):
     CASES = (
         (attached_ignored, "test_rule_4_attached_true_refuses"),
         (attached_ignored, "test_rule_4_attached_missing_null_or_not_a_boolean_refuses"),
-        (gap_ignored, "test_rule_3_a_terminal_started_after_the_create_gap_refuses"),
+        (stamp_trusted, "test_rule_3_a_terminal_listed_before_its_workspace_refuses"),
+        (stamp_trusted, "test_rule_3_a_shell_started_again_under_the_id_refuses"),
+        (daemon_ignored, "test_rule_3_the_creates_shell_under_an_older_daemon_beside_a_newer_one_refuses"),
+        (daemon_ignored, "test_rule_3_a_shell_not_proven_the_daemons_refuses"),
+        (daemon_ignored, "test_rule_3_a_daemon_that_changed_between_the_samples_refuses"),
+        (live_others_ignored, "test_rule_0_the_id_started_again_while_the_seats_shell_still_runs_refuses"),
         (others_ignored, "test_rule_5_the_other_folders_search_refuses_when_unread_or_matched"),
         (first_sample_trusted, "test_rule_6_a_busy_or_unread_sample_refuses_each_sample"),
         (screen_ignored, "test_the_screen_must_end_at_the_prompt"),
