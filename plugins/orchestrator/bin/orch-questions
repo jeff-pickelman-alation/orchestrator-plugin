@@ -7,8 +7,9 @@
                                             notify step when it blocks or the footer is not seen). The holder only.
                                             Exit 2 when the text names an absolute path that is not found, one that
                                             runs straight into the closing `?`, or a `~` or `$VAR` path, and when
-                                            the file is not a regular file of yours, with one link, in the --dir
-                                            folder or under the records root once symlinks are resolved
+                                            the file is not a regular file of yours, with one link, under the records
+                                            root or in the --dir folder (which holds this effort's address) once
+                                            symlinks are resolved; `--file -` reads stdin
   list --dir <records>                      open questions oldest first, then `answered` rows (act on them, then
                                             `acted`) and `orphan-withdrawn` rows (say what was taken, then `acted`)
   list --dir <records> --count              one integer: how many open questions, by the footer's own name scan (an

@@ -34,7 +34,8 @@ folder it runs in nor that folder's repo root, so run it from the project, and a
 file under the records root or the plugin data directory once symlinks are resolved, or whose path, as given or
 resolved, holds a control, line-separator or hidden character (one with no glyph, such as a zero-width space, a tag or a variation selector, which many emoji carry); it records the resolved path. The hook applies the same test before it names a pointer's
 path: one that fails it (a pointer written by hand or by an older version) puts only a fixed sentence into the session,
-asking for the current path. `orch-resume-pointer` is not among the commands `orc-settings` pre-allows, nor are `orch-migrate keep`
+asking for the current path. A path that passes is put alone on the last line, after a sentence saying that the whole
+line is the path, since a name made of ordinary words would read on as part of a sentence. `orch-resume-pointer` is not among the commands `orc-settings` pre-allows, nor are `orch-migrate keep`
 and `unkeep` (`orch-migrate list` is). Continuation files are written where the session is told to put them,
 by default outside the worktree under the plugin data directory, and are never committed.
 
@@ -45,21 +46,29 @@ pointers and the questions. Append-only files (the continuation history, `pr-<n>
 already exist keep the mode they have, with one exception: `orch-boot` makes a records folder under the records root
 `0700` when anyone else could enter it, and the records root too when the folder sits directly in it (a records root
 that is `/`, `$HOME`, the config dir or a folder above one counts as none: nothing is changed, and one line says so when other users can enter the folder), printing one `records: <folder> made owner-only (0700)` line per folder
-it changed, since a session's own tools write files there at the umask's mode. A folder outside the records root keeps
+it changed, since a session's own tools write files there at the umask's mode. A records root that looks shared on
+purpose (its group has access, it is setgid or group-writable, and other users cannot write to it) keeps its mode: a
+`->` line at each boot says so and names the `chmod 700` you can run if it is not shared. A umask of `002`, or a setgid folder above it on Linux, gives an
+unshared root the same look. The records folder itself is tightened either way. A folder outside the records root keeps
 its mode: to tighten one, or the files already in a records folder, run `chmod -R go-rwx <records folder>` once. A link or another user's folder at a fixed path under the temp directory is never written through: the seam
 warning, the close-guard log and the workspace mark's retry lock are skipped there. A lock or log file that is itself a link is refused: the command prints one line naming the path (`a symlink is refused`) and exits with its failure code, and a hook carries on. `orch-check-in` writes its `check-in/` state through the folder it opened, so a `check-in` folder or a `log` that is a link is one line back, never written through.
 
 **What a command reads.** `orch-inbox write --file <path>` and `orch-questions add --file <path>` read a file only when
-it lies in the `--dir` folder or under the records root once symlinks are resolved (`/`, `$HOME` and the config dir are
-never such a root, whatever `--dir` or the policy names), and it is a regular file of yours with one link (not a link to
+it lies, once symlinks are resolved, under the records root or in the `--dir` folder, and `--dir` counts only when it is
+itself under the records root or a session went online in it (its `ORCHESTRATOR` file parses and carries a token). `/`,
+`$HOME`, the config dir and a folder above one are never such a root, whatever `--dir` or the policy names. The file must also be a regular file of yours with one link (not a link to
 a file elsewhere, a hard link, a FIFO or a folder); anything else is exit 2 with one line, and `--file -` reads stdin as before. Both run
 without a prompt and put what they read where an orchestrator reads it, which is why no file is copied into a records
-folder from outside it and the records root. `--dir` is taken as given: one that names another folder (one holding keys,
-say) lets the command read a file there, and the copy is written to that folder's `inbox/` or `questions/`; a file under
-the records root can be copied there too, so a `--dir` that others can read shows them what is copied.
-`orch-skill-diff` reads nothing through a symlink: a linked `skills` folder, any link below it, and a `*.md` that
-is not a regular file, is one `skipped` line. What the other version holds below that link is not listed as added or
-removed, a selector that names something skipped counts as matched (exit 0), and the `bin`, `lib` and `hooks` counts compare a link by its target text. A file name that holds a character that does not print (a newline, say) is shown escaped, in quotes.
+folder from outside it and the records root. Naming a project folder as `--dir` therefore copies none of its files,
+unless the project holds such an `ORCHESTRATOR` file, which a repo can ship and anyone who can write there can create;
+nor is a permission rule on one file inside a records folder or under the records root honoured, since the copy has
+another name. The copy goes to the `inbox/` or `questions/` of the folder `--dir` names, whichever it is, so a `--dir`
+that others can read shows them what is copied. In a records folder outside the records root, `--file <path>` works from
+the first `orch-boot` on, and `--file -` always.
+`orch-skill-diff` reads nothing through a symlink or a hard link: a linked `skills` folder, any link below it, and a `*.md` that
+is not a regular file with one link, is one `skipped` line. A file of another user's, or a file or folder it cannot read,
+ends it with one `FAIL cannot read` line and exit 1, so a plugin cache another account owns is not compared. What the other version holds below that link is not listed as added or
+removed, a selector that names something skipped counts as matched (exit 0), and the `bin`, `lib` and `hooks` counts compare a link by its target text, and say how many files were not compared (a hard link, or not a regular file). A file name that holds a character that does not print (a newline, say) is shown escaped, in quotes.
 
 ### Which sessions the hooks run in
 
@@ -232,7 +241,7 @@ How a seat's workspace is created, re-seated and closed depends on the backend.
 - **Plain git worktrees plus a human `/clear` (core, the default).** One worktree per slice. To replace the
   orchestrator, it sets the address file to `reseating`, writes and lints its continuation, records a resume pointer
   (`orch-resume-pointer set`, used only when no orchestrator holds the session) and prints the continuation path last.
-  You `/clear`; the `SessionStart` hook injects "Read <path> and continue from it", once. A pointer is keyed by the
+  You `/clear`; the `SessionStart` hook tells the new session to read that file and continue from it, once. A pointer is keyed by the
   project directory and expires after 24 hours.
 - **Superset/Paradev (`orchestrator-paradev`).** Creates a workspace per seat, makes a new session visible
   (`terminals list` then `panes new-tab`; only if that reports no pane layout, `workspaces open`, which brings the app to

@@ -242,6 +242,25 @@ class AddTests(QuestionsCase):
         self.cli("add", "--token", "tok", "--file", inside, expect=0)
         self.assertEqual(len(self.names("open")), 1)
 
+    def test_add_reads_no_file_from_a_folder_with_no_address(self):
+        """Refused at the read, before the token is looked at, so nothing of the file is echoed or kept."""
+        project = os.path.join(self.tmp, "project")
+        os.makedirs(project)
+        path = os.path.join(project, ".env")
+        with open(path, "w") as fh:
+            fh.write("KEY=1\n")
+        proc = self.cli("add", "--token", "tok", "--file", path, records=project, expect=EXIT_BAD)
+        self.assertIn("records folder or under the records root", proc.stderr)
+        self.assertNotIn("KEY", proc.stderr)
+        self.assertEqual(os.listdir(project), [".env"])
+
+    def test_the_disk_step_names_stdin_first(self):
+        """`--file -` never asks, where a write of the question file does on default permissions."""
+        for blocking in (False, True):
+            step = questions.how_steps(self.records, ["disk", "footer: seen 0m ago", "mode: auto (default)"], blocking)[0]
+            self.assertIn("--file -", step)
+            self.assertLess(step.index("--file -"), step.index("records root"))
+
     def test_add_takes_the_lock(self):
         proc, release = self.hold_lock(20)
         qfile = os.path.join(self.records, "q.json")  # `add --file` reads only below --dir or the records root

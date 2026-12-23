@@ -539,6 +539,11 @@ class StaleTarget(NotifyCase):
         self.assertIn("check: the session a's address names ended at 2026-12-02T03:04:05Z (clear)", out)
         self.assertLess(out.index("check: "), out.index("SendMessage"))
 
+    def test_a_character_with_no_glyph_is_not_shown_in_the_reason(self):
+        self.target()
+        self.state(event="end", at="2026-12-02T03:04:05Z", reason="cl\u00ad\U000e0041ear")
+        self.assertIn("ended at 2026-12-02T03:04:05Z (clear)", self.send_a())
+
     def test_a_later_event_than_end_says_nothing(self):  # `end`, then the session resumed and took a prompt
         self.target()
         self.state(event="prompt", at="2026-12-02T03:04:05Z", pid=42, pid_start=self.lstart(self.T0 - 5))

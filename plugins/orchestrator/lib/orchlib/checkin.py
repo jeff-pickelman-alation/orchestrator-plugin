@@ -89,7 +89,7 @@ def candidates(states, row):
 
 def terminals_of(states, row):
     """The terminal ids (cleaned, sorted) of a row's live candidate sessions: the ids a backend hint can offer."""
-    return sorted({_clean(c["terminal"], 128) for c in candidates(states, row)
+    return sorted({sessionstate.stored(c["terminal"], 128) for c in candidates(states, row)
                    if c.get("event") != "end" and isinstance(c.get("terminal"), str) and c["terminal"]})
 
 
@@ -447,7 +447,7 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
     dispatched = prwatchstate.epoch_or_none(row["dispatched"]) if row.get("dispatched") else None
     moved = None
     if st is not None and terminal and isinstance(st.get("terminal"), str) and st["terminal"] != terminal:
-        moved = (terminal, _clean(st["terminal"], 128))
+        moved = (terminal, sessionstate.stored(st["terminal"], 128))
     session, (local_kind, local_text) = io
     flags = []
 
@@ -552,7 +552,7 @@ def build_seat(row, records, states_choice, snap, reports, io, prior_identities,
     if not marker_ok:
         parts.append("marker=no")
     if moved:
-        parts.append("moved %s -> %s" % (moved[0][:8], moved[1][:8]))
+        parts.append("moved %s -> %s" % (_clean(moved[0], 128)[:8], _clean(moved[1], 128)[:8]))
     if st and st.get("last"):
         parts.append('last="%s"' % _clean(st["last"], 80))
     lines = []

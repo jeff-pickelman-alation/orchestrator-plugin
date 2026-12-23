@@ -153,14 +153,30 @@ def open_to_others(info):
     return bool(info.st_mode & 0o077)
 
 
-def tighten_own_dir(path):
-    """Make the folder `path` owner-only (0700) when its mode lets anyone else in; True when it changed the mode. The
-    mode is set on an fd from `open_own_dir`, never by path, so a symlink or another user's folder is refused (the
+KEPT = "kept"  # `tighten_own_dir` left a folder that looks shared
+
+
+def looks_shared(info):
+    """Whether the mode in the `os.stat_result` `info` lets a group in the way a folder shared on purpose does: the group
+    has some access, and the folder is setgid (new files take its group) or group-writable. One every user can write to
+    is never such a folder: anyone could rename a folder in it or plant one. A umask of 002, or a setgid folder above on
+    Linux, gives an unshared folder the same bits, so this is a reason to leave it and say so, not a proof."""
+    mode = info.st_mode
+    return bool(mode & stat.S_IRWXG) and not mode & stat.S_IWOTH and bool(mode & (stat.S_ISGID | stat.S_IWGRP))
+
+
+def tighten_own_dir(path, keep_shared=False):
+    """Make the folder `path` owner-only (0700) when its mode lets anyone else in; True when it changed the mode, False
+    when there was nothing to change. With `keep_shared` a folder that `looks_shared` keeps its mode, and the result is
+    `KEPT`. The mode is read and set on an fd from `open_own_dir`, never by path, so a symlink or another user's folder is refused (the
     `OSError` `open_own_dir` raises) and a name swapped for a link after the check is not followed."""
     fd = open_own_dir(path)
     try:
-        if not open_to_others(os.fstat(fd)):
+        info = os.fstat(fd)
+        if not open_to_others(info):
             return False
+        if keep_shared and looks_shared(info):
+            return KEPT
         os.fchmod(fd, 0o700)
         return True
     finally:
@@ -174,8 +190,9 @@ def read_regular(path, root=None, own_only=False):
 
     With `root` (a resolved folder that `path`, also resolved, lies below), every folder from `root` down is opened by
     `open_own_dir`, so a folder swapped for a link after the caller resolved the path is refused too. With `own_only`
-    the file must also be this user's with one link (`OSError(EPERM, ...)`): a hard link is the same file under a
-    second name, so a file elsewhere linked into an allowed folder would pass every other check."""
+    the file must also be this user's (`OSError(EPERM, ...)`) with one link (`OSError(EMLINK, ...)`): a hard link is the
+    same file under a second name, so a file elsewhere linked into an allowed folder would pass every other check. The
+    two have their own errno, so a caller that skips a link does not skip a whole folder of another user's."""
     folder, name = os.path.split(path)
     if root is None:
         dir_fd = None
@@ -200,7 +217,7 @@ def read_regular(path, root=None, own_only=False):
         if own_only and info.st_uid != os.getuid():
             raise OSError(errno.EPERM, "another user's file is refused", path)
         if own_only and info.st_nlink != 1:
-            raise OSError(errno.EPERM, "a file with another hard link is refused", path)
+            raise OSError(errno.EMLINK, "a file with another hard link is refused", path)
     except BaseException:
         os.close(fd)
         raise

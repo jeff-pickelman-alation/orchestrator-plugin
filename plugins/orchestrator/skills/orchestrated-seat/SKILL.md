@@ -122,13 +122,15 @@ completed around it**.
 
 **Finishing the work is not reporting.** Your console never reaches the orchestrator. Deliver the report like this:
 
-1. **Write it to disk first.** If the dispatch names a records folder (`<records>`, the folder holding the
-   `ORCHESTRATOR` address file and `inbox/`), publish the report there:
-   `orch-inbox write --dir <records> --from <your seat name> --file <report>`, with exactly the `--from` your dispatch
-   names, on every report. Write `<report>` in that records folder or elsewhere under the records root first, or pipe it
-   in with `--file -`: `--file` reads no file anywhere else (exit 2). It prints the item's absolute path. The report went when `orch-inbox write` exited 0 and
-   printed a path; a later claim may move the item, so never re-check the path and never retry a write that printed
-   one. No path, or a non-zero exit: retry once, then tell your human with the report's local path. A path printed
+1. **Publish it to disk before you message anyone.** If the dispatch names a records folder (`<records>`, the folder
+   holding the `ORCHESTRATOR` address file and `inbox/`), publish the report there:
+   `orch-inbox write --dir <records> --from <your seat name> --file -`, with the report on stdin (a heredoc's delimiter
+   quoted, `<<'EOF'`, or the shell runs what the text holds in backticks) and exactly the `--from` your dispatch names,
+   on every report. `--file <report>` works too, for a file in that records folder or elsewhere under the records root
+   and no other (exit 2), but writing it there first may ask. It prints the item's absolute path. The report went when
+   `orch-inbox write` exited 0 and printed a path; a later claim may move the item, so never re-check the path and never
+   retry a write that printed one. No path, or a non-zero exit: retry once, then write the report to a file of your own,
+   so a copy outlives the failed call, and tell your human with that path. A path printed
    beside a non-zero exit: check that the item exists, and do not write it again. Otherwise write it at the path the
    dispatch gives. The file is the source of truth; the message is a doorbell. A send can report success and still
    never reach the orchestrator's model: a session in a different permission mode holds the message for its human,

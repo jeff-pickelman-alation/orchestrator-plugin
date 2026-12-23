@@ -6,9 +6,11 @@ Sections are matched by heading text. A removed and an added section in one file
 position, with equal bodies, are not reported. Every `*.md` under `skills/` is compared, keyed by its path under
 `skills/` (`<skill>/SKILL.md`, `<skill>/references/x.md`).
 
-`orch-skill-diff` runs with no prompt and prints what it reads, so nothing is read through a symlink: a `skills` folder
-that is a link, any link below it and a `*.md` that is not a regular file are each one `skipped` result, so a skill
-that is a link never reads as removed or unchanged. The `bin`, `lib` and `hooks` counts compare a link, to a file or a
+`orch-skill-diff` runs with no prompt and prints what it reads, so nothing is read through a symlink or a hard link: a
+`skills` folder that is a link, any link below it and a `*.md` that is not a regular file with one link are each one
+`skipped` result, so a skill that is a link never reads as removed or unchanged. Another user's file, and a file or
+folder that cannot be read, raise `OSError` instead: skipped or left out, a whole cache of another user's would read as
+one with nothing to show. The `bin`, `lib` and `hooks` counts compare a link, to a file or a
 folder, by its target text, never by what it points at.
 """
 from __future__ import annotations
@@ -19,7 +21,8 @@ import os
 
 from . import config, private
 
-SKIPPED = (errno.ELOOP, errno.EINVAL)  # `private.read_regular`: a symlink, or not a regular file
+# `private.read_regular`: a symlink, a hard link, or not a regular file. Not EPERM, another user's file.
+SKIPPED = (errno.ELOOP, errno.EMLINK, errno.EINVAL)
 RENAME_RATIO = 0.6
 PREAMBLE = "(preamble)"
 OUTSIDE = ("bin", "lib", "hooks")
@@ -133,15 +136,25 @@ def compare_text(old, new):
     return results, unchanged
 
 
+def _raise(exc):
+    """`os.walk`'s `onerror`: by default it leaves out a folder it cannot list, whose files then read as removed."""
+    raise exc
+
+
+def _walk(top):
+    """`os.walk` that raises on a folder it cannot list; a `top` that does not exist holds nothing."""
+    return os.walk(top, onerror=_raise) if os.path.lexists(top) else ()
+
+
 def _md_files(root):
     """{path under `root`: text} for every `*.md` under `skills/`; None in place of the text for one that is not a regular
-    file, and for `skills` itself or anything below it that is a link, whatever its name: a link that leads to no
+    file with one link, and for `skills` itself or anything below it that is a link, whatever its name: a link that leads to no
     folder is listed among the files, and may stand where the other side has a skill."""
     base = os.path.join(root, "skills")
     found = {}
     if os.path.islink(base):
         return {"skills": None}
-    for dirpath, dirnames, filenames in os.walk(base):  # never follows a linked folder
+    for dirpath, dirnames, filenames in _walk(base):  # never follows a linked folder
         dirnames.sort()
         for name in dirnames:
             if os.path.islink(os.path.join(dirpath, name)):
@@ -151,7 +164,7 @@ def _md_files(root):
             if name.endswith(".md") or os.path.islink(full):
                 key = "skills/" + os.path.relpath(full, base).replace(os.sep, "/")
                 try:
-                    found[key] = private.read_regular(full).decode("utf-8", "replace")
+                    found[key] = private.read_regular(full, own_only=True).decode("utf-8", "replace")
                 except OSError as exc:
                     if exc.errno not in SKIPPED:
                         raise
@@ -161,11 +174,11 @@ def _md_files(root):
 
 def _bytes_of(full):
     """A file's bytes for the outside counts: a link's target text, never what it points at; None for anything that
-    is not a regular file."""
+    is not a regular file with one link."""
     if os.path.islink(full):
         return b"link:" + os.fsencode(os.readlink(full))
     try:
-        return private.read_regular(full)
+        return private.read_regular(full, own_only=True)
     except OSError as exc:
         if exc.errno in SKIPPED:
             return None
@@ -218,15 +231,17 @@ def names_skipped(path, name, whole_skill):
 
 
 def outside_counts(old_root, new_root):
-    """{folder: number of files that differ, were added or were removed} for bin, lib and hooks."""
-    counts = {}
+    """({folder: number of files that differ, were added or were removed} for bin, lib and hooks, the number of files not
+    compared). A file `_bytes_of` does not read on either side is not compared, and counted once: two hard links would
+    otherwise read as the same file."""
+    counts, unread = {}, 0
     for name in OUTSIDE:
         def tree(root):
             files = {}
             top = os.path.join(root, name)  # noqa: B023  tree() runs in the iteration that defines it
             if os.path.islink(top):  # `os.walk` follows a link it is given
                 return {name: _bytes_of(top)}  # noqa: B023  tree() runs in the iteration that defines it
-            for dirpath, dirnames, filenames in os.walk(top):
+            for dirpath, dirnames, filenames in _walk(top):
                 dirnames[:] = [d for d in dirnames if d != "__pycache__"]
                 linked = [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]
                 for f in filenames + linked:
@@ -235,8 +250,10 @@ def outside_counts(old_root, new_root):
                         files[os.path.relpath(full, root)] = _bytes_of(full)
             return files
         a, b = tree(old_root), tree(new_root)
-        counts[name] = sum(1 for k in set(a) | set(b) if a.get(k) != b.get(k))
-    return counts
+        skipped = {k for side in (a, b) for k, data in side.items() if data is None}
+        unread += len(skipped)
+        counts[name] = sum(1 for k in (set(a) | set(b)) - skipped if a.get(k) != b.get(k))
+    return counts, unread
 
 
 def resolve_new(old, config_dir):

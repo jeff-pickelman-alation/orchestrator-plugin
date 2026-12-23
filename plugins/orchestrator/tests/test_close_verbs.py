@@ -100,6 +100,14 @@ POSITIVE = [
     ("for p in a b; do superset panes close --pane $p; done", PANE),
     ("while read p; do superset panes close --pane $p; done <<EOF\na\nb\nEOF", PANE),
     ("if superset panes close --pane p; then echo done; fi", PANE),
+    # a report or a question on stdin is data; what else the call runs is not
+    ("orch-inbox write --dir /r --from a --file - <<'EOF'\ntext\nEOF\nsuperset panes close --pane p", PANE),
+    ("orch-questions add --file - <<'EOF' && superset panes close --pane p\ntext\nEOF", PANE),
+    ("orch-questions add --file - <<'EOF'; superset panes close --pane p\ntext\nEOF", PANE),
+    ("orch-inbox write --file - <<'EOF' | sh\nsuperset panes close --pane p\nEOF", PANE),
+    ("orch-inbox write --file - <<EOF\nran $(superset panes close --pane p)\nEOF", PANE),
+    ("orch-questions add --file - <<EOF\nran `superset panes close --pane p`\nEOF", PANE),
+    ("orch-notify send --file - <<'EOF'\nsuperset panes close --pane p\nEOF", PANE),
 ]
 
 NEGATIVE = [
@@ -114,6 +122,10 @@ NEGATIVE = [
     'git commit -m "docs: superset terminals close is refused in a guarded session"',
     "cat > f <<'EOF'\nsuperset panes close --pane p\nEOF",
     "cat > f <<'EOF'\nsuperset panes close --pane p\nEOF\ngit add f",
+    "orch-inbox write --dir /r --from a --file - <<'EOF'\nran `superset panes close --pane p`\nEOF",
+    "orc-inbox write --dir /r --from a --file - <<'EOF'\nsuperset panes close --pane p\nEOF",
+    "orch-questions add --dir /r --token t --file - <<'EOF'\nMay I run superset workspaces delete w1?\nEOF",
+    "orc-questions add --dir /r --token t --file - <<'EOF'\nMay I run superset workspaces delete w1?\nEOF",
     "superset panes list --workspace w",
     "superset terminals read --workspace w --terminal t",
     "superset workspaces list --local",

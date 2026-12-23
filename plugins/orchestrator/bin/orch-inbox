@@ -3,8 +3,10 @@
 
   write --from <seat> --file <report|->     publish a report; prints the item's absolute path (a seat's
                                             message carries it as the first line). The file must be a regular file
-                                            of yours, with one link, in the --dir folder or under the records root,
-                                            after symlinks are resolved (exit 2 otherwise; `-` reads stdin).
+                                            of yours, with one link, under the records root or in the --dir folder,
+                                            after symlinks are resolved, and a --dir outside the records root
+                                            counts only once a session went online in it (exit 2 otherwise; `-`
+                                            reads stdin and never needs either).
                                             Refused (exit 3, one line) when the effort is closed: report to your
                                             partner instead. Waits while the records lock is held exclusively
   list                                      pending items oldest first, then `reconcile` items an older epoch

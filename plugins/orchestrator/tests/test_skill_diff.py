@@ -1,4 +1,9 @@
 """Tests for orch-skill-diff: names by default, text on request, the new side resolved from the install record."""
+import contextlib
+import errno
+import importlib.machinery
+import importlib.util
+import io
 import json
 import os
 import shutil
@@ -6,13 +11,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN = os.path.dirname(HERE)
 CLI = os.path.join(PLUGIN, "bin", "orch-skill-diff")
 sys.path.insert(0, os.path.join(PLUGIN, "lib"))
 
-from orchlib import skilldiff
+from orchlib import private, skilldiff
 
 BASE = "---\nname: x\n---\n\n# Title\n\n## Alpha\n\nalpha line one\nalpha line two\n\n## Beta\n\nbeta line one\n\n## Gamma\n\ngamma line one\n"
 
@@ -316,12 +322,13 @@ class LinkTests(Case):
         for root in (self.old, self.new):
             os.makedirs(os.path.join(root, "lib"))
             os.symlink(self.secret, os.path.join(root, "lib", "x"))
-        self.assertEqual(skilldiff.outside_counts(self.old, self.new)["lib"], 0)
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new)[0]["lib"], 0)
         os.remove(os.path.join(self.new, "lib", "x"))
         os.symlink(self.secret + ".other", os.path.join(self.new, "lib", "x"))  # same name, another target
-        self.assertEqual(skilldiff.outside_counts(self.old, self.new)["lib"], 1)
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new)[0]["lib"], 1)
         os.mkfifo(os.path.join(self.new, "lib", "pipe"))
-        self.assertEqual(skilldiff.outside_counts(self.old, self.new)["lib"], 1)  # a FIFO is neither read nor counted
+        counts, unread = skilldiff.outside_counts(self.old, self.new)
+        self.assertEqual((counts["lib"], unread), (1, 1))  # a FIFO is not read, and is said rather than counted as changed
 
     def test_outside_counts_compare_a_linked_folder_by_its_target_text(self):
         """`os.walk` lists a linked folder among the folders and walks a linked top folder: neither is read here."""
@@ -330,11 +337,83 @@ class LinkTests(Case):
             os.makedirs(os.path.join(root, "lib"))
             os.symlink(folder, os.path.join(root, "lib", "vendor"))
             os.symlink(folder, os.path.join(root, "bin"))
-        self.assertEqual(skilldiff.outside_counts(self.old, self.new), {"bin": 0, "lib": 0, "hooks": 0})
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new)[0], {"bin": 0, "lib": 0, "hooks": 0})
         for path in (os.path.join(self.new, "lib", "vendor"), os.path.join(self.new, "bin")):
             os.remove(path)
             os.symlink(folder + "/", path)  # the same files under another target text
-        self.assertEqual(skilldiff.outside_counts(self.old, self.new), {"bin": 1, "lib": 1, "hooks": 0})
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new)[0], {"bin": 1, "lib": 1, "hooks": 0})
+
+
+    def test_a_hard_link_is_skipped_and_never_printed(self):
+        os.link(self.secret, os.path.join(self.new, "skills", "one", "hard.md"))
+        put(self.new, "skills/one/real.md", "## Real\n\nreal line\n")  # control: a file with one link is read
+        proc = self.run_cli("--all", self.old, self.new)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("secret line", proc.stdout + proc.stderr)
+        self.assertIn("real line", proc.stdout)
+        self.assertIn("or anything below it, was compared): skills/one/hard.md", proc.stdout)
+
+    def test_outside_files_not_compared_are_said(self):
+        """Two hard links are read on neither side, so they would otherwise read as the same file."""
+        put(self.new, "lib/new.py", "x")
+        self.assertIn("1 lib, 0 hooks\n", self.run_cli(self.old, self.new).stdout)  # control: nothing to say
+        for root, text in ((self.old, "old"), (self.new, "new")):
+            put(root, "lib/x.py", text)
+            os.link(os.path.join(root, "lib", "x.py"), os.path.join(root, "x.py"))
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new), ({"bin": 0, "lib": 1, "hooks": 0}, 1))
+        self.assertIn("1 lib, 0 hooks (1 not compared: a hard link or not a regular file)\n",
+                      self.run_cli(self.old, self.new).stdout)
+
+    def test_an_outside_file_linked_on_one_side_is_not_called_changed(self):
+        for root in (self.old, self.new):
+            put(root, "lib/x.py", "same")
+        os.link(os.path.join(self.new, "lib", "x.py"), os.path.join(self.new, "x.py"))
+        self.assertEqual(skilldiff.outside_counts(self.old, self.new), ({"bin": 0, "lib": 0, "hooks": 0}, 1))
+
+
+class UnreadableTests(Case):
+    """A file or a folder that cannot be read ends the comparison: read as absent or skipped, a cache of another user's
+    would pass as one with nothing to show. Errors are injected, since a root user reads through any mode."""
+
+    def main(self):
+        out = io.StringIO()
+        loader = importlib.machinery.SourceFileLoader("orch_skill_diff", CLI)
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        writes, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+        try:
+            loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = writes
+        with contextlib.redirect_stdout(out):
+            code = module.main([self.old, self.new])
+        return code, out.getvalue()
+
+    def test_another_users_file_is_one_line_and_exit_1(self):
+        for rel in ("skills/one/SKILL.md", "lib/x.py"):
+            with self.subTest(rel=rel):
+                put(self.old, rel, BASE)
+                with mock.patch.object(private.os, "getuid", return_value=os.getuid() + 1):
+                    code, out = self.main()
+                self.assertEqual((code, len(out.splitlines())), (1, 1), out)
+                self.assertTrue(out.startswith("FAIL cannot read "), out)
+                self.assertIn("another user's file is refused", out)
+        self.assertEqual(self.main()[0], 0)  # control: the real uid owns them
+
+    def test_an_unreadable_folder_is_one_line_and_exit_1(self):
+        put(self.new, "lib/sub/x.py", "x")
+        real = os.scandir
+        for rel in ("skills/one", "lib/sub"):
+            folder = os.path.join(self.new, rel)
+
+            def scandir(path, folder=folder):
+                if path == folder:
+                    raise PermissionError(errno.EACCES, "Permission denied", path)
+                return real(path)
+
+            with self.subTest(rel=rel), mock.patch.object(os, "scandir", scandir):
+                code, out = self.main()
+                self.assertEqual((code, out), (1, "FAIL cannot read %s: Permission denied\n" % folder))
 
 
 class ExitCodeTests(Case):

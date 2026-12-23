@@ -11,17 +11,19 @@ whose skills you read.
 
 By default it prints names only: per file `changed: <path>` with one line per changed, added, removed or renamed
 section (and its changed-line count or size), `(N unchanged sections)`, then a line counting changes outside skills/.
-Nothing is read through a symlink: a link under skills/, and a `*.md` that is not a regular file, is one `skipped (a link
+Nothing is read through a symlink or a hard link: a link under skills/, and a `*.md` that is not a regular file, is one `skipped (a link
 or not a regular file; neither it, nor anything below it, was compared): <path>` line, whatever the options. What the
 other version holds below it is not listed, and a selector that names something skipped counts as matched. A file name
-that does not print (a newline in it, say) is shown escaped, in quotes.
+that does not print (a newline in it, say) is shown escaped, in quotes. A file outside skills/ that is a hard link or not
+a regular file is counted as not compared.
 To read text:
   --section "<skill>:<heading>"   one section (repeatable); <skill> is the skill's folder name, or
                                   <skill>/<path> for another .md under it (references/)
   --skill <name>                  every changed section of that skill, and the text of an added file
   --all                           every changed section
 Exit 0 on a completed comparison (differences are not an error), 1 when a folder is missing or has no skills/, the new
-folder cannot be resolved, both are the same folder, or a selector matches nothing, 2 on usage.
+folder cannot be resolved, both are the same folder, a selector matches nothing, or something in either folder cannot be read or is
+another user's file (one `FAIL cannot read` line and no comparison), 2 on usage.
 """
 import os
 import sys
@@ -89,7 +91,12 @@ def main(argv):
     if os.path.realpath(old) == os.path.realpath(new):
         print("FAIL the same folder twice: %s" % old)
         return 1
-    results = skilldiff.compare(old, new)
+    try:  # both reads come before the first line, so a failure is the one line printed
+        results = skilldiff.compare(old, new)
+        counts, unread = skilldiff.outside_counts(old, new)
+    except OSError as exc:
+        print("FAIL cannot read %s: %s" % (skilldiff.shown(str(exc.filename)), exc.strerror or exc.__class__.__name__))
+        return 1
     texts = bool(args.section or args.skill or args.all)
     matched = set()  # the selectors that picked something
 
@@ -148,8 +155,9 @@ def main(argv):
         if sel not in matched:
             print("no changed section matches: %s" % sel)
             code = 1
-    counts = skilldiff.outside_counts(old, new)
-    print("also changed outside skills/: %s" % ", ".join("%d %s" % (counts[k], k) for k in skilldiff.OUTSIDE))
+    print("also changed outside skills/: %s%s" % (
+        ", ".join("%d %s" % (counts[k], k) for k in skilldiff.OUTSIDE),
+        " (%d not compared: a hard link or not a regular file)" % unread if unread else ""))
     return code
 
 

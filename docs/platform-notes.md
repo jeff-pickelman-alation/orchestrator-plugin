@@ -441,7 +441,8 @@ What the close guard hook (`orchestrator-paradev/hooks/close_guard.py`) rests on
   call holds something that can run text the parse did not read (a shell it cannot unwrap, a pipe into one, `xargs`,
   `find -exec`, `eval`, `sudo`, `timeout`, `watch`, `script`, `trap`, an inline interpreter, a heredoc fed to a program
   that is not data, a substitution or variable in program position) and that text names a destructive pair. A heredoc body
-  owned by `cat`, `tee`, `echo` and the like is data.
+  owned by `cat`, `tee`, `echo` and the like, or by `orch-inbox` or `orch-questions`, is data, unless its delimiter is
+  unquoted and it holds a substitution, which the shell runs.
 - **What it cannot see:** a close inside a program the call runs that is not a shell and whose text does not name the verb
   (a script file, `make`, a binary, an interpreter that builds the verb at run time); the host service's HTTP endpoint; a
   `!` command; a program word the word test cannot see (`super''set`, a glob); tools other than Bash and Monitor that run a

@@ -686,6 +686,8 @@ class ReviewFixTests(InboxCase):
             fh.write("not for the inbox\n")
         link = os.path.join(self.records, "link.md")
         os.symlink(outside, link)
+        self.cli("write", "--from", "seat-a", "--file", self.report, expect=2)  # no address yet: no records folder
+        self.go_online("t1", 0)
         for path in (outside, link, os.path.join(self.records, "..", "outside.md")):
             with self.subTest(path=path):
                 proc = self.cli("write", "--from", "seat-a", "--file", path, expect=2)
@@ -702,6 +704,7 @@ class ReviewFixTests(InboxCase):
                 proc = self.cli("write", "--from", bad, "--file", self.report, expect=2)
                 self.assertIn("--from must be letters", proc.stderr)  # refused for the name, before the file is read
         self.assertEqual(self.published(), [])
+        self.go_online("t1", 0)
         self.write_item("seat-a")  # positive control: the same name without the newline publishes
         self.assertEqual(len(self.published()), 1)
 
@@ -912,7 +915,9 @@ class RefusalNextStepTests(InboxCase):
         self.assertIn("successor", nxt)               # or someone else's
 
     def test_claim_no_address_says_stop(self):
+        self.go_online("t1", 0)
         item = self.write_item()
+        os.remove(self.address)
         nxt = self.refused("claim", item, "--token", "t1")
         self.assertIn("-> stop:", nxt)
         self.assertIn("orch-boot", nxt)

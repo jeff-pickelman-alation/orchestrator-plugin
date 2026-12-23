@@ -164,8 +164,8 @@ finish it. Then:
 
 **On the hard notice:** the same, at the next boundary, and start no new step first.
 
-**After a `/clear`:** if the session starts with "Read <path> and continue from it", read that file in full and
-continue from its *Next step*, after the one step that comes first: a seat runs `orch-mark` (the prompt says so), and
+**After a `/clear`:** if the session starts with "Read the file named on the next line and continue from it", read the file
+whose path is that whole line, in full, and continue from its *Next step*, after the one step that comes first: a seat runs `orch-mark` (the prompt says so), and
 an orchestrator runs `orch-boot` (the prompt does not say so). A session `orch-reseat` launched starts from a different
 prompt, which names the reseat boot your workspace backend ships (with the paradev plugin, the `orchestrator-reseat`
 skill): run that boot instead, since it begins with `orch-boot`. Re-check

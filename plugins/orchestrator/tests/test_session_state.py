@@ -466,6 +466,37 @@ class ReviewFixTests(StateCase):
         dirty = "a\x85b\x9fc\u202ed\u2066e\u2029f\u2028g\u200bh\u200fi\ufeffj\u2060k"
         self.assertEqual(sessionstate.sanitise(dirty, 80), "abcdefghijk")
 
+    # one per class with no glyph that `_CONTROL` leaves: soft hyphen, joiner, Arabic mark, Hangul fillers, variation
+    # selectors, a tag, an annotation mark and a byte that is not UTF-8
+    NO_GLYPH = "\u00ad\u034f\u061c\u115f\u3164\uffa0\ufe0f\U000e0100\U000e0041\ufff9\udc80"
+
+    def test_sanitise_strips_every_character_with_no_glyph(self):
+        for char in self.NO_GLYPH:
+            with self.subTest(char=ascii(char)):
+                self.assertEqual(sessionstate.sanitise("a%sb" % char, 80), "ab")
+        shown = "e\u0301 \u65e5\u672c \U0001f600"  # control: what a reader sees stays
+        self.assertEqual(sessionstate.sanitise(shown, 80), shown)
+
+    def test_a_stripped_character_takes_no_room_in_the_limit(self):
+        self.assertEqual(sessionstate.sanitise("\ufe0f".join("abcde"), 5), "abcde")
+        self.assertEqual(sessionstate.sanitise("\ufe0f".join("abcdef"), 5), "abcd\u2026")
+
+    def test_a_stored_value_that_is_compared_later_keeps_them(self):
+        """A folder named with an emoji holds a variation selector: stripped, it would name no folder."""
+        cwd, terminal = "/w/\u2764\ufe0f", "T\u00ad1"
+        self.rec("SessionStart", 0, source="startup", cwd=cwd, env={"SUPERSET_TERMINAL_ID": terminal})
+        self.assertEqual((self.state()["cwd"], self.state()["terminal"]), (cwd, terminal))
+        self.rec("SessionStart", 1, source="resume", env={"SUPERSET_TERMINAL_ID": "T2"})
+        self.rec("Stop", 2, env={"SUPERSET_TERMINAL_ID": "T2", "CLAUDE_CODE_ENTRYPOINT": "sdk\u00ad-cli"})
+        self.assertEqual([t["id"] for t in self.state()["terminals_before"]], [terminal])  # read back and written again
+        self.assertEqual(self.state()["marker"]["entrypoint"], "sdk\u00ad-cli")  # stripped, it would read as headless
+
+    def test_last_skips_a_line_that_shows_nothing(self):
+        self.rec("Stop", 0, last_assistant_message="\u3164\n\U000e0041\ufe0f \nhello\u00ad there\nmore")
+        self.assertEqual(self.state()["last"], "hello there")
+        self.rec("Stop", 1, last_assistant_message="\u3164\n")
+        self.assertNotIn("last", self.state())
+
     def test_last_is_first_nonempty_line_of_first_4096(self):
         self.rec("Stop", 0, last_assistant_message="\n\n  \nhello there\nmore")
         self.assertEqual(self.state()["last"], "hello there")

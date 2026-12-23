@@ -157,13 +157,16 @@ Tell the person why it is shaped this way:
   but remove nothing in the folder named, `docs/reference.md` § Which sessions the hooks run in), `--state-dir` (pr-watch), `--dir` (check-in, inbox, questions, notify scope), and
   `continuation-lint --archive`, which appends a `-history.md` file beside the file it is given.
 - `inbox write --file <path>` and `questions add --file <path>` copy a file into the records folder, which step 1 lets
-  every session read without asking. They read only a regular file of the account's own, with one link, in the `--dir`
-  folder or under the records root once symlinks are resolved (never `/`, `$HOME` or the config dir), so a file a
-  session would be asked about before reading cannot reach a folder it is not asked about; a report written elsewhere
-  is refused, and `--file -` pipes it in. `--dir` is taken as given: naming another folder reads a file there, or
-  one under the records root, and writes the copy to that folder's `inbox/` or `questions/`, whoever can read it.
-- `skill-diff` prints the skills of two plugin folders it is given, and reads nothing through a symlink, so a link
-  planted in a version folder prints nothing from outside it, only a `skipped` line.
+  every session read without asking. They read only a regular file of the account's own, with one link, once symlinks
+  are resolved, under the records root or in a `--dir` folder that lies under it or that a session went online in (its
+  `ORCHESTRATOR` file carries a token), and never count `/`, `$HOME`, the config dir or a folder above one as either. So
+  naming an ordinary project folder as `--dir` copies none of its files; `--file -` pipes in a report written elsewhere.
+  What this does not honour: a deny or ask rule on one file or folder inside a records folder or under the records root
+  (the copy has another name, which the rule does not match), and the same in a project that holds such an
+  `ORCHESTRATOR` file, which a repo can ship and a session that may write there can create. The copy goes to the
+  `inbox/` or `questions/` of the folder `--dir` names, whichever it is and whoever can read it.
+- `skill-diff` prints the skills of two plugin folders it is given, and reads nothing through a symlink or a hard link,
+  so a link planted in a version folder prints nothing from outside it, only a `skipped` line.
 - `prereqs --profile` runs `claude mcp list`, which starts the MCP servers already approved for that folder to check
   them; a repo's `.mcp.json` server that was never approved is not started (`docs/platform-notes.md` § MCP list).
 - A rule names the command as typed, so the `orc-` short name needs its own rule; both are written.
