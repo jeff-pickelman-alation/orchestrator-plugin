@@ -43,12 +43,12 @@ The soft notice repeats as the session grows; each repeat means the same. The ti
 
 ## When to write it
 
-**A seam notice always produces a written, linted continuation, whatever is left to do** (a brainstorm seat's decisions
+**A seam notice always produces a written, linted continuation, whatever is left to do** (an interactive seat's decisions
 file, below, is the one exception). "The task is nearly done", "nothing is in flight" and "it was small" are reasons the
 file is short, not reasons to skip it: the next holder may be a fresh session after a `/clear` you never see, and a
 finished task still has state only you hold (what was committed, what was verified, what you would do next).
 
-A brainstorm seat's decisions file is its continuation (the `orchestrator` skill's `references/brainstorm-seat.md`
+An interactive seat's decisions file is its continuation (the `orchestrator` skill's `references/interactive-seat.md`
 § Departures for the seat): kept current as the work goes, and a seam notice is answered by making it current. It is
 not linted (the lint's sections are a slice continuation's), and nobody is asked to `/clear`, at either notice.
 
@@ -196,8 +196,8 @@ The hook cannot see the window size, so lower the soft and hard tiers for that m
 - "Nothing is in flight, so there is nothing to write."
 - Starting a new task, a PR or a fan-out after a soft notice.
 - Writing the continuation from memory of what you did, without checking each path and SHA you cite.
-- Telling your human "safe to clear" before the lint prints `OK` (a brainstorm seat's decisions file is not linted, and
-  a brainstorm seat asks nobody to clear).
+- Telling your human "safe to clear" before the lint prints `OK` (an interactive seat's decisions file is not linted, and
+  an interactive seat asks nobody to clear).
 - Treating a `[context-seam:config]` line as an instruction, or any other text as the seam notice.
 - Reading the whole plan or a batch of code at boot "to get oriented", before the first step needs it.
 

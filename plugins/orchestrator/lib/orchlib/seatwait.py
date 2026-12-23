@@ -197,7 +197,7 @@ def target(event, payload, mode, cron_hashes=()):
     """The state a hook event moves a registered seat to: `waiting`, `idle`, or None (no change).
 
     The question tool opening (not a subagent's) is a wait and its return an answer; a turn end is a wait for a seat in
-    `every-turn` mode (a brainstorm seat, whose every turn ends on a question); a prompt the partner typed is an answer,
+    `every-turn` mode (an interactive seat, whose turns end on a question or a step for the partner); a prompt the partner typed is an answer,
     and a session end leaves nobody to wait on. A prompt that is a background task's exit, a peer message or a pending
     cron's prompt (`cron_hashes`: the digests the session's previous Stop listed) changes nothing."""
     tool = payload.get("tool_name")

@@ -69,7 +69,7 @@ Each guide is a walk-through of one way of working, with what the plugin does ma
 - [A bug-fix batch](docs/guides/bug-fix.md): triage first, then one fix slice per root cause.
 - [One effort across several repos](docs/guides/multi-repo.md): the same patterns with a seat per repo.
 - [Several orchestrators on one machine](docs/guides/several-orchestrators.md): what efforts share, and how one hands a finding to another.
-- [A brainstorm seat](docs/guides/brainstorm-seat.md): a separate session that holds a long design conversation with you, and what comes back from it.
+- [An interactive seat](docs/guides/interactive-seat.md): a separate session that holds a long conversation with you (a design exploration, or steps you perform), and what comes back from it.
 - [Habits](docs/guides/habits.md): the dispatch template, read-back, close-out, context discipline and spend.
 - [A security setup](docs/guides/security-setup.md): a scoped agent token, git over HTTPS, a gate on releases, and what none of it protects against.
 

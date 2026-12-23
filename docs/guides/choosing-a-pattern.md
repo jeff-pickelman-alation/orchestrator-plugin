@@ -2,7 +2,7 @@
 
 Four ways of working with an orchestrator have settled out in use: a standing review queue, a planned epic, a
 triage-first bug batch, and any of those spread across several repos. A separate page covers running several
-orchestrators at once. A brainstorm seat, a session that holds a long design conversation with you while the others
+orchestrators at once. An interactive seat, a session that holds a long conversation with you (a design exploration, or steps you perform) while the others
 work, fits inside any of them. This page helps you pick one and lists what all
 of them share. It is the index of the guides in this folder.
 
@@ -29,7 +29,7 @@ name and section instead of restating them.
 | Any of the above across more than one repo | [Several repos](multi-repo.md) | The same orchestrator, one seat per repo, each under its own repo's rules |
 | More than one effort running at once on a machine | [Several orchestrators](several-orchestrators.md) | One orchestrator per effort; findings pass between their inboxes |
 
-A long design question that should not fill the orchestrator's window is a [brainstorm seat](brainstorm-seat.md),
+A long design question that should not fill the orchestrator's window is an [interactive seat](interactive-seat.md),
 used inside whichever pattern you picked.
 
 **[practice]** If you are unsure, start with an epic of one slice: its plan is cheap to change, and the pattern

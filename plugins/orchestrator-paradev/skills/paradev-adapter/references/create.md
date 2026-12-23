@@ -42,10 +42,10 @@ The rules of this operation; reached from `paradev-adapter` § Operations, which
    `git -C <new worktree> merge-base --is-ancestor origin/<base> HEAD` holds (`<base>` is the `--base-branch` you
    passed, else the default branch), and record the base SHA (`git -C <new worktree> rev-parse HEAD`) as `base=<sha>` on the `seat` row
    (`orch-roster set`) and in the dispatch. If it fails, tell your partner; don't reset a seat's tree yourself.
-   **A brainstorm seat** (the `orchestrator` skill's `references/brainstorm-seat.md`): the project is the repo the
-   decisions concern most, else your own; the branch is `<domain>-brainstorm-<topic>-<n>`, still with
+   **An interactive seat** (the `orchestrator` skill's `references/interactive-seat.md`; a row or branch from before the rename says brainstorm, `role=brainstorm`):
+   the project is the repo the decisions or steps concern most, else your own; the branch is `<domain>-interactive-<topic>-<n>`, still with
    `--skip-branch-prefix`, and a later stretch is created only after the earlier seat is closed out; the base assert and
-   `base=` stay; add `role=brainstorm` to the row. Make it visible and focus it (§ Make a session visible), and tell
+   `base=` stay; add `role=interactive` to the row. Make it visible and focus it (§ Make a session visible), and tell
    your partner which workspace to open. The landed check is the seat's first reply on screen; once your partner may be
    at the pane, resend nothing. After that first reply, write `git status --porcelain --ignored` to a file beside the
    brief as its close-out baseline, and name the file on the roster row as `baseline=<path>` and in your *Carried to the partner*. Never
@@ -140,7 +140,7 @@ for a human and can expire unseen, which is one reason the inbox, not the messag
 **When.** A slice that reads and writes nothing in any repository (a watcher that polls a channel and writes to the
 records folder, a relay, a read-only pass over external APIs) runs in a session workspace: a project-less folder the
 host makes outside every project, so no project setup runs and no project's `CLAUDE.md` loads. A slice that edits,
-tests or opens a PR keeps the project workspace above, and so do a review seat and a brainstorm seat: both read a
+tests or opens a PR keeps the project workspace above, and so do a review seat and an interactive seat: both read a
 repository's tree.
 
 **What the folder is** (`docs/platform-notes.md` § Session workspaces): a repository of its own, with its `.git`
@@ -182,7 +182,7 @@ with the folder, so a seat in one writes everything it keeps to the records or e
   that name a branch, a checkout, a PR or a task) and `--tag`: a session takes none of them. `--tag` is refused
   (`--tag requires --project`), so the tag is item 3.
 - The base assert and `base=`: the folder's repository has no remote and nothing to be an ancestor of.
-- The brainstorm-seat and review-seat paragraphs: those seats keep a project workspace.
+- The interactive-seat and review-seat paragraphs: those seats keep a project workspace.
 - Step 5's `alreadyExists` reuse by branch: a session create has no branch to reuse (not seen on a session create).
   Read the result anyway.
 - Step 7's name prediction: the session name is still `<folder name>-<2 hex>`, and since the folder name is cut, the

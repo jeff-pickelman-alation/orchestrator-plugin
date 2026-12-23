@@ -44,7 +44,7 @@ The `orch-roster` lines in these references put the verb first and `--dir` after
 Every other operation's rules live in a reference file beside this one. **Read `references/<file>.md` before you run
 any command of that operation:** a command run from memory of this table skips rules the file holds (the base check
 on a create, the read-back, the idle gate on a re-seat), and each of them exists because a seat was once hurt without
-it. Read every file the row names.
+it. Read every file the row names. **A file that cannot be read (denied, missing) is a step not taken:** do not run that operation, do not get the text another way, and tell your partner which file, as a question on disk.
 
 | Operation | Read before any command of it | When |
 | --- | --- | --- |

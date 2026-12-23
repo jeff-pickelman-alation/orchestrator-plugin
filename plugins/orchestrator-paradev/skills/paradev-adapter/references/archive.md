@@ -63,9 +63,9 @@ archive itself on an older CLI:
    terminal is not closed: it is one more `terminal: live` line (§ Closing out the effort). `orch-close --terminal`
    on it refuses and names the archive.
 
-A seat with no PR (a review seat, a brainstorm seat): conditions 1 and the PR-head half of 4 do not apply;
-the worktree holds no work (the `--dry-run` of condition 4) and every local commit is on a remote ref; a brainstorm seat's `git -C
-<worktree> rev-parse HEAD` must also equal the `base=` on its roster row (it commits nothing). A brainstorm seat's `git status --porcelain --ignored` equals the baseline file written at its start; on a
+A seat with no PR (a review seat, an interactive seat): conditions 1 and the PR-head half of 4 do not apply;
+the worktree holds no work (the `--dry-run` of condition 4) and every local commit is on a remote ref; an interactive seat's `git -C
+<worktree> rev-parse HEAD` must also equal the `base=` on its roster row (it commits nothing). An interactive seat's `git status --porcelain --ignored` equals the baseline file written at its start; on a
 difference in the `--ignored` listing alone, read each new entry and copy out any only copy first.
 
 A seat whose roster row has `cache-ttl=`: write down the row's `worktree=` now, and after `orch-close` below follow
@@ -91,7 +91,7 @@ checked out, so the line is `branch: kept <name>: its worktree at <path> remains
 on a remote ref, so the branch can go once the folder does. The branch is the roster row's `branch=` (the worktree's checked-out branch when the row names none); a worktree on a different branch than the row names keeps it. The remote's default branch is never deleted. It prints one
 line, `branch: deleted <name>` or `branch: kept <name>: <why>` (commits on no remote ref, still checked out in another
 worktree, no such branch, the remote could not be fetched); a kept branch is not an error. `--keep-branch` opts out.
-A brainstorm seat's branch holds only its base commit, so the same check deletes it once the folder is gone; it needs
+An interactive seat's branch holds only its base commit, so the same check deletes it once the folder is gone; it needs
 no exception.
 
 ## A session workspace
